@@ -1,6 +1,6 @@
-import { type ArchiveScope, type PalaceConfig, archiveAllowed, canon, safeRoom, wingAllowed } from "./config.js";
+import { type ArchiveScope, type PalaceConfig, archiveAllowed, archiveScope, canon, safeRoom, wingAllowed } from "./config.js";
 import { McpError, type McpHttpClient } from "./mcp-client.js";
-import type { RecallHit } from "./policy.js";
+import { type RecallHit, sharedOrigin } from "./policy.js";
 
 export { safeRoom };
 
@@ -12,10 +12,29 @@ const MAX_ROOM_FANOUT = 2;
 const MAX_RESULTS = 200;
 const MAX_HIT_CHARS = 20_000;
 
-export type SearchScope = Pick<PalaceConfig, "recallWings" | "excludeWings" | "maxDistance"> & {
+export type SearchScope = Pick<PalaceConfig, "recallWings" | "excludeWings" | "maxDistance" | "archiveWing"> & {
   /** Set when the archive isn't shared across agents: only these archive rooms are visible. */
   archive?: ArchiveScope;
+  /** Drops archive-wing hits before the limit applies; archive-wing searches over-fetch to make up for it. */
+  exclude?: (hit: RecallHit) => boolean;
 };
+
+/**
+ * Search scope for an agent. `hideShared` (owner-private reads unless recallSharedInPrivate) leaves the
+ * shared-conversation rooms out of the archive room filter and drops every shared-origin hit.
+ */
+export function agentScope(
+  cfg: PalaceConfig,
+  agentId: string,
+  { hideShared, recallWings = cfg.recallWings }: { hideShared: boolean; recallWings?: string[] },
+): SearchScope {
+  return {
+    ...cfg,
+    recallWings,
+    archive: archiveScope(cfg, agentId, { shared: !hideShared }),
+    ...(hideShared ? { exclude: (hit: RecallHit) => sharedOrigin(cfg, agentId, hit) } : {}),
+  };
+}
 
 function toHits(payload: any): RecallHit[] {
   const results = Array.isArray(payload?.results) ? payload.results.slice(0, MAX_RESULTS) : [];
@@ -57,6 +76,7 @@ export async function searchPalace(
   const wide = Math.min(100, Math.max(OVERFETCH, limit * 8));
   const { archive } = scope;
   const isArchive = (w: string) => archive !== undefined && canon(w) === canon(archive.wing);
+  const inArchiveWing = (w: string) => canon(w) === canon(scope.archiveWing);
   const ownRooms = archive && wingAllowed(scope, archive.wing)
     ? [...archive.rooms].slice(0, MAX_ROOM_FANOUT).map((room) => ({ wing: archive.wing, room, limit }))
     : [];
@@ -68,13 +88,14 @@ export async function searchPalace(
       ? scope.recallWings
       : undefined;
   const calls: Record<string, unknown>[] = exactWings
-    ? exactWings.flatMap((w) => (isArchive(w) ? archiveCalls() : [{ wing: w, limit }]))
+    ? exactWings.flatMap((w) => (isArchive(w) ? archiveCalls() : [{ wing: w, limit: scope.exclude && inArchiveWing(w) ? wide : limit }]))
     : [{ limit: wide }, ...ownRooms];
   const payloads = await Promise.all(calls.map((args) => client.callTool("mempalace_search", { ...base, ...args }, timeoutMs)));
   const seen = new Set<string>();
   return payloads
     .flatMap(toHits)
     .filter((hit) => hit.distance <= scope.maxDistance && wingAllowed(scope, hit.wing) && archiveAllowed(archive, hit.wing, hit.room))
+    .filter((hit) => !(scope.exclude && inArchiveWing(hit.wing) && scope.exclude(hit)))
     .sort((a, b) => (a.rank ?? a.distance) - (b.rank ?? b.distance))
     // After sorting, so the best-ranked chunk of a chunked drawer is the one kept.
     .filter((hit) => (seen.has(hit.id) ? false : (seen.add(hit.id), true)))

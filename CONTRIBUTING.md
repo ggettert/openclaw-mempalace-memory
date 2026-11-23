@@ -78,6 +78,8 @@ MEMPALACE_URL=https://palace.example.com/mcp MEMPALACE_API_KEY=… node scripts/
 ```
 
 `--write` writes only to the scratch wing `openclaw_plugin_test` and deletes what it wrote.
+`node scripts/live-smoke.mjs --check` needs no palace or network: it only checks that the
+script's host stub still matches what the plugin registers. CI runs it.
 `scripts/isolated-turn.sh` runs one real embedded agent turn in a throwaway OpenClaw state
 directory (never `~/.openclaw`) against a loopback mock LLM. It starts OpenClaw under `env -i` with an
 allow list, so no token, key, secret or channel variable from your shell reaches the test Gateway
@@ -130,11 +132,17 @@ and the relevant `mempalace-memory:` log lines. Redact API keys and conversation
      tarball. A separate `publish` job, the only one with `id-token: write`, downloads it and runs
      `npm publish <tarball> --provenance` with a pinned npm via OIDC trusted publishing (no npm
      token). No dependency or test code runs in the job that can mint the OIDC token.
-   - **`clawhub-publish.yml`**: same checks, then `clawhub package publish` (needs the
-     `CLAWHUB_TOKEN` repository secret).
+   - **`clawhub-publish.yml`**: the same split. A `build` job runs the checks and `npm pack` and
+     uploads the tarball. A separate `publish` job, the only one that sees the `CLAWHUB_TOKEN`
+     repository secret, has no `GITHUB_TOKEN` permissions and no checkout: it installs a pinned
+     ClawHub CLI (`--ignore-scripts`), unpacks the tarball and runs `clawhub package publish` on it,
+     so ClawHub gets exactly the files npm does.
 
-Both workflows can also be run manually (`workflow_dispatch`) against an existing tag, and both
-only run for the `ggettert` account.
+Both workflows can also be run manually (`workflow_dispatch`) against an existing tag (it must look
+like `vX.Y.Z` or `vX.Y.Z-pre`), and both only run for the `ggettert` account. Every action is pinned
+to a full commit SHA with a `# vX.Y.Z` comment; CI fails on an unpinned `uses:`. To bump one,
+resolve the new tag's commit (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`, dereferencing an
+annotated tag) and update the SHA and the comment together.
 
 ### Dist-tags
 

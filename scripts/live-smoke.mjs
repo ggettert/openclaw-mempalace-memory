@@ -1,11 +1,14 @@
 // Live smoke against a real MemPalace. Read-only unless --write; writes go only to the scratch wing
 // and are deleted afterwards. Usage: MEMPALACE_URL=... MEMPALACE_API_KEY=... node scripts/live-smoke.mjs [--write]
+// `--check` needs no palace and no network: it only registers the plugin against this script's host
+// stub and checks that everything the live run drives is there (CI runs it to keep the stub current).
 import entry from "../dist/index.js";
 import { McpHttpClient } from "../dist/mcp-client.js";
 import { getDrawer, searchPalace } from "../dist/palace.js";
 
 const SCRATCH = "openclaw_plugin_test";
-const url = process.env.MEMPALACE_URL;
+const check = process.argv.includes("--check");
+const url = check ? "https://palace.invalid/mcp" : process.env.MEMPALACE_URL;
 if (!url) throw new Error("set MEMPALACE_URL (https://…/mcp) and MEMPALACE_API_KEY");
 const write = process.argv.includes("--write");
 const apiKey = { source: "env", provider: "default", id: "MEMPALACE_API_KEY" };
@@ -15,24 +18,47 @@ const ms = (start) => `${Math.round(performance.now() - start)}ms`;
 const logs = [];
 function pluginApi(config) {
   const api = {
+    id: "mempalace-memory",
+    version: "live-smoke",
     pluginConfig: config,
     services: [],
+    commands: new Map(),
     tools: new Map(),
     hooks: new Map(),
     capabilities: [],
     logger: Object.fromEntries(["debug", "info", "warn", "error"].map((l) => [l, (m) => logs.push(`${l}: ${m}`)])),
     runtime: { config: { current: () => ({ plugins: { entries: { "mempalace-memory": { enabled: true, config } } } }) } },
     registerService: (s) => api.services.push(s),
+    registerCommand: (c) => api.commands.set(c.name, c),
     registerMemoryCapability: (c) => api.capabilities.push(c),
     registerTool: (f, o) => api.tools.set(o.name, f),
     on: (n, h) => api.hooks.set(n, h),
   };
   entry.register(api);
+  const failed = logs.find((l) => /registration failed|disabled until configured/.test(l));
+  if (failed) throw new Error(`plugin did not register against the smoke stub: ${failed}`);
   return api;
 }
 
+// The host mints a memory audience per turn; the smoke runs as the agent owner's private chat.
+const owner = { agentId: "main", memoryAudience: { kind: "owner-private", agentId: "main" } };
+
+if (check) {
+  const api = pluginApi({ url, apiKey });
+  const missing = [
+    ...["before_prompt_build", "agent_end", "llm_input"].filter((h) => !api.hooks.has(h)).map((h) => `hook ${h}`),
+    ...["memory_recall", "memory_store"].filter((t) => !api.tools.get(t)?.({ ...owner, sessionKey: "agent:main:main" })).map((t) => `tool ${t}`),
+    ...(api.commands.has("mempalace_status") ? [] : ["command mempalace_status"]),
+    ...(api.capabilities[0]?.providerRuntime ? [] : ["memory capability"]),
+    ...(api.services.length === 1 ? [] : ["service"]),
+  ];
+  if (missing.length) throw new Error(`smoke stub is out of date; missing: ${missing.join(", ")}`);
+  console.log("live-smoke --check: plugin registers against the smoke stub (no network used)");
+  process.exit(0);
+}
+
 const client = new McpHttpClient({ url, apiKey: async () => process.env.MEMPALACE_API_KEY ?? "" });
-const scope = { excludeWings: ["source-*"], maxDistance: 1.0 };
+const scope = { excludeWings: ["source-*"], maxDistance: 1.0, archiveWing: "openclaw_conversations" };
 
 let start = t0();
 const status = await client.callTool("mempalace_status", {}, 5000);
@@ -61,7 +87,7 @@ const authority = { fingerprint: "smoke", allows: () => true, assertActive() {} 
 start = t0();
 const prepend = await reader.hooks.get("before_prompt_build")(
   { prompt: "What did we decide about the MemPalace plugin rollout?", messages: [] },
-  { agentId: "main", sessionKey: "agent:main:smoke", toolAuthority: authority },
+  { ...owner, sessionKey: "agent:main:smoke", toolAuthority: authority },
 );
 console.log(`auto-recall hook: ${prepend ? prepend.prependContext.split("\n").length - 4 : 0} memories prepended (${ms(start)})`);
 const { provider } = await reader.capabilities[0].providerRuntime.open({
@@ -73,7 +99,7 @@ await reader.services[0].stop();
 if (write) {
   const created = new Set();
   const writer = pluginApi({ url, apiKey, archiveWing: SCRATCH, archiveRoom: "smoke", autoRecall: false });
-  const ctx = { agentId: "main", sessionKey: "agent:main:discord:direct:smoke", runId: `smoke-${Date.now()}`, trigger: "user", channel: "discord" };
+  const ctx = { ...owner, sessionKey: "agent:main:discord:direct:smoke", runId: `smoke-${Date.now()}`, trigger: "user", channel: "discord" };
   const messages = [
     { role: "user", content: "v2 live smoke: remember the scratch-wing test ran", timestamp: Date.now() },
     { role: "assistant", content: "Noted for the smoke test." },
@@ -81,7 +107,7 @@ if (write) {
   await writer.hooks.get("agent_end")({ runId: ctx.runId, messages, success: true }, ctx);
   await writer.hooks.get("agent_end")({ runId: ctx.runId, messages, success: true }, ctx); // duplicate delivery
   await writer.hooks.get("agent_end")({ runId: "x", messages, success: true }, { ...ctx, sessionKey: "agent:main:subagent:smoke" });
-  const store = writer.tools.get("memory_store")({ agentId: "main", sessionKey: ctx.sessionKey });
+  const store = writer.tools.get("memory_store")({ ...owner, sessionKey: ctx.sessionKey });
   const stored = await store.execute("s", { text: "v2 live smoke memory_store with token ghp_abcdefghijklmnopqrstuvwxyz0123", room: "smoke" });
   const again = await store.execute("s", { text: "v2 live smoke memory_store with token ghp_abcdefghijklmnopqrstuvwxyz0123", room: "smoke" });
   created.add(stored.details.id);

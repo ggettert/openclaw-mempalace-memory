@@ -79,6 +79,8 @@ test("the manifest schema accepts exactly what parseConfig accepts", () => {
     { logLevel: "trace" },
     { shareArchiveAcrossAgents: true },
     { shareArchiveAcrossAgents: "yes" },
+    { recallSharedInPrivate: true },
+    { recallSharedInPrivate: 1 },
     { conversations: [{ match: "agent:*:discord:channel:123:**", capture: true, archiveRoom: "team-chat" }] },
     { conversations: [{ match: "agent:*:discord:channel:123*" }] },
     { conversations: [{ match: "agent::x" }] },
@@ -101,4 +103,6 @@ test("every config key has a schema entry, and uiHints name only real keys", () 
   assert.equal(manifest.configSchema.additionalProperties, false);
   assert.ok(props.includes("shareArchiveAcrossAgents"));
   assert.equal(parseConfig({ url: "https://p.example/mcp", apiKey: "k" }).shareArchiveAcrossAgents, false);
+  assert.ok(props.includes("recallSharedInPrivate"));
+  assert.equal(parseConfig({ url: "https://p.example/mcp", apiKey: "k" }).recallSharedInPrivate, false);
 });
