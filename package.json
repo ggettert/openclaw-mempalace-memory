@@ -1,0 +1,68 @@
+{
+  "name": "@ggettert/openclaw-mempalace-memory",
+  "version": "2.0.0-alpha.1",
+  "description": "OpenClaw memory-slot plugin backed by a remote MemPalace server over HTTPS MCP: wing-scoped auto-recall and human-turn auto-capture.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "license": "MIT",
+  "author": "Grace Gettert",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ggettert/openclaw-mempalace-memory.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ggettert/openclaw-mempalace-memory/issues"
+  },
+  "homepage": "https://github.com/ggettert/openclaw-mempalace-memory#readme",
+  "keywords": [
+    "openclaw",
+    "openclaw-plugin",
+    "mempalace",
+    "memory",
+    "long-term-memory",
+    "mcp",
+    "plugin"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "dist",
+    "openclaw.plugin.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "npm run clean && tsc -p tsconfig.json",
+    "prepack": "npm run build",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "smoke:live": "npm run build && node scripts/live-smoke.mjs"
+  },
+  "peerDependencies": {
+    "openclaw": ">=2026.11.5"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "openclaw": "2026.11.5",
+    "typescript": "^5.9.0"
+  },
+  "openclaw": {
+    "extensions": [
+      "./dist/index.js"
+    ],
+    "compat": {
+      "pluginApi": ">=2026.11.5"
+    },
+    "build": {
+      "openclawVersion": "2026.11.5"
+    }
+  }
+}

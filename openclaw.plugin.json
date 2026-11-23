@@ -1,0 +1,229 @@
+{
+  "id": "mempalace-memory",
+  "name": "MemPalace Memory",
+  "version": "2.0.0-alpha.1",
+  "description": "MemPalace-backed long-term memory over HTTPS with wing-scoped auto-recall and human-turn auto-capture.",
+  "kind": "memory",
+  "categories": [
+    "memory"
+  ],
+  "activation": {
+    "onStartup": false
+  },
+  "contracts": {
+    "tools": [
+      "memory_recall",
+      "memory_store"
+    ]
+  },
+  "toolMetadata": {
+    "memory_store": {
+      "sideEffecting": true
+    }
+  },
+  "uiHints": {
+    "url": {
+      "label": "MemPalace MCP URL",
+      "placeholder": "https://palace.example.com/mcp"
+    },
+    "apiKey": {
+      "label": "API key (SecretRef)",
+      "sensitive": true,
+      "help": "Sent as the X-Api-Key header. Prefer a SecretRef such as {source: store, provider: default, id: MEMPALACE_API_KEY}."
+    },
+    "autoRecall": {
+      "label": "Auto-recall",
+      "help": "Prepend relevant memories to each human prompt"
+    },
+    "autoCapture": {
+      "label": "Auto-capture",
+      "help": "Archive the last human/assistant exchange after successful turns"
+    },
+    "recallWings": {
+      "label": "Recall wings",
+      "help": "Optional allow list of wings (exact names or prefix*)",
+      "advanced": true
+    },
+    "excludeWings": {
+      "label": "Excluded wings",
+      "help": "Wings never recalled; default [\"source-*\"]",
+      "advanced": true
+    },
+    "archiveWing": {
+      "label": "Archive wing",
+      "placeholder": "openclaw_conversations",
+      "advanced": true
+    },
+    "archiveRoom": {
+      "label": "Archive room",
+      "help": "Defaults to the agent id",
+      "advanced": true
+    },
+    "agentRooms": {
+      "label": "Archive room per agent",
+      "help": "Map agent ids to readable archive room names, e.g. {\"bot-1f2e3d4c\": \"assistant\"}. A conversations rule archiveRoom still wins; archiveRoom and then the agent id are the fallbacks.",
+      "advanced": true
+    },
+    "conversations": {
+      "label": "Shared conversations",
+      "help": "Opt group chats, channels, threads or other senders' DMs into recall and/or capture. Default: only the owner's private chats.",
+      "advanced": true
+    }
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "url": {
+        "type": "string",
+        "format": "uri"
+      },
+      "apiKey": {
+        "oneOf": [
+          {
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "source",
+              "provider",
+              "id"
+            ],
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "env",
+                  "file",
+                  "exec",
+                  "store"
+                ]
+              },
+              "provider": {
+                "type": "string",
+                "minLength": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      },
+      "autoRecall": {
+        "type": "boolean"
+      },
+      "autoCapture": {
+        "type": "boolean"
+      },
+      "recallLimit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10
+      },
+      "recallTimeoutMs": {
+        "type": "integer",
+        "minimum": 200,
+        "maximum": 30000
+      },
+      "getTimeoutMs": {
+        "type": "integer",
+        "minimum": 200,
+        "maximum": 60000
+      },
+      "maxDistance": {
+        "type": "number",
+        "minimum": 0.05,
+        "maximum": 2
+      },
+      "recallWings": {
+        "type": "array",
+        "maxItems": 50,
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "excludeWings": {
+        "type": "array",
+        "maxItems": 50,
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "archiveWing": {
+        "type": "string",
+        "minLength": 1
+      },
+      "archiveRoom": {
+        "type": "string",
+        "minLength": 1
+      },
+      "agentRooms": {
+        "type": "object",
+        "maxProperties": 100,
+        "propertyNames": {
+          "minLength": 1
+        },
+        "additionalProperties": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$"
+        }
+      },
+      "logLevel": {
+        "type": "string",
+        "enum": [
+          "debug",
+          "info",
+          "warn",
+          "error"
+        ]
+      },
+      "conversations": {
+        "type": "array",
+        "maxItems": 50,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "match"
+          ],
+          "properties": {
+            "match": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9*][A-Za-z0-9*:_.@+-]{0,199}$",
+              "description": "Glob over the conversation session key, e.g. agent:*:discord:channel:123*"
+            },
+            "recall": {
+              "type": "boolean",
+              "default": false
+            },
+            "capture": {
+              "type": "boolean",
+              "default": false
+            },
+            "recallWings": {
+              "type": "array",
+              "maxItems": 50,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "archiveRoom": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    }
+  }
+}

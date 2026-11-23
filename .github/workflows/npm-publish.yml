@@ -1,0 +1,113 @@
+name: Publish to npm
+
+# Fires when a GitHub Release is published (release.yml creates it on a v* tag
+# push), and can also be dispatched manually against an existing tag from the
+# Actions tab. NOTE: a Release created by the default GITHUB_TOKEN does NOT emit
+# a release:published event that retriggers this workflow — the Release must be
+# published by a real identity (a user, or a PAT-authenticated action) for the
+# subscription below to fire. See GitHub's workflow-triggering restriction:
+# https://docs.github.com/en/actions/using-workflows/triggering-a-workflow#triggering-a-workflow-from-a-workflow
+# Auth is npm trusted publishing (OIDC); no npm token secret is used.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing git tag to publish (e.g. v2.0.0-alpha.1)
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: npm-publish-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build & publish to npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: github.actor == 'ggettert'
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name || github.ref }}
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          registry-url: "https://registry.npmjs.org"
+
+      # OIDC trusted publishing (tokenless auth) requires npm >= 11.5.1. Upgrade
+      # npm rather than rely on whatever the Node 24 runner image bundles.
+      - name: Upgrade npm for OIDC trusted publishing
+        run: npm install -g npm@latest
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund --ignore-scripts
+
+      - name: Resolve publish mode and verify version
+        id: release
+        shell: bash
+        env:
+          TARGET_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name || github.ref_name }}
+        run: |
+          set -euo pipefail
+          TAG="${TARGET_TAG}"
+          RAW_VERSION="${TAG#v}"
+          PACKAGE_VERSION="$(node -p "require('./package.json').version")"
+          MANIFEST_VERSION="$(node -p "require('./openclaw.plugin.json').version")"
+
+          if [[ "$RAW_VERSION" != "$PACKAGE_VERSION" || "$RAW_VERSION" != "$MANIFEST_VERSION" ]]; then
+            echo "::error::Tag/version mismatch: tag=$TAG package.json=$PACKAGE_VERSION openclaw.plugin.json=$MANIFEST_VERSION"
+            exit 1
+          fi
+
+          # Prereleases (anything with a "-") publish under their prerelease id
+          # (alpha/beta/rc, else "next") and never under "latest".
+          NPM_TAG="$(bash .github/scripts/dist-tag.sh "$RAW_VERSION")"
+          if [[ "$RAW_VERSION" == *-* && "$NPM_TAG" == "latest" ]]; then
+            echo "::error::Refusing to publish prerelease $RAW_VERSION as latest"
+            exit 1
+          fi
+          echo "Publishing $RAW_VERSION with npm dist-tag: $NPM_TAG"
+          echo "npm_tag=${NPM_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run tests
+        run: npm test
+
+      - name: Smoke-test the packed tarball
+        run: |
+          # Install the exact tarball npm would publish into a clean project, with
+          # only the `openclaw` peer (the host provides it at runtime), and load it.
+          npm pack --pack-destination "$RUNNER_TEMP"
+          TARBALL="$(ls "$RUNNER_TEMP"/*.tgz)"
+          PEER="$(node -p "require('./package.json').peerDependencies.openclaw")"
+          mkdir "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund --ignore-scripts "$TARBALL" "openclaw@${PEER}"
+          node --input-type=module -e "const m = await import('@ggettert/openclaw-mempalace-memory'); if (m.default?.id !== 'mempalace-memory') throw new Error('unexpected plugin entry'); console.log('OK: runtime entrypoint loads')"
+
+      - name: Publish to npm
+        env:
+          NPM_TAG: ${{ steps.release.outputs.npm_tag }}
+        run: |
+          # Trusted publishing via OIDC — no token. Remove any stale token context.
+          unset NODE_AUTH_TOKEN
+          unset NPM_TOKEN
+          npm publish --access public --tag "$NPM_TAG" --provenance

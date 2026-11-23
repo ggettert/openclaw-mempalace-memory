@@ -1,0 +1,139 @@
+import { createHash } from "node:crypto";
+import http from "node:http";
+
+export const API_KEY = "test-key-123";
+
+/** Loopback MemPalace MCP mock: JSON responses, X-Api-Key auth, deterministic drawer ids. */
+export async function startMockPalace(opts = {}) {
+  const state = {
+    requests: [],
+    drawers: new Map(),
+    delayMs: 0,
+    failNext: 0,
+    toolDelays: {},
+    searchResults: opts.searchResults ?? [],
+  };
+  const server = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const msg = JSON.parse(body || "{}");
+    state.requests.push({ method: msg.method, tool: msg.params?.name, args: msg.params?.arguments, apiKey: req.headers["x-api-key"] });
+    if (req.headers["x-api-key"] !== API_KEY) {
+      res.writeHead(401).end();
+      return;
+    }
+    if (msg.method === "notifications/initialized") {
+      res.writeHead(202).end();
+      return;
+    }
+    const delay = msg.method === "tools/call" ? (state.toolDelays[msg.params?.name] ?? state.delayMs) : 0;
+    if (delay) await new Promise((r) => setTimeout(r, delay));
+    if (msg.method === "tools/call" && state.failNext > 0) {
+      state.failNext--;
+      res.writeHead(500).end();
+      return;
+    }
+    const reply = (result) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }));
+    };
+    const tool = (payload) => reply({ content: [{ type: "text", text: JSON.stringify(payload) }] });
+    if (msg.method === "initialize") return reply({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "mock" } });
+    const args = msg.params?.arguments ?? {};
+    switch (msg.params?.name) {
+      case "mempalace_status":
+        return tool({ total_drawers: 42, wings: { a: 1 } });
+      case "mempalace_search": {
+        const results = state.searchResults
+          .filter((r) => !args.wing || r.wing === args.wing)
+          .filter((r) => !args.max_distance || r.distance <= args.max_distance)
+          .slice(0, args.limit ?? 5);
+        return tool({ query: args.query, results });
+      }
+      case "mempalace_get_drawer": {
+        const d = state.drawers.get(args.drawer_id) ?? state.searchResults.find((r) => r.drawer_id === args.drawer_id);
+        if (!d) return tool({ error: `Drawer not found: ${args.drawer_id}` });
+        return tool({ drawer_id: args.drawer_id, content: d.content ?? d.text, wing: d.wing, room: d.room, metadata: {} });
+      }
+      case "mempalace_add_drawer": {
+        const hash = createHash("sha256").update(`${args.wing}|${args.room}|${args.content}`).digest("hex").slice(0, 24);
+        const id = `drawer_${args.wing}_${args.room}_${hash}`;
+        if (state.drawers.has(id)) return tool({ success: true, reason: "already_exists", drawer_id: id });
+        state.drawers.set(id, { ...args });
+        return tool({ success: true, drawer_id: id, wing: args.wing, room: args.room, chunks: 1 });
+      }
+      default:
+        return tool({ error: "unknown tool" });
+    }
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${server.address().port}/mcp`;
+  return {
+    url,
+    state,
+    toolCalls: (name) => state.requests.filter((r) => r.tool === name),
+    close: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }),
+  };
+}
+
+export function hit(id, wing, distance, text = `memory ${id}`) {
+  return { drawer_id: id, wing, room: "r", text, distance, similarity: 1 - distance };
+}
+
+/** Records everything the plugin registers so tests can drive hooks, tools and services. */
+export function createApi(pluginConfig, extra = {}) {
+  const logs = [];
+  const api = {
+    id: "mempalace-memory",
+    pluginConfig,
+    logs,
+    services: [],
+    tools: new Map(),
+    hooks: new Map(),
+    capabilities: [],
+    logger: {
+      debug: (m) => logs.push(["debug", m]),
+      info: (m) => logs.push(["info", m]),
+      warn: (m) => logs.push(["warn", m]),
+      error: (m) => logs.push(["error", m]),
+    },
+    runtime: {
+      config: {
+        current: () => ({ plugins: { entries: { "mempalace-memory": { enabled: true, config: api.pluginConfig } } }, ...extra.config }),
+      },
+    },
+    registerService: (s) => api.services.push(s),
+    registerMemoryCapability: (c) => api.capabilities.push(c),
+    registerTool: (factory, opts) => api.tools.set(opts.name, factory),
+    on: (name, handler, opts) => api.hooks.set(name, { handler, opts }),
+  };
+  return api;
+}
+
+export const toolAuthority = { fingerprint: "t", allows: () => true, assertActive() {} };
+
+export const humanCtx = {
+  agentId: "main",
+  sessionKey: "agent:main:discord:direct:123",
+  sessionId: "s1",
+  runId: "run-1",
+  trigger: "user",
+  channel: "discord",
+  memoryAudience: { kind: "owner-private", agentId: "main" },
+};
+
+export function turn(user = "What did we decide about the deploy window?", assistant = "We chose Tuesdays.") {
+  return [
+    { role: "user", content: [{ type: "text", text: user }], timestamp: 1763683200000 },
+    { role: "assistant", content: [{ type: "text", text: assistant }] },
+  ];
+}
+
+export const until = async (fn, ms = 2000) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await fn()) return true;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  return false;
+};

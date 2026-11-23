@@ -1,0 +1,35 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions: {}
+
+jobs:
+  release:
+    name: Create GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.actor == 'ggettert'
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Create the Release as a DRAFT. Publishing it manually (as a real user)
+      # is what emits the release:published event that fans out to the npm and
+      # ClawHub publish workflows. A Release created/published by the default
+      # GITHUB_TOKEN would NOT retrigger those workflows, so the draft + manual
+      # publish step is the intentional gate that makes auto-publish fire.
+      # Tags with a prerelease part (v2.0.0-alpha.1) are marked as prereleases.
+      - name: Create draft GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          generate_release_notes: true
+          draft: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
