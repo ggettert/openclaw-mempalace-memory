@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, test } from "node:test";
 import entry from "../dist/index.js";
-import { classifyTurn, readExchange, runOrigin } from "../dist/policy.js";
+import { classifyTurn, inspectTurn, runOrigin } from "../dist/policy.js";
 import { API_KEY, createApi, emit, humanCtx, startMockPalace, turn } from "./helpers.mjs";
 
 let palace;
@@ -78,8 +78,9 @@ describe("run provenance (policy)", () => {
 
   test("message-level host provenance is not-human, distinct from a missing reply", () => {
     const settleInput = { role: "user", content: "[Inter-session message] child finished", provenance: { kind: "inter_session", sourceTool: "subagent_settle" } };
-    assert.deepEqual(readExchange([settleInput, { role: "assistant", content: [{ type: "text", text: "Done." }] }]), { skip: "not-human" });
-    assert.deepEqual(readExchange([{ role: "user", content: "hi" }]), { skip: "no-exchange" });
+    const announce = { ...settleInput, provenance: { kind: "inter_session", sourceTool: "subagent_announce" } };
+    assert.deepEqual(inspectTurn([announce, { role: "assistant", content: [{ type: "text", text: "Done." }] }]), { kind: "skip", reason: "not-human" });
+    assert.deepEqual(inspectTurn([{ role: "user", content: "hi" }]), { kind: "skip", reason: "no-reply" });
     assert.deepEqual(classifyTurn({ ...humanCtx, inputProvenance: { kind: "inter_session", sourceTool: "sessions_send" } }), { human: false, reason: "not-human" });
   });
 });
@@ -191,7 +192,8 @@ describe("run provenance (embedded agent_end)", () => {
     await emit(api, "agent_end", { runId: "run-2", messages: settle, success: true }, { ...humanCtx, runId: "run-2" });
     await api.services[0].stop();
     assert.equal(writes().length, 1);
-    assert.match(await status(api), /skipped: not-human 2$/m);
+    // The announce: run is a settle run with nothing to pair; a settle input under a plain run id is refused.
+    assert.match(await status(api), /skipped: not-human 1, pair-missing 1$/m);
   });
 
   test("the prompt build's settle provenance is enough even if the transcript lost the stamp", async () => {

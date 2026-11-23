@@ -10,6 +10,22 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 
 ## [Unreleased]
 
+### Added
+
+- **Delegated turns are captured** ([#17](https://github.com/ggettert/openclaw-mempalace-memory/issues/17)).
+  A human turn that hands off with `sessions_yield` used to be lost: it had no reply, and the
+  host's settle run that answers it has the host's wake as input. The plugin now keeps a bounded
+  in-memory record per session: a hash of the human message (never the text), the session
+  incarnation and the audience kind (256 sessions, 6 h). It pairs that record with the settle
+  run's reply. The settle run's own host-minted audience must allow capture, have been seen live,
+  and match the yielding turn's kind. The pair is captured as one drawer whose header carries the
+  yielding run id and `via=settle`. A newer human message, a reset, session end, expiry or a silent
+  settle drops the pending record. The yield acknowledgment is never archived. Embedded runtime
+  only. New `paired` counter in `/mempalace_status`.
+- Skip reasons: `no-exchange` is split into `no-reply`, `silent-reply`, `no-user-text` and
+  `not-human`. New `yielded` and `pair-missing` / `pair-stale` / `pair-expired` /
+  `pair-ambiguous` / `pair-audience` / `pair-hops`. Up to 32 distinct reasons are now tracked per agent (was 24).
+
 ### Security
 
 - **Host-started runs on CLI-backed agents are no longer archived as human turns.** From OpenClaw

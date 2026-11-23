@@ -430,7 +430,7 @@ mempalace-memory 2.0.0-alpha.1 (auto-recall on, auto-capture on)
 palace: last connect ok at 2026-11-23T18:00:01.112Z; last ok 2026-11-23T18:20:44.090Z; last error timeout at 2026-11-23T18:05:12.400Z
 agent wren: memory enabled
   recall: 41 injected, 9 no hits, last 2026-11-23T18:20:43.871Z; skipped: back-off 2, conversation-not-allowed 5, timeout 1
-  capture: 38 queued, 37 written, 1 already present, 0 dropped, 0 failed, last 2026-11-23T18:20:44.090Z; skipped: subagent 12, trigger:heartbeat 30
+  capture: 38 queued, 6 paired, 37 written, 1 already present, 0 dropped, 0 failed, last 2026-11-23T18:20:44.090Z; skipped: subagent 12, trigger:heartbeat 30, yielded 6
 Counters reset when the plugin reloads.
 ```
 
@@ -459,7 +459,11 @@ command is absent.
 | `subagent`, `automation`, `acp`, `heartbeat`, `incognito`, `trigger:*`, `no-session-key` | Capture: not a human turn. `incognito` also counts recall skipped in incognito sessions. |
 | `not-human` | Capture only: the host started the run, not a person. Examples: a subagent settle or announce run (`announce:…` run id), a `sessions_send` message, or an exec-completion or other system input. The host says so in the run's input provenance. |
 | `provenance-unknown` | Capture only, CLI-backed agents: the plugin never saw this run's input provenance (its prompt-build hook didn't run, for example with `allowPromptInjection: false`), and the CLI runtime doesn't record it on the message. The turn is skipped rather than guessed. |
-| `no-exchange` | Capture only: the run had no complete user/assistant text exchange, or the reply was a silent sentinel (`NO_REPLY`, `HEARTBEAT_OK`). |
+| `no-reply` | Capture only: the run wrote no assistant text, for example it only called tools, or a `sessions_yield` didn't pause it. |
+| `silent-reply` | Capture only: the reply was a silent sentinel (`NO_REPLY`, `HEARTBEAT_OK`). |
+| `no-user-text` | Capture only: the human message has no text (for example, image only). |
+| `yielded` | Capture only, not a loss: the turn handed off with `sessions_yield` and its answer will come from the settle run (see [Delegated turns](#delegated-turns)). `paired` counts the captures that followed. |
+| `pair-missing`, `pair-stale`, `pair-expired`, `pair-ambiguous`, `pair-audience`, `pair-hops` | Capture only: a settle reply that couldn't be paired with its human message. There was no pending hand-off (plugin reload, or a newer human message superseded it), a different session incarnation, more than 6 h, other input or assistant text in between, a different audience kind, or more than 8 chained hand-offs. |
 
 Turning `autoRecall` or `autoCapture` off isn't counted per turn; the status header shows it.
 
@@ -475,7 +479,8 @@ Turning `autoRecall` or `autoCapture` off isn't counted per turn; the status hea
   - a header with the agent id, `source=private` or `source=shared`, session key, run id, channel
     and timestamp
   - the human message (up to 4,000 characters)
-  - the assistant's reply (up to 4,000 characters)
+  - the assistant's reply (up to 4,000 characters). For a delegated turn this is the reply from the
+    settle run, and the header adds `via=settle` (see [Delegated turns](#delegated-turns)).
 
   Recall blocks and media placeholders are removed from the message first. A
   `[openclaw conversation]` marker inside the text is rewritten to `(openclaw conversation)`, so
@@ -491,7 +496,9 @@ Turning `autoRecall` or `autoCapture` off isn't counted per turn; the status hea
   redaction and every pattern runs in linear time, so a huge message can't stall the Gateway.
   Redaction is pattern-based and conservative. Don't rely on it as your only protection for secrets
   you paste into chat.
-- **Nothing local.** The plugin keeps no files or database. Pending writes live in a bounded
+- **Nothing local.** The plugin keeps no files or database. A delegated turn waiting for its settle
+  reply is remembered in memory as a SHA-256 hash of the human message plus run and session
+  identifiers, never the text (at most 256 sessions, 6 h). Pending writes live in a bounded
   in-memory queue (up to 32 pending writes, serialized per session, 3 attempts each), which is
   drained for up to 4 s on shutdown and is lost on a crash.
 - **The API key** is read from your SecretRef on first use and held in memory. It's sent only as
@@ -501,6 +508,31 @@ Turning `autoRecall` or `autoCapture` off isn't counted per turn; the status hea
 - **Errors.** Logs and tool results carry an error class (`timeout`, `http`, `auth`, …) or a fixed
   message, never text from the palace's response. Server error details appear only at
   `logLevel: "debug"`, truncated to one line.
+
+### Delegated turns
+
+An agent that delegates calls `sessions_spawn`, then `sessions_yield` with a short acknowledgment.
+That turn ends with tool calls only, and the real answer arrives later in a host continuation (a
+"settle" run, id `announce:requester-settle:…`). The settle run's input is the host's wake message,
+not the human's. The plugin pairs the two:
+
+1. When a human turn ends with a `sessions_yield` that paused it, and the turn's own audience allows
+   capture, the plugin remembers the session (a hash of the human message, never the text) and counts
+   `yielded`. The acknowledgment is never archived.
+2. When the settle run for that session ends with a reply, the plugin captures *human message +
+   settle reply* as one drawer marked `via=settle`, with the yielding turn's run id. All of these
+   must hold first:
+   - the settle run's own audience is host-minted, was seen live during the run and was released
+     normally, and is the same kind as the yielding turn's;
+   - the session incarnation (`sessionId`) is the same;
+   - the human message is still in the transcript with the same hash and timestamp;
+   - only tool activity and host wakes lie between that message and the settle input.
+3. A newer human message in the session, a reset, the session ending, 6 h passing, or a silent
+   settle reply drops the pending hand-off. Chained hand-offs (a settle run that yields again) pair
+   the final reply, up to 8 hops. Subagent, cron and ACP sessions never pair.
+
+Pairing needs the provenance the embedded runtime stamps on the settle wake. CLI-backed agents
+(`claude-cli`) don't pair: their delegated turns count `no-reply` and their settle runs `not-human`.
 
 ### Audience model
 
@@ -576,6 +608,10 @@ security issues in the public tracker.** See [SECURITY.md](./SECURITY.md).
   doesn't end in `-shared` and turn on `shareArchiveAcrossAgents`, later chunks of its old captures
   can reach private recall. With the default isolation they can't (the room is no longer the
   agent's).
+- **Delegated turns need the embedded runtime and a live Gateway.** Pending hand-offs are in memory,
+  so a reload or restart between the yield and the settle reply loses the turn (`pair-missing`).
+  If compaction removes the human message before the settle reply arrives, it is lost the same way.
+  A turn that writes interim text before it yields is archived with that text, as before, and isn't paired.
 - **Revocation after release.** OpenClaw stops tracking a turn's memory audience once the run has
   released it. A session reset that lands after the run ended, but before the plugin's `agent_end`
   handler runs, can't be detected, so that last turn may still be archived.

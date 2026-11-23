@@ -103,7 +103,7 @@ describe("registration", () => {
     try {
       const api = setup();
       assert.deepEqual([...api.tools.keys()].sort(), ["memory_recall", "memory_store"]);
-      assert.deepEqual([...api.hooks.keys()].sort(), ["agent_end", "before_prompt_build", "llm_input"]);
+      assert.deepEqual([...api.hooks.keys()].sort(), ["agent_end", "before_prompt_build", "before_reset", "llm_input", "session_end"]);
       assert.equal(api.hooks.get("before_prompt_build").opts.requiresToolAuthority, true);
       assert.deepEqual(api.capabilities[0].recallToolNames, ["memory_recall"]);
       await new Promise((r) => setTimeout(r, 50));
@@ -571,7 +571,7 @@ describe("visible skips", () => {
     assert.match(text, /^palace: last connect not yet; last ok 20\d\d-.+Z; last error none$/m);
     assert.match(text, /^agent main: memory enabled$/m);
     assert.match(text, /recall: 1 injected, 1 no hits, last 20\d\d-.+; skipped: audience-missing 1, conversation-not-allowed 1, tool-policy 1$/m);
-    assert.match(text, /capture: 2 queued, 1 written, 1 already present, 0 dropped, 0 failed, last 20\d\d-.+; skipped: conversation-not-allowed 1, subagent 1$/m);
+    assert.match(text, /capture: 2 queued, 0 paired, 1 written, 1 already present, 0 dropped, 0 failed, last 20\d\d-.+; skipped: conversation-not-allowed 1, subagent 1$/m);
     for (const secret of [API_KEY, palace.url, "127.0.0.1", humanCtx.sessionKey, "channel:999", "Deploy window", "Tuesdays"]) {
       assert.ok(!text.includes(secret), `status must not contain ${secret}`);
     }
@@ -609,8 +609,8 @@ describe("visible skips", () => {
     const agents = diag.snapshot();
     assert.equal(Object.keys(agents).length, 65, "64 agents plus one overflow bucket");
     assert.equal(agents.other.capture.skipped.reason0, 36);
-    assert.equal(Object.keys(agents.agent0.recall.skipped).length, 25, "24 reasons plus other");
-    assert.equal(agents.agent0.recall.skipped.other, 16);
+    assert.equal(Object.keys(agents.agent0.recall.skipped).length, 33, "32 reasons plus other");
+    assert.equal(agents.agent0.recall.skipped.other, 8);
     assert.equal(lines.length, 257, "256 log-once lines plus one cap notice");
     assert.match(lines.at(-1), /further new ones are counted only/);
   });

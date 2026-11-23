@@ -28,6 +28,7 @@ import {
 import { McpError, McpHttpClient } from "./mcp-client.js";
 import { addDrawer, agentScope, searchPalace } from "./palace.js";
 import {
+  type HumanRef,
   type Provenance,
   type RecallHit,
   type RunInput,
@@ -37,7 +38,8 @@ import {
   escapeHeader,
   formatRecallContext,
   fromSession,
-  readExchange,
+  inspectTurn,
+  pairedHuman,
   redactSecrets,
   runOrigin,
   sharedOrigin,
@@ -541,6 +543,59 @@ function registerPlugin(api: OpenClawPluginApi): void {
     return undefined;
   });
 
+  const enqueueCapture = (agentId: string, sessionKey: string, access: Access, content: string, job: string) => {
+    const shared = access.audience !== "owner-private";
+    const accepted = queue.enqueue(sessionKey, {
+      label: job,
+      agentId,
+      run: async () => {
+        const now = currentConfig();
+        const room = shared ? sharedRoom(now, agentId, access.rule) : ownerRoom(now, agentId);
+        const result = await addDrawer(getClient(), { wing: now.archiveWing, room, content }, WRITE_TIMEOUT_MS);
+        diag.palaceOk();
+        diag.captured(agentId, result.existed);
+        rememberWritten(sessionKey, result.id);
+        log("debug", `captured ${job} as ${result.id}${result.existed ? " (already present)" : ""}`);
+      },
+    });
+    if (accepted) diag.agent(agentId).capture.queued++;
+    else {
+      diag.agent(agentId).capture.dropped++;
+      log("warn", `capture queue full or stopped; dropped ${job}`);
+    }
+    return accepted;
+  };
+
+  // Delegated turns: a human turn that hands off with sessions_yield has no reply of its own; the
+  // host answers later in a settle run (`announce:requester-settle:…`) on the same session, whose
+  // input is the host's wake, not the human message. The host links the two runs only by session,
+  // so remember the yielding turn per session (a hash of the human message, never its text) and
+  // pair it with that settle run's reply. Embedded runtime only: pairing needs the host's
+  // message-level provenance. Each run is checked against its own host-minted audience.
+  type PendingYield = {
+    sessionId?: string;
+    agentId: string;
+    audience: string;
+    ruleMatch?: string;
+    yieldRunId?: string;
+    human: HumanRef;
+    createdAt: number;
+    hops: number;
+  };
+  const pendingYields = new Map<string, PendingYield>();
+  const MAX_PENDING_YIELDS = 256;
+  const PENDING_YIELD_TTL_MS = 6 * 60 * 60_000;
+  const MAX_YIELD_HOPS = 8;
+  const forgetYield = (sessionKey?: string) => {
+    if (sessionKey) pendingYields.delete(sessionKey);
+  };
+  // A reset or ended session never pairs across its old and new incarnation (sessionId is checked too).
+  api.on("before_reset", (_event, ctx) => forgetYield(ctx.sessionKey));
+  api.on("session_end", (event, ctx) => {
+    forgetYield(event.sessionKey);
+    forgetYield(ctx.sessionKey);
+  });
+
   api.on("agent_end", async (event, ctx) => {
     const runId = event.runId ?? ctx.runId;
     const live = runId ? liveAudiences.get(runId) : undefined;
@@ -560,48 +615,92 @@ function registerPlugin(api: OpenClawPluginApi): void {
       if (isIncognitoSessionKey(ctx.sessionKey)) return diag.skip("capture", label, "incognito");
       if (!event.success) return diag.skip("capture", label, "failed-turn");
       if (!event.messages?.length) return diag.skip("capture", label, "no-messages");
+      // First on every path, settle included: subagent, cron, ACP and heartbeat sessions never capture.
       const verdict = classifyTurn(ctx);
       if (!verdict.human) return diag.skip("capture", label, verdict.reason);
       const agentId = resolveEnabledAgentId(ctx.agentId);
       if (!agentId) return diag.skip("capture", label, "memory-disabled");
-      const origin = runOrigin(runId, ctx.inputProvenance, input?.sessionKey === ctx.sessionKey ? input : undefined);
+      const sessionKey = ctx.sessionKey!;
+      const seen = input?.sessionKey === ctx.sessionKey ? input : undefined;
+      const seenLive = live !== undefined && live.audience === ctx.memoryAudience && live.sessionKey === ctx.sessionKey;
+      const shape = inspectTurn(event.messages);
+
+      if (shape.kind === "settle") {
+        // The wake's provenance and the run id only select this path; nothing here grants access.
+        const provenance = ctx.inputProvenance ?? seen?.provenance;
+        const settleRun =
+          runId?.startsWith("announce:") &&
+          stampsMessageProvenance(ctx) &&
+          (provenance ? provenance.kind === "inter_session" && provenance.sourceTool === "subagent_settle" : !seen);
+        if (!settleRun) return diag.skip("capture", agentId, "not-human");
+        const pending = pendingYields.get(sessionKey);
+        if (!pending) return diag.skip("capture", agentId, "pair-missing");
+        const drop = (reason: string) => (pendingYields.delete(sessionKey), diag.skip("capture", agentId, reason));
+        if (Date.now() - pending.createdAt > PENDING_YIELD_TTL_MS) return drop("pair-expired");
+        if (!ctx.sessionId || pending.sessionId !== ctx.sessionId || pending.agentId !== agentId) return drop("pair-stale");
+        if (shape.outcome === "yielded") {
+          // Chained hand-off: the settle run yielded again; its own settle carries the reply.
+          if (++pending.hops > MAX_YIELD_HOPS) return drop("pair-hops");
+          return diag.skip("capture", agentId, "yielded");
+        }
+        if (shape.outcome !== "reply") return drop(shape.outcome);
+        const access = memoryAccess(ctx, agentId, current, { acceptReleased: seenLive });
+        if (!access.capture) return drop(audienceReason(access.audience));
+        if (access.audience !== pending.audience || access.rule?.match !== pending.ruleMatch) return drop("pair-audience");
+        const human = pairedHuman(event.messages, shape.input, pending.human);
+        if ("reason" in human) return drop(human.reason);
+        pendingYields.delete(sessionKey);
+        log("debug", `paired a settle reply for agent ${agentId} (audience ${access.audience})`);
+        const content = captureContent({
+          agentId,
+          source: access.audience === "owner-private" ? "private" : "shared",
+          sessionKey,
+          // The settle run id embeds the session key; the header and logs use the yielding run's.
+          runId: pending.yieldRunId,
+          via: "settle",
+          channel: ctx.channel,
+          exchange: { user: human.user, assistant: shape.reply, ...(human.timestamp ? { timestamp: human.timestamp } : {}) },
+        });
+        if (enqueueCapture(agentId, sessionKey, access, content, `${agentId}:${pending.yieldRunId ?? "run"}:settle`)) diag.agent(agentId).capture.paired++;
+        return;
+      }
+
+      const origin = runOrigin(runId, ctx.inputProvenance, seen);
       if (origin === "host") return diag.skip("capture", agentId, "not-human");
       if (origin === "unknown" && !stampsMessageProvenance(ctx)) return diag.skip("capture", agentId, "provenance-unknown");
-      const read = readExchange(event.messages);
-      if ("skip" in read) return diag.skip("capture", agentId, read.skip);
-      const { exchange } = read;
-      const seenLive = live !== undefined && live.audience === ctx.memoryAudience && live.sessionKey === ctx.sessionKey;
+      // Another session's or the system's input (sessions_send, announce) doesn't supersede a hand-off.
+      if (shape.kind === "skip" && shape.reason === "not-human") return diag.skip("capture", agentId, shape.reason);
+      // A newer human turn in the session supersedes a pending hand-off: a later settle reply may
+      // answer either message.
+      forgetYield(sessionKey);
+      if (shape.kind === "skip") return diag.skip("capture", agentId, shape.reason);
       const access = memoryAccess(ctx, agentId, current, { acceptReleased: seenLive });
       if (!access.capture) return diag.skip("capture", agentId, audienceReason(access.audience));
-      const sessionKey = ctx.sessionKey!;
-      const shared = access.audience !== "owner-private";
+      if (shape.kind === "yielded") {
+        // Pairing needs the settle input's message-level provenance (embedded runtime only).
+        if (!stampsMessageProvenance(ctx)) return diag.skip("capture", agentId, "no-reply");
+        pendingYields.set(sessionKey, {
+          sessionId: ctx.sessionId,
+          agentId,
+          audience: access.audience,
+          ruleMatch: access.rule?.match,
+          yieldRunId: runId,
+          human: shape.human,
+          createdAt: Date.now(),
+          hops: 0,
+        });
+        if (pendingYields.size > MAX_PENDING_YIELDS) pendingYields.delete(pendingYields.keys().next().value!);
+        return diag.skip("capture", agentId, "yielded");
+      }
       const content = captureContent({
         agentId,
-        source: shared ? "shared" : "private",
+        source: access.audience === "owner-private" ? "private" : "shared",
         sessionKey,
-        runId: event.runId ?? ctx.runId,
+        runId,
         channel: ctx.channel,
-        exchange,
+        exchange: shape.exchange,
       });
-      const job = `${agentId}:${event.runId ?? ctx.runId ?? "run"}`;
-      const accepted = queue.enqueue(sessionKey, {
-        label: job,
-        agentId,
-        run: async () => {
-          const now = currentConfig();
-          const room = shared ? sharedRoom(now, agentId, access.rule) : ownerRoom(now, agentId);
-          const result = await addDrawer(getClient(), { wing: now.archiveWing, room, content }, WRITE_TIMEOUT_MS);
-          diag.palaceOk();
-          diag.captured(agentId, result.existed);
-          rememberWritten(sessionKey, result.id);
-          log("debug", `captured ${job} as ${result.id}${result.existed ? " (already present)" : ""}`);
-        },
-      });
-      if (accepted) diag.agent(agentId).capture.queued++;
-      else {
-        diag.agent(agentId).capture.dropped++;
-        log("warn", `capture queue full or stopped; dropped ${job}`);
-      }
+      enqueueCapture(agentId, sessionKey, access, content, `${agentId}:${runId ?? "run"}`);
     } catch (error) {
       if (ctx.agentId?.trim()) diag.agent(normalizeAgentId(ctx.agentId)).capture.failed++;
       log("warn", `capture failed: ${describeError(error)}`);
@@ -626,6 +725,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       cooldowns.clear();
       liveAudiences.clear();
       runInputs.clear();
+      pendingYields.clear();
       writtenBySession.clear();
     },
   });
