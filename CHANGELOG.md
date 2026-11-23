@@ -75,8 +75,39 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
   state and counters. It shows no content, session keys, URL or key. Gateway `memory.status`
   health details carry the same per-agent counters.
 
+### Fixed
+
+- Auto-capture no longer depends on `before_prompt_build`. The plugin also notes the live memory
+  audience in `llm_input`, so capture keeps working with `allowPromptInjection: false` (which only
+  turns off auto-recall) and on turns where the host skips the authorized prompt build. A released
+  audience that was never seen live is now reported as `not-seen-live` instead of
+  `audience-stale`, and a pending-reset check failure as `audience-unavailable`.
+- Auto-recall no longer recalls later chunks of the current session's own archived turns. MemPalace
+  splits drawers over 800 characters, and only the first chunk carries the header; the plugin now
+  also remembers the drawer ids it captured per session (bounded).
+- Every skip is counted: `stopped`, `incognito` (recall and capture), `failed-turn`,
+  `no-messages`, `no-agent-id` (under `agent unknown`), `no-text` and `short-query`. Only
+  `autoRecall`/`autoCapture` off stay uncounted, since the status header shows them.
+- A turn with no text (for example, image only, `currentUserMessage: ""`) no longer searches the
+  palace with the prepared prompt and its channel metadata.
+- Errors the palace returns for a request (`tool` class, such as a rejected wing name) no longer
+  put auto-recall into the 60 s back-off; transport, auth and protocol failures still do.
+- After the palace restarts, an MCP session 404 re-initializes and retries the call once, instead
+  of failing it.
+- Anthropic-shaped tool results (`role: "user"` with only `tool_result` parts) no longer hide the
+  exchange from auto-capture.
+- Silent replies (`NO_REPLY`, `HEARTBEAT_OK`) aren't archived as answers.
+- Hits are ordered by the server's `effective_distance` (closet and hybrid boosts) when present.
+  Duplicate chunks of one drawer collapse to the best-ranked one.
+- Short questions in non-Latin scripts (2+ characters) are searched; the minimum stays 5 for ASCII.
+- Docs: the skill and README say `memory_search` / `memory_get` exist only if the setup provides
+  them. "Live changes" now describes OpenClaw's hybrid reload: config edits re-register the plugin
+  without a Gateway restart, and counters reset. `npm:` installs need `--force` when non-interactive.
+
 ### Changed
 
+- `engines.node` matches OpenClaw's range (`>=24.16.0 <25 || >=26.1.0`), and
+  `openclaw.install.minHostVersion` is `>=2026.11.5`.
 - **Breaking (config):** `conversations[].match` patterns now match whole `:`-separated segments.
   `*` is exactly one segment and `**` is any number of segments. A wildcard inside a segment
   (`…:channel:123*`) is rejected because it also matched other channels whose id starts the same

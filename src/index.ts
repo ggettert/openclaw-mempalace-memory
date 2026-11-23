@@ -55,6 +55,11 @@ const LEVELS: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error:
 // Host memory-audience.ts: the attempt released the audience normally when it returned. Every other
 // currency error (reset, delete, reassignment, pending reset) means the turn must not be captured.
 const RELEASED = "memory audience was released by its owner";
+const UNAVAILABLE = "memory audience currency is unavailable";
+/** Error classes that start the per-agent recall back-off: the palace or the link is unhealthy. */
+const BACK_OFF_CLASSES = new Set(["timeout", "http", "auth", "closed", "protocol", "config"]);
+const MAX_WRITTEN_SESSIONS = 256;
+const MAX_WRITTEN_PER_SESSION = 64;
 
 // Guards against the host invoking register() twice on one api object; weak, so nothing leaks.
 const registeredApis = new WeakSet<object>();
@@ -71,7 +76,13 @@ type Access = { recall: boolean; capture: boolean; store: boolean; rule?: Conver
 const NO_ACCESS = (audience: string): Access => ({ recall: false, capture: false, store: false, audience });
 /** Skip reason code for a denied audience. */
 const audienceReason = (audience: string) =>
-  audience === "conversation" ? "conversation-not-allowed" : audience === "config-invalid" ? audience : `audience-${audience}`;
+  audience === "conversation"
+    ? "conversation-not-allowed"
+    : audience === "config-invalid"
+      ? audience
+      : audience === "released"
+        ? "not-seen-live"
+        : `audience-${audience}`;
 
 /**
  * Who may read or write memory in this turn, from the host-minted memory audience (never inferred
@@ -88,7 +99,12 @@ function memoryAccess(ctx: AudienceContext, agentId: string, cfg: LiveConfig, { 
   try {
     ctx.assertMemoryAudienceCurrent?.();
   } catch (error) {
-    if (!(acceptReleased && (error as Error)?.message === RELEASED)) return NO_ACCESS("stale");
+    const message = String((error as Error)?.message ?? "");
+    if (message === RELEASED) {
+      if (!acceptReleased) return NO_ACCESS("released");
+    } else {
+      return NO_ACCESS(message.startsWith(UNAVAILABLE) ? "unavailable" : "stale");
+    }
   }
   if (audience.kind === "owner-private") return { recall: true, capture: true, store: true, audience: audience.kind };
   if (audience.kind !== "conversation" || !audience.sessionKey) return NO_ACCESS(audience.kind);
@@ -104,9 +120,14 @@ const recallScope = (cfg: PalaceConfig, agentId: string, access?: Access) => ({
   archive: archiveScope(cfg, agentId),
 });
 
-/** Marks hits that came from a shared conversation; drops this session's own archived turns. */
-function prepareHits(cfg: PalaceConfig, hits: RecallHit[], sessionKey?: string): RecallHit[] {
+/**
+ * Marks hits that came from a shared conversation; drops this session's own archived turns. MemPalace
+ * splits long drawers into chunks and only the first carries the header, so `written` (drawer ids
+ * this process captured for the session) catches the later chunks.
+ */
+function prepareHits(cfg: PalaceConfig, hits: RecallHit[], sessionKey?: string, written?: ReadonlySet<string>): RecallHit[] {
   return hits
+    .filter((hit) => !written?.has(hit.id))
     .map((hit) => {
       // Headers count only in the archive wing; elsewhere they are just text someone stored.
       const archived = canon(hit.wing) === canon(cfg.archiveWing);
@@ -220,10 +241,27 @@ function registerPlugin(api: OpenClawPluginApi): void {
   };
   const recordFailure = (agentId: string, cause: unknown) => {
     diag.palaceError(cause);
-    cooldowns.set(agentId, { until: Date.now() + COOLDOWN_MS, error: errorClass(cause) });
-    log("warn", `recall failed for agent ${agentId}, backing off ${COOLDOWN_MS / 1000}s: ${describeError(cause)}`);
+    const kind = errorClass(cause);
+    // A tool-level error (e.g. the server rejecting an argument) says nothing about palace health.
+    if (BACK_OFF_CLASSES.has(kind)) {
+      cooldowns.set(agentId, { until: Date.now() + COOLDOWN_MS, error: kind });
+      log("warn", `recall failed for agent ${agentId}, backing off ${COOLDOWN_MS / 1000}s: ${describeError(cause)}`);
+    } else {
+      log("warn", `recall failed for agent ${agentId}: ${describeError(cause)}`);
+    }
     logDetail("recall failure detail", cause);
   };
+
+  // Drawer ids captured per session (bounded LRU), so recall can drop this session's own chunks.
+  const writtenBySession = new Map<string, string[]>();
+  const rememberWritten = (sessionKey: string, id: string) => {
+    const ids = writtenBySession.get(sessionKey) ?? [];
+    writtenBySession.delete(sessionKey);
+    if (!ids.includes(id)) ids.push(id);
+    writtenBySession.set(sessionKey, ids.slice(-MAX_WRITTEN_PER_SESSION));
+    if (writtenBySession.size > MAX_WRITTEN_SESSIONS) writtenBySession.delete(writtenBySession.keys().next().value!);
+  };
+  const writtenIn = (sessionKey?: string) => (sessionKey ? new Set(writtenBySession.get(sessionKey)) : undefined);
 
   const resolveEnabledAgentId = (raw: string | undefined, config = runtimeConfig()): string | undefined => {
     if (!raw?.trim()) return undefined;
@@ -406,30 +444,44 @@ function registerPlugin(api: OpenClawPluginApi): void {
     if (liveAudiences.size > MAX_LIVE_AUDIENCES) liveAudiences.delete(liveAudiences.keys().next().value!);
   };
 
+  // llm_input runs on every model call of the embedded runner while the audience is still current,
+  // and needs only conversation access, so capture keeps working with allowPromptInjection: false
+  // (which unregisters before_prompt_build) and when the authorized prompt build is skipped.
+  api.on("llm_input", (_event, ctx) => {
+    if (!stopped && !isIncognitoSessionKey(ctx.sessionKey)) rememberLiveAudience(ctx);
+  });
+
   api.on(
     "before_prompt_build",
     async (event, ctx) => {
-      if (stopped || isIncognitoSessionKey(ctx.sessionKey)) return undefined;
-      rememberLiveAudience(ctx);
-      const current = currentConfig();
-      if (!current.autoRecall) return undefined;
       const label = ctx.agentId?.trim() ? normalizeAgentId(ctx.agentId) : "unknown";
+      if (stopped) return diag.skip("recall", label, "stopped");
+      const incognito = isIncognitoSessionKey(ctx.sessionKey);
+      if (!incognito) rememberLiveAudience(ctx);
+      const current = currentConfig();
+      // autoRecall off is shown in the status header, so it isn't counted per turn.
+      if (!current.autoRecall) return undefined;
+      if (incognito) return diag.skip("recall", label, "incognito");
       const authority = ctx.toolAuthority;
       if (!authority) return diag.skip("recall", label, "no-tool-authority");
       authority.assertActive();
       if (!authority.allows("memory_recall")) return diag.skip("recall", label, "tool-policy");
       const agentId = resolveEnabledAgentId(ctx.agentId);
       if (!agentId) return diag.skip("recall", label, "memory-disabled");
-      const raw = typeof event.currentUserMessage === "string" && event.currentUserMessage.trim() ? event.currentUserMessage : event.prompt;
+      // An empty currentUserMessage means the turn has no text (e.g. image only); never fall back to
+      // the prepared prompt, which carries channel metadata. Only legacy hosts omit the field.
+      const raw = typeof event.currentUserMessage === "string" ? event.currentUserMessage : event.prompt;
       const query = cleanUserText(raw ?? "");
-      if (query.length < 5) return undefined;
+      if (!query) return diag.skip("recall", agentId, "no-text");
+      // CJK and other non-Latin scripts pack a question into fewer characters.
+      if (query.length < (/[^\x00-\x7f]/.test(query) ? 2 : 5)) return diag.skip("recall", agentId, "short-query");
       const access = memoryAccess(ctx, agentId, current);
       if (!access.recall) return diag.skip("recall", agentId, audienceReason(access.audience));
       if (cooldown(agentId)) return diag.skip("recall", agentId, "back-off");
       try {
         // Over-fetch slightly: this session's own archived turns are already in context.
         const found = await searchPalace(getClient(), recallScope(current, agentId, access), query, current.recallLimit + 3, current.recallTimeoutMs);
-        const hits = prepareHits(current, found, ctx.sessionKey).slice(0, current.recallLimit);
+        const hits = prepareHits(current, found, ctx.sessionKey, writtenIn(ctx.sessionKey)).slice(0, current.recallLimit);
         diag.palaceOk();
         authority.assertActive();
         const after = memoryAccess(ctx, agentId, currentConfig());
@@ -452,10 +504,16 @@ function registerPlugin(api: OpenClawPluginApi): void {
     const live = runId ? liveAudiences.get(runId) : undefined;
     if (runId) liveAudiences.delete(runId);
     try {
-      if (stopped || !event.success || !event.messages?.length || !ctx.agentId?.trim()) return;
+      const label = ctx.agentId?.trim() ? normalizeAgentId(ctx.agentId) : "unknown";
+      if (stopped) return diag.skip("capture", label, "stopped");
       const current = currentConfig();
+      // autoCapture off is shown in the status header, so it isn't counted per turn.
       if (!current.autoCapture) return;
-      const label = normalizeAgentId(ctx.agentId);
+      if (!ctx.agentId?.trim()) return diag.skip("capture", label, "no-agent-id");
+      // Incognito agent_end events carry no messages; name the reason instead of "no-messages".
+      if (isIncognitoSessionKey(ctx.sessionKey)) return diag.skip("capture", label, "incognito");
+      if (!event.success) return diag.skip("capture", label, "failed-turn");
+      if (!event.messages?.length) return diag.skip("capture", label, "no-messages");
       const verdict = classifyTurn(ctx);
       if (!verdict.human) return diag.skip("capture", label, verdict.reason);
       const agentId = resolveEnabledAgentId(ctx.agentId);
@@ -485,6 +543,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
           const result = await addDrawer(getClient(), { wing: now.archiveWing, room, content }, WRITE_TIMEOUT_MS);
           diag.palaceOk();
           diag.captured(agentId, result.existed);
+          rememberWritten(sessionKey, result.id);
           log("debug", `captured ${job} as ${result.id}${result.existed ? " (already present)" : ""}`);
         },
       });
@@ -516,6 +575,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       client = undefined;
       cooldowns.clear();
       liveAudiences.clear();
+      writtenBySession.clear();
     },
   });
 

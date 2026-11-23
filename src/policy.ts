@@ -83,6 +83,17 @@ export function classifyTurn(ctx: TurnContext): { human: true } | { human: false
 
 type Message = { role?: unknown; content?: unknown; timestamp?: unknown; provenance?: { kind?: unknown } };
 
+/** Anthropic-shaped tool results arrive as user-role messages with only tool_result parts. */
+function isToolResult(message: Message): boolean {
+  const { content } = message;
+  if (!Array.isArray(content) || content.length === 0) return false;
+  const types = content.map((part) => (part && typeof part === "object" ? (part as { type?: unknown }).type : undefined));
+  return types.includes("tool_result") && !types.includes("text");
+}
+
+/** Replies that mean "say nothing"; they aren't an answer worth archiving. */
+const SILENT_REPLY = /^(?:NO_REPLY|HEARTBEAT_OK)$/;
+
 function messageText(message: Message): string {
   const { content } = message;
   if (typeof content === "string") return content;
@@ -134,7 +145,8 @@ export function lastExchange(messages: unknown[]): Exchange | undefined {
     if (message.role === "assistant" && !assistant) {
       assistant = messageText(message).trim();
     } else if (message.role === "user") {
-      if (!assistant) return undefined;
+      if (isToolResult(message)) continue;
+      if (!assistant || SILENT_REPLY.test(assistant)) return undefined;
       // A user-role entry injected by another session or the system is not human input.
       const kind = message.provenance?.kind;
       if (kind !== undefined && kind !== "external_user") return undefined;
@@ -204,7 +216,16 @@ export function fromSession(text: string, sessionKey: string | undefined): boole
   return Boolean(sessionKey) && captureHeader(text)?.session === sessionKey;
 }
 
-export type RecallHit = { id: string; wing: string; room: string; text: string; distance: number; shared?: boolean };
+export type RecallHit = {
+  id: string;
+  wing: string;
+  room: string;
+  text: string;
+  distance: number;
+  /** Server rank (effective_distance, with closet and hybrid boosts); falls back to distance. */
+  rank?: number;
+  shared?: boolean;
+};
 
 /**
  * Recalled text can't contain markup: angle brackets become look-alikes, control and format

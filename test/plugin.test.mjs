@@ -103,7 +103,7 @@ describe("registration", () => {
     try {
       const api = setup();
       assert.deepEqual([...api.tools.keys()].sort(), ["memory_recall", "memory_store"]);
-      assert.deepEqual([...api.hooks.keys()].sort(), ["agent_end", "before_prompt_build"]);
+      assert.deepEqual([...api.hooks.keys()].sort(), ["agent_end", "before_prompt_build", "llm_input"]);
       assert.equal(api.hooks.get("before_prompt_build").opts.requiresToolAuthority, true);
       assert.deepEqual(api.capabilities[0].recallToolNames, ["memory_recall"]);
       await new Promise((r) => setTimeout(r, 50));
