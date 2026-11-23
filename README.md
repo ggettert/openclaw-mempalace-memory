@@ -59,7 +59,9 @@ openclaw plugins install npm:@ggettert/openclaw-mempalace-memory@alpha
 
 While only prereleases exist, pass the `@alpha` tag or an exact version
 (`@2.0.0-alpha.1`); OpenClaw won't install a prerelease from an unversioned npm spec. After a
-stable release, `openclaw plugins install @ggettert/openclaw-mempalace-memory` is enough.
+stable release, `openclaw plugins install @ggettert/openclaw-mempalace-memory` is enough. An
+`npm:` install asks for confirmation because npm isn't a trusted source by default; in scripts,
+review the package and pass `--force`.
 
 When the Gateway loads the plugin, OpenClaw logs a warning that it **can't verify where this
 plugin came from**. That's expected for every third-party plugin: it means "not an official OpenClaw
@@ -93,9 +95,9 @@ In `~/.openclaw/openclaw.json` (JSON5):
       "mempalace-memory": {
         enabled: true,
         hooks: {
-          // Required: lets the plugin read the turn in before_prompt_build (recall) and agent_end (capture).
+          // Required: lets the plugin read the turn (before_prompt_build, llm_input, agent_end).
           allowConversationAccess: true,
-          // Default true. false disables auto-recall injection.
+          // Default true. false turns off auto-recall only; auto-capture keeps working.
           allowPromptInjection: true,
         },
         config: {
@@ -108,8 +110,9 @@ In `~/.openclaw/openclaw.json` (JSON5):
 }
 ```
 
-`hooks` sits next to `config`, not inside it. Restart the Gateway, then check the log for
-`mempalace-memory: registered` and `mempalace-memory: connected`. If the config is missing or
+`hooks` sits next to `config`, not inside it. With OpenClaw's default hybrid config reload the
+change applies on save (restart the Gateway only if you turned config reload off). Then check the
+log for `mempalace-memory: registered` and `mempalace-memory: connected`. If the config is missing or
 invalid, the plugin logs `mempalace-memory: disabled until configured (…)` and does nothing else.
 
 If your tool policy uses a restrictive profile or allowlist, allow `memory_recall` and
@@ -124,7 +127,8 @@ The package ships a short agent skill, `mempalace-memory`
 ([`skills/mempalace-memory/SKILL.md`](skills/mempalace-memory/SKILL.md)). It teaches agents how to
 use the plugin:
 
-- `memory_recall` (palace) vs `memory_search` (local notes files), and that auto-recall already adds
+- `memory_recall` (palace) vs `memory_search` (local notes files, only if your setup also provides
+  it; this plugin doesn't), and that auto-recall already adds
   a few memories;
 - when `memory_store` is worth it, and how to write a self-contained drawer;
 - that recalled text is untrusted reference data;
@@ -211,15 +215,20 @@ case-insensitively and treat `-`, `_`, space and `.` as the same character. So `
 excludes `source_docs` and `Source.Docs`, and `my-wing` matches `my_wing`. The defaults already
 use underscore names.
 
-**Live changes.** Every option except `url` and `apiKey` is re-read on each turn, so toggling
-`autoRecall`, `autoCapture`, the wing scope or `conversations` applies to the next turn. `url` and
-`apiKey` are fixed when the plugin registers.
+**Live changes.** Editing `plugins.entries.mempalace-memory` (including `config`) re-registers
+the plugin under OpenClaw's default hybrid config reload: the old instance drains its capture
+queue for up to 4 s and a new one starts with the new settings, `url` and `apiKey` included. No
+Gateway restart is needed. The `/mempalace_status` counters start again from zero, and a turn that
+was in flight during the edit may not be captured. Within an instance the plugin also re-reads its
+config on each turn.
 
-**Invalid live config fails closed.** If the live config stops parsing (for example, a typo in a
-wing name), the plugin doesn't fall back to the last good config. Auto-recall, auto-capture, both
-tools and Gateway `memory.search` / `memory.get` stay off until the config is valid again. It logs
-a `warn` naming the problem (at most once per 10 minutes per error, never with secrets), and
-`/mempalace_status` shows `config: INVALID …`.
+**Invalid config fails closed.** An edit that doesn't parse (for example, a typo in a wing name)
+never falls back to the last good config. When the edit re-registers the plugin, the new instance
+logs `disabled until configured (…)` and does nothing. When a running instance reads an invalid
+config (for example, with config reload off), auto-recall, auto-capture, both tools and Gateway
+`memory.search` / `memory.get` stay off until it's valid again; the plugin logs a `warn` naming
+the problem (at most once per 10 minutes per error, never with secrets), and `/mempalace_status`
+shows `config: INVALID …`.
 
 **Per-agent opt-out.** An agent with `memory.search.enabled: false` (in its agent entry, or
 inherited from the top-level `memory.search`) gets no recall, capture or memory tools.
@@ -396,10 +405,17 @@ command is absent.
 | `config-invalid` | The live config doesn't parse; memory is off until it's fixed (the status header says why). |
 | `conversation-not-allowed` | A shared conversation that no `conversations` rule opts in for this kind of access. |
 | `no-tool-authority`, `tool-policy` | Recall only: the turn's tool policy doesn't allow `memory_recall`. |
-| `back-off`, `timeout`, `error` | Recall only: a recent palace failure, or this search failed. |
+| `back-off`, `timeout`, `error` | Recall only: a recent palace failure, or this search failed. Errors the palace returns for a request (for example, a rejected wing name in `memory_recall`) don't start the back-off. |
+| `no-text`, `short-query` | Recall only: the turn has no text (for example, image only), or its text is too short to search (under 5 characters, or 2 for non-Latin scripts). |
+| `stopped` | The plugin instance was stopping (for example, during a config reload). |
+| `not-seen-live` | Capture only: the run's memory audience was already released and the plugin never saw it current during the run, so it can't tell a normal end from a revocation. |
+| `audience-unavailable` | The host couldn't confirm the audience right now (a reset was pending). |
+| `failed-turn`, `no-messages`, `no-agent-id` | Capture only: the run failed, had no messages, or had no agent id (counted under `agent unknown`). |
 | `memory-disabled` | `memory.search.enabled` is false for the agent. |
-| `subagent`, `automation`, `acp`, `heartbeat`, `incognito`, `trigger:*`, `provenance:*`, `no-session-key` | Capture only: not a human turn. |
-| `no-exchange` | Capture only: the run had no complete user/assistant text exchange. |
+| `subagent`, `automation`, `acp`, `heartbeat`, `incognito`, `trigger:*`, `provenance:*`, `no-session-key` | Capture: not a human turn. `incognito` also counts recall skipped in incognito sessions. |
+| `no-exchange` | Capture only: the run had no complete user/assistant text exchange, or the reply was a silent sentinel (`NO_REPLY`, `HEARTBEAT_OK`). |
+
+Turning `autoRecall` or `autoCapture` off isn't counted per turn; the status header shows it.
 
 ---
 
@@ -474,7 +490,7 @@ security issues in the public tracker.** See [SECURITY.md](./SECURITY.md).
 | OpenClaw | `>=2026.11.5` (plugin API floor; built and tested against 2026.11.5) |
 | OpenClaw, Claude CLI-backed agents (`claude-cli` runtime) | `>=2026.11.10`. Earlier hosts give CLI-backed turns no memory audience ([openclaw/openclaw#194454](https://github.com/openclaw/openclaw/pull/194454)), so the plugin correctly does nothing for them. |
 | MemPalace server | 3.11 or newer recommended. 3.9.x works but is slow (see below). Needs the `mempalace_search`, `mempalace_get_drawer`, `mempalace_add_drawer` and `mempalace_status` MCP tools. |
-| Node.js | 24+ (the Gateway's runtime) |
+| Node.js | The Node version your OpenClaw runs on (`>=24.16.0 <25` or `>=26.1.0`) |
 
 ---
 
@@ -519,7 +535,7 @@ npm test          # builds dist/, then runs unit tests against a loopback mock M
 openclaw plugins install --link "$PWD"
 ```
 
-Requires Node 24+. Behind an egress proxy, set `NO_PROXY=127.0.0.1,localhost,::1` for the tests.
+Requires Node `>=24.16.0 <25` or `>=26.1.0`, like OpenClaw. Behind an egress proxy, set `NO_PROXY=127.0.0.1,localhost,::1` for the tests.
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for live smoke tests and the release process.
 
 ---

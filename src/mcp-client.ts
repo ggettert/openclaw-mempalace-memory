@@ -73,6 +73,13 @@ async function readBody(res: Response, max: number): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+/** HTTP 404 for a stateful session; callTool re-initializes and retries once. */
+class SessionExpired extends McpError {
+  constructor() {
+    super("MCP session expired (HTTP 404)", "http");
+  }
+}
+
 /** Minimal stateless-friendly MCP streamable-HTTP client. Connects lazily; no background work. */
 export class McpHttpClient {
   private nextId = 1;
@@ -133,9 +140,10 @@ export class McpHttpClient {
       throw new McpError(`authentication rejected (HTTP ${res.status})`, "auth");
     }
     if (res.status === 404 && this.sessionId) {
-      // Stateful server dropped our session: re-initialize on the next call.
+      // Stateful server dropped our session (e.g. it restarted): callTool re-initializes and retries once.
       this.sessionId = undefined;
       this.initialized = undefined;
+      throw new SessionExpired();
     }
     if (!res.ok && res.status !== 202) throw new McpError(`HTTP ${res.status}`, "http");
     if (!("id" in payload) || !body.trim()) return undefined;
@@ -173,8 +181,16 @@ export class McpHttpClient {
   /** Calls a MemPalace tool and returns its parsed JSON payload. Tool-level `{error}` throws. */
   async callTool(name: string, args: Record<string, unknown>, timeoutMs: number): Promise<any> {
     const signal = AbortSignal.any([this.closer.signal, AbortSignal.timeout(timeoutMs)]);
-    await this.ensureInitialized(signal);
-    const result = await this.rpc("tools/call", { name, arguments: args }, signal);
+    let result: any;
+    try {
+      await this.ensureInitialized(signal);
+      result = await this.rpc("tools/call", { name, arguments: args }, signal);
+    } catch (error) {
+      if (!(error instanceof SessionExpired)) throw error;
+      // One fresh session within the same deadline.
+      await this.ensureInitialized(signal);
+      result = await this.rpc("tools/call", { name, arguments: args }, signal);
+    }
     const text = result?.content?.find?.((c: { type?: string }) => c?.type === "text")?.text;
     let payload: any = text;
     if (typeof text === "string") {

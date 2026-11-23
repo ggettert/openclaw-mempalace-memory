@@ -1,6 +1,6 @@
 ---
 name: mempalace-memory
-description: Use long-term MemPalace memory well. Covers memory_recall vs memory_search, what auto-recall already adds, when to call memory_store, and memory privacy in shared chats.
+description: Use long-term MemPalace memory well. Covers memory_recall (and memory_search when your setup has it), what auto-recall already adds, when to call memory_store, and memory privacy in shared chats.
 homepage: https://github.com/ggettert/openclaw-mempalace-memory
 ---
 
@@ -14,14 +14,16 @@ Your long-term memory lives in a MemPalace "palace". Drawers (single memories) a
   exchange is saved automatically to the archive wing (default `openclaw_conversations`). Unless the
   operator shares the archive across agents, you only see your own agent's archive there.
 
-The palace is separate from your local notes files (`MEMORY.md`, `memory/*.md`).
+The palace is separate from your local notes files (`MEMORY.md`, `memory/*.md`). This plugin doesn't
+search those; `memory_search` and `memory_get` exist only if your setup also provides them. If they
+aren't in your tool list, use `memory_recall` and don't call them.
 
 ## Which tool
 
 | Need | Tool |
 | --- | --- |
 | Earlier conversations, people, decisions, preferences, anything from before this session | `memory_recall` |
-| Your own notes files in the workspace | `memory_search` (then `memory_get`) |
+| Your own notes files in the workspace, if your setup has `memory_search` | `memory_search` (then `memory_get`) |
 | Save a durable fact or decision to the palace | `memory_store` |
 
 **Auto-recall** already runs before each human turn. It adds up to a few relevant memories in a

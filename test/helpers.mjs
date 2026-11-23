@@ -11,7 +11,12 @@ export async function startMockPalace(opts = {}) {
     delayMs: 0,
     failNext: 0,
     toolDelays: {},
+    toolErrors: {},
     searchResults: opts.searchResults ?? [],
+    // Stateful MCP sessions: initialize issues an id; calls with an unknown id get 404.
+    sessions: false,
+    liveSessions: new Set(),
+    nextSession: 1,
   };
   const server = http.createServer(async (req, res) => {
     let body = "";
@@ -20,6 +25,11 @@ export async function startMockPalace(opts = {}) {
     state.requests.push({ method: msg.method, tool: msg.params?.name, args: msg.params?.arguments, apiKey: req.headers["x-api-key"] });
     if (req.headers["x-api-key"] !== API_KEY) {
       res.writeHead(401).end();
+      return;
+    }
+    const session = req.headers["mcp-session-id"];
+    if (state.sessions && msg.method !== "initialize" && !state.liveSessions.has(session)) {
+      res.writeHead(404).end();
       return;
     }
     if (msg.method === "notifications/initialized") {
@@ -34,12 +44,19 @@ export async function startMockPalace(opts = {}) {
       return;
     }
     const reply = (result) => {
-      res.writeHead(200, { "content-type": "application/json" });
+      const headers = { "content-type": "application/json" };
+      if (state.sessions && msg.method === "initialize") {
+        headers["mcp-session-id"] = `s${state.nextSession++}`;
+        state.liveSessions.add(headers["mcp-session-id"]);
+      }
+      res.writeHead(200, headers);
       res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }));
     };
     const tool = (payload) => reply({ content: [{ type: "text", text: JSON.stringify(payload) }] });
     if (msg.method === "initialize") return reply({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "mock" } });
     const args = msg.params?.arguments ?? {};
+    // MemPalace reports argument and lookup problems as a tool result with {error}.
+    if (state.toolErrors?.[msg.params?.name]) return tool({ error: state.toolErrors[msg.params.name] });
     switch (msg.params?.name) {
       case "mempalace_status":
         return tool({ total_drawers: 42, wings: { a: 1 } });

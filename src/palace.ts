@@ -27,6 +27,7 @@ function toHits(payload: any): RecallHit[] {
       room: String(r.room ?? "").slice(0, 200),
       text: r.text.slice(0, MAX_HIT_CHARS),
       distance: typeof r.distance === "number" ? r.distance : Number(r.effective_distance ?? 2),
+      ...(typeof r.effective_distance === "number" ? { rank: r.effective_distance } : {}),
     }));
 }
 
@@ -74,8 +75,9 @@ export async function searchPalace(
   return payloads
     .flatMap(toHits)
     .filter((hit) => hit.distance <= scope.maxDistance && wingAllowed(scope, hit.wing) && archiveAllowed(archive, hit.wing, hit.room))
+    .sort((a, b) => (a.rank ?? a.distance) - (b.rank ?? b.distance))
+    // After sorting, so the best-ranked chunk of a chunked drawer is the one kept.
     .filter((hit) => (seen.has(hit.id) ? false : (seen.add(hit.id), true)))
-    .sort((a, b) => a.distance - b.distance)
     .slice(0, limit);
 }
 
