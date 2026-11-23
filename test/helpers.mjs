@@ -46,6 +46,7 @@ export async function startMockPalace(opts = {}) {
       case "mempalace_search": {
         const results = state.searchResults
           .filter((r) => !args.wing || r.wing === args.wing)
+          .filter((r) => !args.room || r.room === args.room)
           .filter((r) => !args.max_distance || r.distance <= args.max_distance)
           .slice(0, args.limit ?? 5);
         return tool({ query: args.query, results });
@@ -76,8 +77,8 @@ export async function startMockPalace(opts = {}) {
   };
 }
 
-export function hit(id, wing, distance, text = `memory ${id}`) {
-  return { drawer_id: id, wing, room: "r", text, distance, similarity: 1 - distance };
+export function hit(id, wing, distance, text = `memory ${id}`, room = "r") {
+  return { drawer_id: id, wing, room, text, distance, similarity: 1 - distance };
 }
 
 /** Records everything the plugin registers so tests can drive hooks, tools and services. */

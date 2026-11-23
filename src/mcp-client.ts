@@ -1,7 +1,15 @@
 const PROTOCOL_VERSION = "2025-06-18";
+/** Response body cap. A search or a get_drawer answer is a few hundred kB at most. */
+export const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
+export type McpErrorKind = "timeout" | "auth" | "http" | "protocol" | "tool" | "closed";
+
+/**
+ * Error with a fixed, content-free message. `detail` may hold server-supplied text (truncated,
+ * single-line); it is for debug logs only and is never returned to the model.
+ */
 export class McpError extends Error {
-  constructor(message: string, readonly kind: "timeout" | "auth" | "http" | "protocol" | "tool" | "closed") {
+  constructor(message: string, readonly kind: McpErrorKind, readonly detail?: string) {
     super(message);
   }
 }
@@ -17,17 +25,52 @@ export type McpClientOptions = {
 
 type JsonRpcResponse = { id?: unknown; result?: any; error?: { message?: string } };
 
+/** Server text for debug logs: one line, bounded. */
+export const debugText = (value: unknown) => String(value ?? "").replace(/[\p{Cc}\p{Cf}]+/gu, " ").slice(0, 200);
+
+function parseJson(text: string): JsonRpcResponse {
+  try {
+    return JSON.parse(text) as JsonRpcResponse;
+  } catch {
+    // SyntaxError messages quote the body; never pass them on.
+    throw new McpError("invalid JSON response", "protocol");
+  }
+}
+
 function parseBody(contentType: string, body: string, id: number): JsonRpcResponse {
   if (contentType.includes("text/event-stream")) {
     for (const block of body.split(/\r?\n\r?\n/)) {
       const data = block.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trimStart()).join("\n");
       if (!data) continue;
-      const message = JSON.parse(data) as JsonRpcResponse;
+      const message = parseJson(data);
       if (message.id === id) return message;
     }
     throw new McpError("no JSON-RPC response in event stream", "protocol");
   }
-  return JSON.parse(body) as JsonRpcResponse;
+  return parseJson(body);
+}
+
+/** Reads the body up to `max` bytes; larger bodies are cancelled and rejected. */
+async function readBody(res: Response, max: number): Promise<string> {
+  if (Number(res.headers.get("content-length") ?? 0) > max) {
+    await res.body?.cancel().catch(() => {});
+    throw new McpError("response too large", "protocol");
+  }
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      throw new McpError("response too large", "protocol");
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 /** Minimal stateless-friendly MCP streamable-HTTP client. Connects lazily; no background work. */
@@ -61,16 +104,30 @@ export class McpHttpClient {
     if (this.sessionId) headers["mcp-session-id"] = this.sessionId;
     let res: Response;
     try {
-      res = await this.doFetch(this.opts.url, { method: "POST", headers, body: JSON.stringify(payload), signal });
+      // Never follow redirects: fetch would replay the X-Api-Key header and the body to the new origin.
+      res = await this.doFetch(this.opts.url, { method: "POST", headers, body: JSON.stringify(payload), signal, redirect: "manual" });
     } catch (error) {
       if (signal.aborted) {
         throw this.closed ? new McpError("client closed", "closed") : new McpError("request timed out", "timeout");
       }
-      throw new McpError(`network error: ${(error as Error)?.message ?? "unknown"}`, "http");
+      // fetch error messages can quote header values (the key); keep only the error code.
+      const code = (error as { cause?: { code?: unknown } })?.cause?.code;
+      throw new McpError(`network error (${typeof code === "string" ? debugText(code) : "unknown"})`, "http");
+    }
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => {});
+      throw new McpError(`redirect refused (HTTP ${res.status})`, "http");
     }
     const session = res.headers.get("mcp-session-id");
     if (session) this.sessionId = session;
-    const body = await res.text();
+    let body: string;
+    try {
+      body = await readBody(res, MAX_BODY_BYTES);
+    } catch (error) {
+      if (error instanceof McpError) throw error;
+      if (signal.aborted) throw this.closed ? new McpError("client closed", "closed") : new McpError("request timed out", "timeout");
+      throw new McpError("response read failed", "http");
+    }
     if (res.status === 401 || res.status === 403) {
       this.opts.onAuthFailure?.();
       throw new McpError(`authentication rejected (HTTP ${res.status})`, "auth");
@@ -89,7 +146,7 @@ export class McpHttpClient {
     const id = this.nextId++;
     const response = await this.post({ jsonrpc: "2.0", id, method, params }, signal);
     if (!response) throw new McpError(`empty response to ${method}`, "protocol");
-    if (response.error) throw new McpError(response.error.message ?? "JSON-RPC error", "protocol");
+    if (response.error) throw new McpError("JSON-RPC error", "protocol", debugText(response.error.message));
     return response.result;
   }
 
@@ -128,8 +185,9 @@ export class McpHttpClient {
       }
     }
     if (result?.isError || (payload && typeof payload === "object" && typeof payload.error === "string")) {
-      throw new McpError(`${name}: ${String(payload?.error ?? payload?.text ?? "tool error").slice(0, 200)}`, "tool");
+      throw new McpError(`${name}: tool error`, "tool", debugText(payload?.error ?? payload?.text ?? ""));
     }
     return payload;
   }
 }
+

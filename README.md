@@ -32,7 +32,8 @@ OpenClaw's bundled `memory-lancedb`, so it behaves like a first-party memory plu
 - **Tools and Gateway memory.** `memory_recall` and `memory_store` tools, plus Gateway
   `memory.search` / `memory.get` / `memory.status` and Active Memory support.
 - **Private by default.** Memory works in the agent owner's private chats. Group chats, channels,
-  threads and other people's DMs get nothing unless you opt them in per conversation.
+  threads and other people's DMs get nothing unless you opt them in per conversation. Each agent
+  recalls only its own archived conversations unless you choose to share them.
 - **Fail-soft.** Registration never throws and makes no network calls. A slow or unreachable
   palace skips recall for the turn instead of stalling it.
 
@@ -159,7 +160,7 @@ Keys live under `plugins.entries.mempalace-memory.config`. Unknown keys are reje
 | Key | Default | Description |
 | --- | --- | --- |
 | `url` | — (required) | MemPalace MCP endpoint, e.g. `https://palace.example.com/mcp`. Must be `https`; plain `http` is allowed only for `localhost`, `127.0.0.1` and `[::1]`. Must not contain credentials. |
-| `apiKey` | — (required) | SecretRef `{ source, provider, id }` (preferred; `source` is `env`, `file`, `exec` or `store`) or a literal string. Sent as the `X-Api-Key` header. Resolved lazily on first use and re-resolved after a 401/403, so rotating the secret doesn't need a restart. |
+| `apiKey` | — (required) | SecretRef `{ source, provider, id }` (preferred; `source` is `env`, `file`, `exec` or `store`) or a literal string. Sent as the `X-Api-Key` header. Resolved lazily on first use and re-resolved after a 401/403, so rotating the secret doesn't need a restart. Must be one line of printable ASCII (surrounding whitespace is trimmed); a key with inner spaces, line breaks or control characters is rejected without being echoed. |
 | `autoRecall` | `true` | Prepend relevant memories to each eligible prompt. |
 | `autoCapture` | `true` | Archive the last user/assistant exchange after each eligible successful turn. |
 | `recallLimit` | `3` | Memories injected per prompt by auto-recall (1–10). The `memory_recall` tool has its own `limit` argument (default 5, max 10). |
@@ -169,8 +170,9 @@ Keys live under `plugins.entries.mempalace-memory.config`. Unknown keys are reje
 | `recallWings` | unset (all wings) | Allow list of wings to recall from: exact names or `prefix*`, up to 50. With up to 8 exact names, the plugin runs one search per wing. Otherwise it runs one wider search and filters the results. |
 | `excludeWings` | `["source-*"]` | Wings never recalled, same syntax. Always wins over `recallWings`. Setting it replaces the default, so keep `"source-*"` if you want it. |
 | `archiveWing` | `openclaw_conversations` | Wing that auto-capture and `memory_store` write to. |
-| `archiveRoom` | the agent id | Room for auto-captured turns when neither a `conversations` rule nor `agentRooms` names one. (`memory_store` defaults to the room `<agentId>-notes`, and the agent may pick another room.) |
+| `archiveRoom` | the agent id | Room for the owner's auto-captured turns when `agentRooms` doesn't name one. See [Archive rooms](#archive-rooms). |
 | `agentRooms` | unset | Map of agent id → archive room for that agent's captured turns, up to 100 entries. Useful when agents have generated ids. Keys are normalized like OpenClaw agent ids (trimmed, lower-cased). See [Archive rooms](#archive-rooms). |
+| `shareArchiveAcrossAgents` | `false` | When `false`, each agent recalls only its **own** rooms in `archiveWing`; other agents' archived conversations and notes are invisible to it. Curated wings are unaffected. See [Agent isolation](#agent-isolation). |
 | `conversations` | `[]` | Opt-in rules for shared conversations. See [Shared conversations](#shared-conversations). |
 | `logLevel` | `info` | `debug`, `info`, `warn` or `error`. The plugin drops its own messages below this level. OpenClaw's host discards plugin `debug` logs, so with `debug` the plugin writes its debug diagnostics at `info`, prefixed `[debug]` (see [Status and diagnostics](#status-and-diagnostics)). `warn` and `error` also hide the one-time skip lines. |
 
@@ -180,12 +182,17 @@ lower-cased, with other characters replaced by `-`, up to 60 characters.
 
 ### Archive rooms
 
-Auto-captured turns go to `archiveWing`. The room is the most specific of:
+Everything the plugin writes goes to `archiveWing`, in one of three kinds of room:
 
-1. the matching `conversations` rule's `archiveRoom`
-2. `agentRooms[<agentId>]`
-3. `archiveRoom`
-4. the agent id
+- **The owner room**: the owner's own captured turns. It's `agentRooms[<agentId>]`, else
+  `archiveRoom`, else the agent id.
+- **The notes room** `<agentId>-notes`: what the agent saves with `memory_store`. If the agent
+  passes a `room`, it's treated as a topic inside its notes, `<agentId>-notes-<topic>`. The agent
+  can't write to any other room.
+- **Shared rooms**: turns captured in a shared conversation go to the matching rule's
+  `archiveRoom`, else `<owner room>-shared`. They never go to an owner or notes room: a rule room
+  that names one gets `-shared` appended. So text from a group can't pass as the owner's own notes
+  or turns.
 
 ```json5
 config: {
@@ -208,6 +215,12 @@ use underscore names.
 `autoRecall`, `autoCapture`, the wing scope or `conversations` applies to the next turn. `url` and
 `apiKey` are fixed when the plugin registers.
 
+**Invalid live config fails closed.** If the live config stops parsing (for example, a typo in a
+wing name), the plugin doesn't fall back to the last good config. Auto-recall, auto-capture, both
+tools and Gateway `memory.search` / `memory.get` stay off until the config is valid again. It logs
+a `warn` naming the problem (at most once per 10 minutes per error, never with secrets), and
+`/mempalace_status` shows `config: INVALID …`.
+
 **Per-agent opt-out.** An agent with `memory.search.enabled: false` (in its agent entry, or
 inherited from the top-level `memory.search`) gets no recall, capture or memory tools.
 
@@ -222,13 +235,40 @@ guesses it from ids.
 | Turn | Default |
 | --- | --- |
 | **Owner-private**: the agent owner's own DMs with the agent, Control UI chats, `openclaw agent exec` | Recall, capture and both tools. |
-| **Shared conversation**: group chats, channels, threads, and DMs from anyone other than the owner | Nothing. No recall, no capture, no tools, unless a `conversations` rule opts it in. |
+| **Shared conversation**: group chats, channels, threads, and DMs from anyone other than the owner | Nothing. No recall, no capture, no tools, unless a `conversations` rule opts it in. Never `memory_store`. |
 | Subagents, cron/scheduled jobs, ACP sessions, heartbeats, incognito sessions, system- or session-injected input | Never captured. Incognito sessions are never recalled into either. |
 | Turns with no audience (for example, missing or stale session lineage) | Nothing. |
 
 Gateway `memory.search` / `memory.get` (used by Active Memory and the Control UI) follow the same
 rule as `memory-lancedb`: operators and owner-private sessions of the same agent only.
 `conversations` rules don't widen them.
+
+`memory_store` is offered **only** in owner-private turns. A `conversations` rule can let a shared
+chat be archived (`capture`) or read memory (`recall`), but never lets it save notes.
+
+### Agent isolation
+
+On a Gateway with several agents, each agent's archive is private to it by default
+(`shareArchiveAcrossAgents: false`). Auto-recall, `memory_recall` and Gateway `memory.search` /
+`memory.get` see only the agent's own rooms in `archiveWing`:
+
+- its owner room (`agentRooms` entry, `archiveRoom` or agent id),
+- its notes room and note topics (`<agentId>-notes`, `<agentId>-notes-*`),
+- its shared rooms: `<owner room>-shared` and the `archiveRoom` of every `capture` rule whose
+  pattern can match this agent's sessions (`agent:<id>:…`, `agent:*:…` or `**`).
+
+Other wings (your curated people, decisions and project wings) stay searchable for every agent,
+subject to `recallWings` / `excludeWings`. `memory.get` of a drawer in another agent's archive room
+returns "not found".
+
+Set `shareArchiveAcrossAgents: true` only when every agent on the Gateway belongs to the same
+people, and each agent may read and quote what the others were told. Two agents that share an
+archive room (for example, both use the same `archiveRoom` and no `agentRooms`) also share that room.
+
+How it works: the plugin searches the agent's two main archive rooms (owner and notes) with a
+server-side room filter, so other agents' archives can't crowd them out. It also runs the usual
+over-fetched search (up to 100 candidates) and drops every hit that sits in another agent's archive
+room.
 
 ### Shared conversations
 
@@ -237,11 +277,11 @@ the conversation's session key wins. A conversation that matches no rule gets no
 
 | Rule key | Default | Description |
 | --- | --- | --- |
-| `match` | — (required) | Glob over the conversation's session key. `*` matches any run of characters (including `:`), the whole key must match, and matching is case-insensitive. Allowed characters: letters, digits, `* : _ . @ + -` (up to 200). |
+| `match` | — (required) | Pattern over the conversation's session key, compared segment by segment (segments are separated by `:`). Each segment is a literal, `*` (exactly one segment) or `**` (any number of segments, including none). Wildcards can't be part of a segment, so `…:channel:123*` is rejected: it would also match channel `1234`. The whole key must match; matching is case-insensitive. Literal characters: letters, digits, `_ . @ + -` (up to 200 in total). |
 | `recall` | `false` | Auto-recall in this conversation, and offer the `memory_recall` tool. |
-| `capture` | `false` | Auto-capture this conversation's human turns, and offer the `memory_store` tool. |
+| `capture` | `false` | Auto-capture this conversation's turns into a shared room. Never offers `memory_store`. |
 | `recallWings` | global `recallWings` | Replaces the global allow list for this conversation. The global `excludeWings` still applies. |
-| `archiveRoom` | unset | Room for this conversation's captured turns, and the default room for `memory_store` here. When unset, captured turns fall back as described in [Archive rooms](#archive-rooms). |
+| `archiveRoom` | `<owner room>-shared` | Room for this conversation's captured turns. A name that is also an owner or notes room gets `-shared` appended (see [Archive rooms](#archive-rooms)). |
 
 **Session keys.** OpenClaw session keys look like `agent:<agentId>:<channel>:<kind>:<id>`, for
 example:
@@ -252,8 +292,9 @@ example:
 - `agent:main:slack:direct:<userId>` for another person's DM when `session.dmScope` isolates
   DMs per sender
 
-Rules match the conversation's **root** session key as OpenClaw records it. End a pattern with `*`
-to also cover the thread sessions under a channel. To find a key, look at the session list in the
+Rules match the conversation's **root** session key as OpenClaw records it. End a pattern with
+`:**` to cover a channel and the thread sessions under it (`agent:*:discord:channel:123:**`), or
+leave it off to match the channel only. To find a key, look at the session list in the
 Control UI, or the `sessions_list` tool. Because rules match session keys, the same rule shape works
 on every channel.
 
@@ -269,7 +310,10 @@ Under the default `session.dmScope: "main"`, DMs from other people share the age
   visible to **everyone** in the conversation.
 - **Capture only.** Builds a searchable archive of a conversation without ever surfacing palace
   content there. Captured turns include **other people's messages**, so only do this where they
-  expect it.
+  expect it. Those turns **do** surface later in the owner's private recall (and in recall of any
+  conversation allowed to read that room). They're stored in a shared room with a `source=shared`
+  header, and recall labels them `(from a shared conversation, not the owner)`. Still, anyone in
+  the conversation can write text the owner's agent will later read, so treat it as untrusted.
 - **Both.** Treat the conversation like a private chat.
 
 ```json5
@@ -281,18 +325,18 @@ Under the default `session.dmScope: "main"`, DMs from other people share the age
           url: "https://palace.example.com/mcp",
           apiKey: { source: "store", provider: "default", id: "MEMPALACE_API_KEY" },
           conversations: [
-            // A private Discord channel (and its threads): full memory, archived to its own room.
-            { match: "agent:*:discord:channel:1234567890*", recall: true, capture: true, archiveRoom: "workshop" },
+            // A private Discord channel and its threads: full memory, archived to its own room.
+            { match: "agent:*:discord:channel:1234567890:**", recall: true, capture: true, archiveRoom: "workshop" },
 
-            // A team Slack channel: recall only, and only from project wings.
-            { match: "agent:main:slack:channel:C0123ABCD*", recall: true, recallWings: ["projects", "decisions"] },
+            // A team Slack channel (not its threads): recall only, and only from project wings.
+            { match: "agent:main:slack:channel:c0123abcd", recall: true, recallWings: ["projects", "decisions"] },
 
-            // A family WhatsApp group: archive it, never recall into it.
+            // Every family WhatsApp group: archive it, never recall into it.
             { match: "agent:main:whatsapp:group:*", capture: true, archiveRoom: "family" },
 
             // Rules are first-match: an explicit "nothing" rule placed before a broad one carves out an exception.
-            { match: "agent:*:slack:channel:C9999SECRET*" },
-            { match: "agent:*:slack:channel:*", recall: true, recallWings: ["public_docs"] },
+            { match: "agent:*:slack:channel:c9999secret:**" },
+            { match: "agent:*:slack:channel:**", recall: true, recallWings: ["public_docs"] },
           ],
         },
       },
@@ -302,6 +346,10 @@ Under the default `session.dmScope: "main"`, DMs from other people share the age
 ```
 
 Owner-private turns ignore `conversations`; they always get full memory.
+
+Upgrading from a config that used a trailing `*` inside a segment (`…:channel:123*`): replace it
+with `…:channel:123:**` (the channel and its threads) or `…:channel:123` (the channel only). The old
+form is rejected, and until it's fixed the plugin stays off (see "Invalid live config fails closed").
 
 ---
 
@@ -344,7 +392,8 @@ command is absent.
 
 | Reason | Meaning |
 | --- | --- |
-| `audience-missing`, `audience-stale`, `audience-other-agent` | The turn had no current memory audience for this agent (see [Who gets memory](#who-gets-memory)). |
+| `audience-missing`, `audience-stale`, `audience-other-agent` | The turn had no current memory audience for this agent (see [Who gets memory](#who-gets-memory)). For capture, `audience-stale` also covers a session that was reset, deleted or reassigned while the turn ran: such turns are not archived. |
+| `config-invalid` | The live config doesn't parse; memory is off until it's fixed (the status header says why). |
 | `conversation-not-allowed` | A shared conversation that no `conversations` rule opts in for this kind of access. |
 | `no-tool-authority`, `tool-policy` | Recall only: the turn's tool policy doesn't allow `memory_recall`. |
 | `back-off`, `timeout`, `error` | Recall only: a recent palace failure, or this search failed. |
@@ -361,23 +410,35 @@ command is absent.
 - **Auto-captured exchanges.** After an eligible turn, the plugin writes one drawer to
   `archiveWing` / room (default `openclaw_conversations` / the agent id; see
   [Archive rooms](#archive-rooms)). It contains:
-  - a header with the agent id, session key, run id, channel and timestamp
-  - your last message (up to 4,000 characters)
+  - a header with the agent id, `source=private` or `source=shared`, session key, run id, channel
+    and timestamp
+  - the human message (up to 4,000 characters)
   - the assistant's reply (up to 4,000 characters)
 
-  Recall blocks and media placeholders are removed from your message first.
-- **`memory_store` notes.** Text the agent chooses to save (up to 4,000 characters) goes to
-  `archiveWing` / `<agentId>-notes` or a room the agent names.
+  Recall blocks and media placeholders are removed from the message first. A
+  `[openclaw conversation]` marker inside the text is rewritten to `(openclaw conversation)`, so
+  stored text can't fake a header.
+- **`memory_store` notes** (owner-private turns only). Text the agent chooses to save (up to 4,000
+  characters) goes to `archiveWing` / `<agentId>-notes`, or `<agentId>-notes-<topic>`.
 - **Secret redaction.** Before anything is written, credential-shaped strings are replaced with
-  `[REDACTED]`. That covers private keys, `sk-…`-style API keys, GitHub, Slack, AWS and Google
-  keys, JWTs, `Bearer`/`Basic` credentials, `password=` / `token:` style assignments, and
-  passwords in URLs. Redaction is pattern-based and conservative. Don't rely on it as your only
-  protection for secrets you paste into chat.
+  `[REDACTED]`. That covers private keys (also a pasted key with no `END` line), `sk-…`-style API
+  keys, Stripe `sk_live_`/`rk_live_` keys, GitHub, GitLab, npm, Hugging Face, Slack, Discord and
+  Telegram bot tokens, AWS access key ids, Google API keys and OAuth tokens, SendGrid keys, `age`
+  secret keys, JWTs, `Bearer`/`Basic` credentials, `password=` / `token:` / `…_SECRET=` style
+  assignments, "my password is …" sentences, and passwords in URLs. Text is clipped before
+  redaction and every pattern runs in linear time, so a huge message can't stall the Gateway.
+  Redaction is pattern-based and conservative. Don't rely on it as your only protection for secrets
+  you paste into chat.
 - **Nothing local.** The plugin keeps no files or database. Pending writes live in a bounded
   in-memory queue (up to 32 pending writes, serialized per session, 3 attempts each), which is
   drained for up to 4 s on shutdown and is lost on a crash.
 - **The API key** is read from your SecretRef on first use and held in memory. It's sent only as
-  the `X-Api-Key` header to `url`, and never logged or echoed in error messages.
+  the `X-Api-Key` header to `url`, and never logged or echoed in error messages. The plugin never
+  follows HTTP redirects (a 3xx answer is an error), so the key and your conversation can't be
+  forwarded to another host. Responses larger than 4 MB are rejected.
+- **Errors.** Logs and tool results carry an error class (`timeout`, `http`, `auth`, …) or a fixed
+  message, never text from the palace's response. Server error details appear only at
+  `logLevel: "debug"`, truncated to one line.
 
 ### Audience model
 
@@ -387,9 +448,14 @@ command is absent.
   messages injected by the system or another session are **never** captured. If the plugin can't
   classify a turn, it skips it.
 - Recall injects memories only where the audience allows recall. Memories are wrapped in a
-  `<mempalace-recall>` block that tells the model they are untrusted reference data. Auto-recall
-  leaves out turns that were archived from the current session, because those are already in
-  context.
+  `<mempalace-recall-…>` block, with a random suffix on each turn, that tells the model they are
+  untrusted reference data. Angle brackets, control characters and line breaks in recalled text,
+  wing and room names are neutralized, so stored text can't close the block. Memories captured in a
+  shared conversation are labeled as such. Auto-recall leaves out turns that were archived from the
+  current session, because those are already in context.
+- Capture of a turn whose session was reset, deleted or reassigned while it ran is refused. The
+  plugin accepts the host's "released" state at the end of a run only for a run whose audience it
+  saw as current earlier in the same run.
 - The plugin re-checks the audience before injecting and before every tool call. A config change
   that revokes access applies immediately.
 
@@ -432,7 +498,11 @@ security issues in the public tracker.** See [SECURITY.md](./SECURITY.md).
   outbox, by design.
 - **Prefix scopes search wider.** With `prefix*` patterns or more than 8 exact `recallWings`, the
   plugin runs one search over all wings (up to 100 candidates) and filters client-side. If most
-  close matches are out of scope, fewer than `recallLimit` memories may come back.
+  close matches are out of scope, fewer than `recallLimit` memories may come back. Agent isolation
+  adds up to two room-filtered searches in the archive wing (see [Agent isolation](#agent-isolation)).
+- **Revocation after release.** OpenClaw stops tracking a turn's memory audience once the run has
+  released it. A session reset that lands after the run ended, but before the plugin's `agent_end`
+  handler runs, can't be detected, so that last turn may still be archived.
 - **Search latency.** Warm `mempalace_search` takes 0.3–0.8 s; the first request after start
   includes the MCP `initialize` handshake. A background warm-up runs at service start.
 

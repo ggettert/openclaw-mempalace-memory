@@ -28,11 +28,18 @@ over new ones.
 - Never log or return message content, session keys, the palace URL or API keys (auth is the `X-Api-Key`
   header). Status and counters carry agent ids, reason codes and error classes only.
 - Skip paths must be counted in `diagnostics.ts`. Silent skips are a bug.
+- Errors reaching logs, status or the model carry an error class or a fixed message (`describeError`,
+  `errorClass`), never server text, fetch messages or key material. Server detail goes to debug only.
+- Shared-conversation turns never write to an owner or notes room, and `memory_store` is owner-private
+  only. Archive isolation (`shareArchiveAcrossAgents: false`) applies to every read path.
+- Redaction and text scanning must stay linear on adversarial input; clip before scanning, and keep
+  the timing test in `test/security.test.mjs` passing.
 
 ## Keep in sync
 
 - `openclaw.plugin.json`: `contracts.tools` matches registered tools; `configSchema` / `uiHints` match
-  `src/config.ts`; `version` matches `package.json` (CI checks this).
+  `src/config.ts` (`test/schema.test.mjs` checks that the schema accepts exactly what `parseConfig`
+  accepts); `version` matches `package.json` (CI checks this).
 - `package.json` `files` and the CI package-contents check list the same shipped files.
 - User-visible changes get a README update and a `CHANGELOG.md` entry under `[Unreleased]`.
 
@@ -42,7 +49,7 @@ over new ones.
   `NO_PROXY=127.0.0.1,localhost,::1` (and `no_proxy`) or the test server is unreachable.
 - Live checks need `MEMPALACE_URL` and `MEMPALACE_API_KEY` (see CONTRIBUTING.md). Live writes go only to the
   scratch wing `openclaw_plugin_test` and are deleted afterwards.
-- `scripts/isolated-turn.sh` starts a throwaway OpenClaw. It scrubs channel credentials first; never run a
-  test Gateway with real bot tokens in the environment.
+- `scripts/isolated-turn.sh` starts a throwaway OpenClaw under `env -i` with an allow list (only
+  `MEMPALACE_API_KEY` as a credential); never run a test Gateway with real bot tokens in the environment.
 - Releases: bump `package.json` and the manifest `version`, cut the CHANGELOG section, then push a `v*` tag.
   Publishing (npm, ClawHub) happens from the GitHub release workflows, never from a local machine.

@@ -5,13 +5,15 @@ export type LogLevel = "debug" | "info" | "warn" | "error";
 
 /** Opt-in for a shared conversation (group, channel, thread or another sender's DM). */
 export type ConversationRule = {
-  /** Glob over the host-minted conversation session key, e.g. "agent:*:discord:channel:123*". */
+  /** Segment glob over the host-minted conversation session key, e.g. "agent:*:discord:channel:123:**". */
   match: string;
   recall: boolean;
   capture: boolean;
   /** Narrower recall scope for this conversation; defaults to the global scope. */
   recallWings?: string[];
   archiveRoom?: string;
+  /** Compiled `match`. */
+  re: RegExp;
 };
 
 export type PalaceConfig = {
@@ -30,6 +32,8 @@ export type PalaceConfig = {
   /** Archive room per agent, keyed by normalized agent id. */
   agentRooms?: Map<string, string>;
   conversations: ConversationRule[];
+  /** When false (default), an agent recalls only its own rooms in the archive wing. */
+  shareArchiveAcrossAgents: boolean;
   logLevel: LogLevel;
 };
 
@@ -43,15 +47,20 @@ export const DEFAULTS = {
   maxDistance: 1.0,
   excludeWings: ["source-*"],
   archiveWing: "openclaw_conversations",
+  shareArchiveAcrossAgents: false,
   logLevel: "info" as LogLevel,
 };
 
 const KEYS = new Set([
   "url", "apiKey", "autoRecall", "autoCapture", "recallLimit", "recallTimeoutMs", "getTimeoutMs", "maxDistance",
-  "recallWings", "excludeWings", "archiveWing", "archiveRoom", "agentRooms", "conversations", "logLevel",
+  "recallWings", "excludeWings", "archiveWing", "archiveRoom", "agentRooms", "conversations", "shareArchiveAcrossAgents",
+  "logLevel",
 ]);
-const NAME = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$/;
+// Mirrored as `pattern` in openclaw.plugin.json; test/schema.test.mjs keeps them in sync.
+export const NAME = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$/;
 const WING_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}\*?$/;
+/** Printable ASCII without spaces: what an HTTP header value can carry without echoing it in an error. */
+const API_KEY_PATTERN = /^[\x21-\x7e]+$/;
 
 export class ConfigError extends Error {}
 
@@ -68,14 +77,26 @@ export function isSecretRef(value: unknown): value is SecretRefInput {
   );
 }
 
+/** Trimmed API key, or a ConfigError that never contains the value. */
+export function validApiKey(value: unknown, source = "apiKey"): string {
+  if (typeof value !== "string" || !value.trim()) throw new ConfigError(`${source} is empty or not a string`);
+  const key = value.trim();
+  if (!API_KEY_PATTERN.test(key)) {
+    throw new ConfigError(`${source} contains whitespace or control characters; it must be a single line of printable ASCII`);
+  }
+  return key;
+}
+
 type Raw = Record<string, unknown>;
 const bool = (raw: Raw, key: string, fallback: boolean): boolean => {
   if (raw[key] !== undefined && typeof raw[key] !== "boolean") throw new ConfigError(`${key} must be a boolean`);
   return (raw[key] as boolean | undefined) ?? fallback;
 };
-const num = (raw: Raw, key: string, fallback: number, min: number, max: number): number => {
+const num = (raw: Raw, key: string, fallback: number, min: number, max: number, integer = true): number => {
   const value = raw[key] ?? fallback;
-  if (typeof value !== "number" || !(value >= min && value <= max)) throw new ConfigError(`${key} must be a number between ${min} and ${max}`);
+  if (typeof value !== "number" || !(value >= min && value <= max) || (integer && !Number.isInteger(value))) {
+    throw new ConfigError(`${key} must be ${integer ? "an integer" : "a number"} between ${min} and ${max}`);
+  }
   return value;
 };
 const name = (raw: Raw, key: string): string | undefined => {
@@ -116,6 +137,11 @@ function agentRooms(raw: Raw): Map<string, string> | undefined {
   return rooms;
 }
 
+/** Wing/room names follow MemPalace's id recipe; keep them to safe characters. */
+export function safeRoom(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "default";
+}
+
 /** Room for captured turns: conversation rule, then agentRooms, then archiveRoom, then the agent id. */
 export function captureRoom(
   cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">,
@@ -125,8 +151,56 @@ export function captureRoom(
   return rule?.archiveRoom ?? cfg.agentRooms?.get(normalizeAgentId(agentId)) ?? cfg.archiveRoom ?? agentId;
 }
 
+/** Room for the agent's own (owner-private) captured turns. */
+export const ownerRoom = (cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">, agentId: string) =>
+  safeRoom(captureRoom(cfg, agentId));
+/** Room for `memory_store` notes; a topic becomes `<agent>-notes-<topic>`. */
+export const notesRoom = (agentId: string, topic?: string) =>
+  safeRoom(topic ? `${agentId}-notes-${topic}` : `${agentId}-notes`);
+const SHARED_SUFFIX = "-shared";
+
+/**
+ * Room for turns captured in a shared conversation: the rule's archiveRoom, else `<owner room>-shared`.
+ * Never an owner room, so shared-chat text can't pass as the owner's own notes or turns.
+ */
+export function sharedRoom(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">, agentId: string, rule?: Pick<ConversationRule, "archiveRoom">): string {
+  const own = ownerRoom(cfg, agentId);
+  const room = rule?.archiveRoom ? safeRoom(rule.archiveRoom) : `${own}${SHARED_SUFFIX}`;
+  const notes = notesRoom(agentId);
+  const ownerRooms = new Set([own, notes, ...[...(cfg.agentRooms?.values() ?? [])].map(safeRoom), ...(cfg.archiveRoom ? [safeRoom(cfg.archiveRoom)] : [])]);
+  return ownerRooms.has(room) || room.startsWith(`${notes}-`) ? safeRoom(`${room}${SHARED_SUFFIX}`) : room;
+}
+
+/** True for archive rooms that hold shared-conversation captures (see sharedRoom). */
+export function isSharedRoom(cfg: Pick<PalaceConfig, "conversations">, room: string): boolean {
+  const r = room.toLowerCase();
+  return r.endsWith(SHARED_SUFFIX) || cfg.conversations.some((rule) => rule.archiveRoom && safeRoom(rule.archiveRoom) === r);
+}
+
 const RULE_KEYS = new Set(["match", "recall", "capture", "recallWings", "archiveRoom"]);
-const MATCH = /^[A-Za-z0-9*][A-Za-z0-9*:_.@+-]{0,199}$/;
+// Segments are separated by ":". Each is a literal, "*" (exactly one segment) or "**" (any number of
+// segments, including none). Mirrored in openclaw.plugin.json.
+const SEGMENT = "(?:\\*\\*|\\*|[A-Za-z0-9_.@+-]+)";
+export const MATCH_PATTERN = `^(?=.{1,200}$)${SEGMENT}(?::${SEGMENT})*$`;
+const MATCH = new RegExp(MATCH_PATTERN);
+
+/** Compiles a segment glob. "*" never crosses ":", so `…:channel:123` can't match channel 1234. */
+export function compileMatch(pattern: string): RegExp {
+  const segments = pattern.split(":");
+  if (segments.length === 1 && segments[0] === "**") return /^.*$/i;
+  let source = "";
+  let sep = false;
+  segments.forEach((segment, i) => {
+    if (segment === "**") {
+      source += i === 0 ? "(?:.*:)?" : "(?::.*)?";
+      sep = i > 0;
+      return;
+    }
+    source += (sep ? ":" : "") + (segment === "*" ? "[^:]+" : segment.replace(/[.+?^${}()|[\]\\]/g, "\\$&"));
+    sep = true;
+  });
+  return new RegExp(`^${source}$`, "i");
+}
 
 function conversations(raw: Raw): ConversationRule[] {
   const value = raw.conversations;
@@ -138,7 +212,10 @@ function conversations(raw: Raw): ConversationRule[] {
       if (!RULE_KEYS.has(key)) throw new ConfigError(`conversations[${i}] has unknown key ${JSON.stringify(key)}`);
     }
     if (typeof rule.match !== "string" || !MATCH.test(rule.match)) {
-      throw new ConfigError(`conversations[${i}].match must be a session key glob such as agent:*:discord:channel:123*`);
+      throw new ConfigError(
+        `conversations[${i}].match must be a session key pattern whose segments are literal, * or **, ` +
+          "e.g. agent:*:discord:channel:123 (one channel) or agent:*:discord:channel:123:** (and its threads)",
+      );
     }
     return {
       match: rule.match,
@@ -146,23 +223,41 @@ function conversations(raw: Raw): ConversationRule[] {
       capture: bool(rule, "capture", false),
       recallWings: names(rule, "recallWings"),
       archiveRoom: name(rule, "archiveRoom"),
+      re: compileMatch(rule.match),
     };
   });
 }
 
-const globCache = new Map<string, RegExp>();
-function glob(pattern: string): RegExp {
-  let re = globCache.get(pattern);
-  if (!re) {
-    re = new RegExp(`^${pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "i");
-    globCache.set(pattern, re);
-  }
-  return re;
+/** First rule whose pattern matches the conversation's session key. */
+export function conversationRule(cfg: Pick<PalaceConfig, "conversations">, sessionKey: string): ConversationRule | undefined {
+  return cfg.conversations.find((rule) => rule.re.test(sessionKey));
 }
 
-/** First rule whose glob matches the conversation's session key. */
-export function conversationRule(cfg: Pick<PalaceConfig, "conversations">, sessionKey: string): ConversationRule | undefined {
-  return cfg.conversations.find((rule) => glob(rule.match).test(sessionKey));
+/** Whether a rule can match sessions of this agent (`agent:<id>:…`). */
+function ruleAppliesTo(rule: ConversationRule, agentId: string): boolean {
+  const [first, second] = rule.match.toLowerCase().split(":");
+  if (first === "**") return true;
+  if (first !== "agent" && first !== "*") return false;
+  return second === undefined || second === "*" || second === "**" || second === agentId;
+}
+
+/** Archive rooms an agent may recall when the archive isn't shared across agents. */
+export type ArchiveScope = { wing: string; rooms: Set<string>; notesPrefix: string };
+
+export function archiveScope(cfg: PalaceConfig, agentId: string): ArchiveScope | undefined {
+  if (cfg.shareArchiveAcrossAgents) return undefined;
+  const rooms = new Set([ownerRoom(cfg, agentId), notesRoom(agentId), sharedRoom(cfg, agentId)]);
+  for (const rule of cfg.conversations) {
+    if (rule.capture && ruleAppliesTo(rule, agentId)) rooms.add(sharedRoom(cfg, agentId, rule));
+  }
+  return { wing: cfg.archiveWing, rooms, notesPrefix: `${notesRoom(agentId)}-` };
+}
+
+/** False for a drawer in another agent's archive room. */
+export function archiveAllowed(scope: ArchiveScope | undefined, wing: string, room: string): boolean {
+  if (!scope || canon(wing) !== canon(scope.wing)) return true;
+  const r = room.toLowerCase();
+  return scope.rooms.has(r) || r.startsWith(scope.notesPrefix);
 }
 
 /** Validates plugin config; throws ConfigError with a message that never contains the API key. */
@@ -183,8 +278,11 @@ export function parseConfig(input: unknown): PalaceConfig {
   }
   if (url.username || url.password) throw new ConfigError("url must not embed credentials");
   const apiKey = input.apiKey;
-  if (!(typeof apiKey === "string" && apiKey.trim()) && !isSecretRef(apiKey)) {
-    throw new ConfigError("apiKey must be a SecretRef {source, provider, id} or a non-empty string");
+  if (!isSecretRef(apiKey)) {
+    if (!(typeof apiKey === "string" && apiKey.trim())) {
+      throw new ConfigError("apiKey must be a SecretRef {source, provider, id} or a non-empty string");
+    }
+    validApiKey(apiKey);
   }
   const logLevel = input.logLevel ?? DEFAULTS.logLevel;
   if (!["debug", "info", "warn", "error"].includes(logLevel as string)) {
@@ -198,19 +296,20 @@ export function parseConfig(input: unknown): PalaceConfig {
     recallLimit: num(input, "recallLimit", DEFAULTS.recallLimit, 1, 10),
     recallTimeoutMs: num(input, "recallTimeoutMs", DEFAULTS.recallTimeoutMs, 200, 30_000),
     getTimeoutMs: num(input, "getTimeoutMs", DEFAULTS.getTimeoutMs, 200, 60_000),
-    maxDistance: num(input, "maxDistance", DEFAULTS.maxDistance, 0.05, 2),
+    maxDistance: num(input, "maxDistance", DEFAULTS.maxDistance, 0.05, 2, false),
     recallWings: names(input, "recallWings"),
     excludeWings: names(input, "excludeWings") ?? DEFAULTS.excludeWings,
     archiveWing: name(input, "archiveWing") ?? DEFAULTS.archiveWing,
     archiveRoom: name(input, "archiveRoom"),
     agentRooms: agentRooms(input),
     conversations: conversations(input),
+    shareArchiveAcrossAgents: bool(input, "shareArchiveAcrossAgents", DEFAULTS.shareArchiveAcrossAgents),
     logLevel: logLevel as LogLevel,
   };
 }
 
 // MemPalace 3.12 normalizes new wing names (source-x is stored as source_x); match either spelling.
-const canon = (value: string) => value.toLowerCase().replace(/[-_ .]+/g, "_");
+export const canon = (value: string) => value.toLowerCase().replace(/[-_ .]+/g, "_");
 
 function matches(wing: string, pattern: string): boolean {
   const w = canon(wing);

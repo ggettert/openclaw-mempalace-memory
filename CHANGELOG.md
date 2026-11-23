@@ -10,6 +10,52 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 
 ## [Unreleased]
 
+### Security
+
+- **Agent isolation by default.** New option `shareArchiveAcrossAgents` (default `false`). Each
+  agent's auto-recall, `memory_recall` and Gateway `memory.search` / `memory.get` now see only its
+  own rooms in the archive wing: owner room, notes room and topics, and its shared-conversation
+  rooms. Other agents' archived conversations are invisible, and `memory.get` reports them as not
+  found. Curated wings are unaffected. The agent's owner and notes rooms are searched with a
+  server-side room filter, and every archive hit is post-filtered. Set `true` to restore the old
+  shared archive.
+- **Shared chats can no longer write as the owner.** `memory_store` is offered only in
+  owner-private turns, never in a `conversations`-enabled shared chat. It writes only to
+  `<agentId>-notes` (a `room` argument becomes a topic, `<agentId>-notes-<topic>`). Turns captured
+  in a shared conversation carry `source=shared` in their header and go to the rule's
+  `archiveRoom` or `<owner room>-shared`, never to an owner or notes room. Recall labels them
+  "from a shared conversation, not the owner".
+- Captured text and `memory_store` text can't forge the capture header (`[openclaw conversation]`
+  inside stored text is rewritten). Headers are trusted only on drawers in the archive wing.
+- Recall blocks can't be broken out of. The tag carries a random per-turn suffix
+  (`<mempalace-recall-…>`), and angle brackets, control and format characters, and line breaks in
+  recalled text, wing and room names are neutralized. The same applies to Gateway `memory.search`
+  excerpts and `memory.get` text.
+- `agent_end` accepts the host's released audience only for the normal end of a run it saw live
+  ("released by its owner"). A session reset, deleted or reassigned during the run ("no longer
+  current", "currency is unavailable") is no longer archived.
+- The MCP client refuses HTTP redirects, so the API key and conversation content can't be forwarded
+  to another origin. Response bodies are capped at 4 MB, and per-hit sizes are bounded.
+- The API key must be a single line of printable ASCII. A malformed key (including a SecretRef value
+  with an inner line break) is rejected with a message that never contains it. Errors in logs,
+  `/mempalace_status` and tool results carry an error class or a fixed message, never server
+  response text or fetch error messages. Server detail is logged only at `logLevel: "debug"`.
+- An invalid live config now fails closed. Auto-recall, auto-capture, the tools and Gateway memory
+  reads stay off, and the plugin logs a rate-limited `warn` with the reason. `/mempalace_status`
+  shows `config: INVALID` with the number of failed checks. Before, it silently kept using the
+  registration-time config, which could undo a revocation.
+- Redaction now also covers Discord and Telegram bot tokens, Stripe `sk_live_`/`rk_live_`, npm,
+  GitLab, Hugging Face, Google OAuth, SendGrid and `age` keys, `…_SECRET=` / `…_ACCESS_KEY=` style
+  assignments, "my password is …" sentences, and private keys with no `END` line. It applies to
+  both auto-capture and `memory_store`.
+- Redaction and recall-block stripping run in linear time, and input is clipped before any pattern
+  runs. A 100 kB adversarial message used to block the Gateway's event loop for up to 37 s.
+- `scripts/isolated-turn.sh` starts the throwaway Gateway under `env -i` with an allow list, so no
+  token, key, secret or channel variable from the shell reaches it.
+- Release: tests, packing and the tarball smoke test run in a job without `id-token: write`. The
+  publish job only uploads that tarball, with a pinned npm (11.21.3). The smoke test uses the
+  `openclaw` version the package is tested against.
+
 ### Added
 
 - Agent skill `mempalace-memory` (`skills/mempalace-memory/SKILL.md`), declared in the manifest and
@@ -31,6 +77,14 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 
 ### Changed
 
+- **Breaking (config):** `conversations[].match` patterns now match whole `:`-separated segments.
+  `*` is exactly one segment and `**` is any number of segments. A wildcard inside a segment
+  (`…:channel:123*`) is rejected because it also matched other channels whose id starts the same
+  way. Use `…:channel:123:**` for a channel and its threads, or `…:channel:123` for the channel
+  only.
+- Integer options (`recallLimit`, `recallTimeoutMs`, `getTimeoutMs`) must be integers. The manifest
+  schema now carries the same name patterns as the runtime parser, so a config the Gateway accepts
+  always parses.
 - `logLevel: "debug"` now has a visible effect. OpenClaw discards plugin debug logs, so the plugin
   writes its debug diagnostics at `info` with a `[debug]` prefix. The skip reasons that used to
   be debug-only are now covered by the log-once lines and counters.

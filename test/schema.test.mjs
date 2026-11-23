@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { parseConfig } from "../dist/config.js";
+
+const manifest = JSON.parse(readFileSync(new URL("../openclaw.plugin.json", import.meta.url), "utf8"));
+
+/** The JSON Schema subset the manifest uses. Returns true when `value` is valid. */
+function valid(schema, value) {
+  if (schema.oneOf) return schema.oneOf.filter((s) => valid(s, value)).length === 1;
+  if (schema.enum && !schema.enum.includes(value)) return false;
+  switch (schema.type) {
+    case "string":
+      if (typeof value !== "string") return false;
+      if (schema.minLength !== undefined && value.length < schema.minLength) return false;
+      if (schema.maxLength !== undefined && value.length > schema.maxLength) return false;
+      return schema.pattern === undefined || new RegExp(schema.pattern, "u").test(value);
+    case "boolean":
+      return typeof value === "boolean";
+    case "integer":
+    case "number":
+      if (typeof value !== "number" || (schema.type === "integer" && !Number.isInteger(value))) return false;
+      return !(value < (schema.minimum ?? -Infinity) || value > (schema.maximum ?? Infinity));
+    case "array":
+      if (!Array.isArray(value) || value.length > (schema.maxItems ?? Infinity)) return false;
+      return value.every((item) => valid(schema.items, item));
+    case "object": {
+      if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+      const keys = Object.keys(value);
+      if (keys.length > (schema.maxProperties ?? Infinity)) return false;
+      if ((schema.required ?? []).some((key) => !(key in value))) return false;
+      return keys.every((key) => {
+        if (schema.propertyNames && !valid({ type: "string", ...schema.propertyNames }, key)) return false;
+        const sub = schema.properties?.[key] ?? schema.additionalProperties;
+        if (sub === false) return false;
+        return sub === undefined || sub === true || valid(sub, value[key]);
+      });
+    }
+    default:
+      return true;
+  }
+}
+
+const parses = (config) => {
+  try {
+    parseConfig(config);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test("the manifest schema accepts exactly what parseConfig accepts", () => {
+  const base = { url: "https://p.example/mcp", apiKey: "k" };
+  const cases = [
+    {},
+    { apiKey: "   " },
+    { apiKey: "a b" },
+    { apiKey: "line1\nline2" },
+    { apiKey: "  padded-key  " },
+    { apiKey: { source: "store", provider: "default", id: "MEMPALACE_API_KEY" } },
+    { recallLimit: 2.5 },
+    { recallLimit: 0 },
+    { recallLimit: 10 },
+    { recallTimeoutMs: 199 },
+    { getTimeoutMs: 60_000 },
+    { maxDistance: 0.75 },
+    { archiveRoom: "Team Chat!" },
+    { archiveRoom: "team chat" },
+    { archiveWing: "a/b" },
+    { archiveWing: "x".repeat(81) },
+    { recallWings: ["*"] },
+    { recallWings: ["dec*", "grace"] },
+    { excludeWings: ["a*b"] },
+    { excludeWings: ["source-*", "team/archive"] },
+    { agentRooms: { " ": "x" } },
+    { agentRooms: { main: "Vesper" } },
+    { agentRooms: { main: "-bad" } },
+    { logLevel: "trace" },
+    { shareArchiveAcrossAgents: true },
+    { shareArchiveAcrossAgents: "yes" },
+    { conversations: [{ match: "agent:*:discord:channel:123:**", capture: true, archiveRoom: "team-chat" }] },
+    { conversations: [{ match: "agent:*:discord:channel:123*" }] },
+    { conversations: [{ match: "agent::x" }] },
+    { conversations: [{ match: "a".repeat(201) }] },
+    { conversations: [{ match: "agent:*:slack:channel:*", recallWings: ["public_docs"] }] },
+    { conversations: [{ match: "agent:*", recallWings: ["a/b"] }] },
+    { conversations: [{ match: "agent:*", archiveRoom: "a/b" }] },
+    { conversations: [{ match: "agent:*", bogus: 1 }] },
+    { bogus: 1 },
+  ];
+  for (const extra of cases) {
+    const config = { ...base, ...extra };
+    assert.equal(valid(manifest.configSchema, config), parses(config), JSON.stringify(extra));
+  }
+});
+
+test("every config key has a schema entry, and uiHints name only real keys", () => {
+  const props = Object.keys(manifest.configSchema.properties);
+  for (const key of Object.keys(manifest.uiHints)) assert.ok(props.includes(key), key);
+  assert.equal(manifest.configSchema.additionalProperties, false);
+  assert.ok(props.includes("shareArchiveAcrossAgents"));
+  assert.equal(parseConfig({ url: "https://p.example/mcp", apiKey: "k" }).shareArchiveAcrossAgents, false);
+});
