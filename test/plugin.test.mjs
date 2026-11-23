@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, test } from "node:test";
 import entry from "../dist/index.js";
 import { CaptureQueue } from "../dist/capture-queue.js";
+import { Diagnostics } from "../dist/diagnostics.js";
 import { captureRoom, parseConfig, wingAllowed } from "../dist/config.js";
 import { captureContent, classifyTurn, lastExchange, redactSecrets } from "../dist/policy.js";
 import { API_KEY, createApi, hit, humanCtx, startMockPalace, toolAuthority, turn, until } from "./helpers.mjs";
@@ -518,5 +519,110 @@ describe("audience", () => {
     const result = await recall(api);
     assert.match(result.prependContext, /decisions/);
     assert.doesNotMatch(result.prependContext, /openclaw_conversations/);
+  });
+});
+
+describe("visible skips", () => {
+  const groupCtx = {
+    ...humanCtx,
+    sessionKey: "agent:main:discord:channel:999",
+    memoryAudience: { kind: "conversation", agentId: "main", sessionKey: "agent:main:discord:channel:999" },
+  };
+  const status = (api) => api.commands.get("mempalace_status").handler({ commandBody: "/mempalace_status", channel: "discord", isAuthorizedSender: true });
+  const infos = (api, re) => api.logs.filter(([level, m]) => level === "info" && re.test(m));
+
+  test("status command is owner/operator only and reports counters without secrets or content", async () => {
+    const api = setup();
+    const command = api.commands.get("mempalace_status");
+    assert.equal(command.requireAuth, true);
+    assert.deepEqual(command.requiredScopes, ["operator.read"]);
+    assert.match((await status(api)).text, /no recall or capture activity/);
+
+    await recall(api);
+    palace.state.searchResults = [];
+    await recall(api);
+    await recall(api, "deploy window decision", { memoryAudience: undefined });
+    await recall(api, "deploy window decision", groupCtx);
+    await recall(api, "deploy window decision", { toolAuthority: { ...toolAuthority, allows: () => false } });
+    await capture(api);
+    await capture(api);
+    await capture(api, { ...humanCtx, sessionKey: "agent:main:subagent:abc" });
+    await capture(api, groupCtx);
+    await api.services[0].stop();
+
+    const text = (await status(api)).text;
+    assert.match(text, /^mempalace-memory 9\.9\.9-test \(auto-recall on, auto-capture on\)$/m);
+    assert.match(text, /^palace: last connect not yet; last ok 20\d\d-.+Z; last error none$/m);
+    assert.match(text, /^agent main: memory enabled$/m);
+    assert.match(text, /recall: 1 injected, 1 no hits, last 20\d\d-.+; skipped: audience-missing 1, conversation-not-allowed 1, tool-policy 1$/m);
+    assert.match(text, /capture: 2 queued, 1 written, 1 already present, 0 dropped, 0 failed, last 20\d\d-.+; skipped: conversation-not-allowed 1, subagent 1$/m);
+    for (const secret of [API_KEY, palace.url, "127.0.0.1", humanCtx.sessionKey, "channel:999", "Deploy window", "Tuesdays"]) {
+      assert.ok(!text.includes(secret), `status must not contain ${secret}`);
+    }
+  });
+
+  test("timeouts and back-off are counted by reason; palace error class is reported", async () => {
+    palace.state.delayMs = 400;
+    const api = setup({ recallTimeoutMs: 200 });
+    await recall(api);
+    await recall(api);
+    const text = (await status(api)).text;
+    assert.match(text, /last error timeout at /);
+    assert.match(text, /skipped: back-off 1, timeout 1$/m);
+  });
+
+  test("each reason logs once per agent at info, without session keys", async () => {
+    const api = setup();
+    for (let i = 0; i < 3; i++) await capture(api, { ...humanCtx, sessionKey: "agent:main:subagent:abc" });
+    for (let i = 0; i < 2; i++) await recall(api, "deploy window decision", { memoryAudience: undefined });
+    await capture(api, { ...humanCtx, agentId: "wren", sessionKey: "agent:wren:subagent:x", memoryAudience: undefined });
+    assert.deepEqual(infos(api, /skipped for agent/).map(([, m]) => m), [
+      "mempalace-memory: capture skipped for agent main: subagent (further skips of this kind are counted, not logged)",
+      "mempalace-memory: recall skipped for agent main: audience-missing (further skips of this kind are counted, not logged)",
+      "mempalace-memory: capture skipped for agent wren: subagent (further skips of this kind are counted, not logged)",
+    ]);
+    assert.ok(!api.logs.some(([, m]) => m.includes("agent:main:")));
+    assert.match((await status(api)).text, /skipped: subagent 3$/m);
+  });
+
+  test("agents, reasons and log-once keys are bounded", () => {
+    const lines = [];
+    const diag = new Diagnostics((m) => lines.push(m));
+    for (let a = 0; a < 100; a++) for (let r = 0; r < 5; r++) diag.skip("capture", `agent${a}`, `reason${r}`);
+    for (let r = 0; r < 40; r++) diag.skip("recall", "agent0", `r${r}`);
+    const agents = diag.snapshot();
+    assert.equal(Object.keys(agents).length, 65, "64 agents plus one overflow bucket");
+    assert.equal(agents.other.capture.skipped.reason0, 36);
+    assert.equal(Object.keys(agents.agent0.recall.skipped).length, 25, "24 reasons plus other");
+    assert.equal(agents.agent0.recall.skipped.other, 16);
+    assert.equal(lines.length, 257, "256 log-once lines plus one cap notice");
+    assert.match(lines.at(-1), /further new ones are counted only/);
+  });
+
+  test("logLevel debug surfaces debug diagnostics at info; warn hides log-once lines but still counts", async () => {
+    const debug = setup({ logLevel: "debug" });
+    await recall(debug);
+    assert.ok(infos(debug, /^mempalace-memory: \[debug\] auto-recall injecting 2 memories for agent main$/).length === 1);
+    assert.ok(!debug.logs.some(([level]) => level === "debug"));
+
+    const quiet = setup();
+    await recall(quiet);
+    assert.equal(infos(quiet, /\[debug\]/).length, 0);
+
+    const warn = setup({ logLevel: "warn" });
+    await recall(warn, "deploy window decision", { memoryAudience: undefined });
+    assert.equal(infos(warn, /skipped/).length, 0);
+    assert.match((await status(warn)).text, /skipped: audience-missing 1$/m);
+  });
+
+  test("memory.status health carries this agent's counters for operators", async () => {
+    const api = setup();
+    await recall(api);
+    const { provider } = await api.capabilities[0].providerRuntime.open({
+      cfg: {}, agentId: "main", context: { authority: { kind: "operator", scopes: ["operator.read"] }, assertCurrent() {} },
+    });
+    const health = await provider.health();
+    assert.equal(health.details.counters.recall.injected, 1);
+    assert.ok(health.details.counters.lastRecallAt);
   });
 });

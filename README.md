@@ -137,7 +137,7 @@ Keys live under `plugins.entries.mempalace-memory.config`. Unknown keys are reje
 | `archiveRoom` | the agent id | Room for auto-captured turns when neither a `conversations` rule nor `agentRooms` names one. (`memory_store` defaults to the room `<agentId>-notes`, and the agent may pick another room.) |
 | `agentRooms` | unset | Map of agent id → archive room for that agent's captured turns, up to 100 entries. Useful when agents have generated ids. Keys are normalized like OpenClaw agent ids (trimmed, lower-cased). See [Archive rooms](#archive-rooms). |
 | `conversations` | `[]` | Opt-in rules for shared conversations. See [Shared conversations](#shared-conversations). |
-| `logLevel` | `info` | `debug`, `info`, `warn` or `error`. The plugin drops messages below this level. Note that OpenClaw's host logger drops debug-level plugin logs, so `debug` mostly has no visible effect in a normal Gateway. |
+| `logLevel` | `info` | `debug`, `info`, `warn` or `error`. The plugin drops its own messages below this level. OpenClaw's host discards plugin `debug` logs, so with `debug` the plugin writes its debug diagnostics at `info`, prefixed `[debug]` (see [Status and diagnostics](#status-and-diagnostics)). `warn` and `error` also hide the one-time skip lines. |
 
 Wing and room names in `archiveWing`, `archiveRoom`, `agentRooms` values and `recallWings` are 1–80 characters from
 letters, digits, space, `_`, `.` and `-`, starting with a letter or digit. Rooms are written
@@ -267,6 +267,55 @@ Under the default `session.dmScope: "main"`, DMs from other people share the age
 ```
 
 Owner-private turns ignore `conversations`; they always get full memory.
+
+---
+
+## Status and diagnostics
+
+When memory stops working, recall and capture are skipped quietly. These tools make the skips
+visible.
+
+**Log once per reason.** The first time an agent skips recall or capture for a given reason, the
+plugin logs one `info` line. Later skips for the same reason are only counted:
+
+```text
+mempalace-memory: capture skipped for agent wren: audience-missing (further skips of this kind are counted, not logged)
+```
+
+Lines name the agent id and a reason code only. They never include message content, session keys,
+URLs or keys. At most 256 distinct agent and reason pairs are logged; after that, new ones are only
+counted.
+
+**`/mempalace_status`.** A read-only chat command for owners. Gateway clients need `operator.read`.
+It doesn't contact the palace; it reports what the plugin has seen since it loaded:
+
+```text
+mempalace-memory 2.0.0-alpha.1 (auto-recall on, auto-capture on)
+palace: last connect ok at 2026-11-23T18:00:01.112Z; last ok 2026-11-23T18:20:44.090Z; last error timeout at 2026-11-23T18:05:12.400Z
+agent wren: memory enabled
+  recall: 41 injected, 9 no hits, last 2026-11-23T18:20:43.871Z; skipped: back-off 2, conversation-not-allowed 5, timeout 1
+  capture: 38 queued, 37 written, 1 already present, 0 dropped, 0 failed, last 2026-11-23T18:20:44.090Z; skipped: subagent 12, trigger:heartbeat 30
+Counters reset when the plugin reloads.
+```
+
+The recall counters cover auto-recall; the capture counters cover auto-capture. Palace errors are
+shown by class only (`timeout`, `auth`, `http`, `protocol`, `tool`, `closed` or `error`). Counters
+are kept in memory per agent: up to 64 agents and 24 reasons each, with anything beyond grouped as
+`other`. They reset when the plugin reloads. Gateway `memory.status` also carries the agent's
+counters in its health details for operators and the agent's owner-private sessions. The command
+is named `mempalace_status`, not `mempalace`, so it doesn't shadow the official MemPalace skill's
+`/mempalace` command. If the config is invalid, the plugin registers only a placeholder and the
+command is absent.
+
+| Reason | Meaning |
+| --- | --- |
+| `audience-missing`, `audience-stale`, `audience-other-agent` | The turn had no current memory audience for this agent (see [Who gets memory](#who-gets-memory)). |
+| `conversation-not-allowed` | A shared conversation that no `conversations` rule opts in for this kind of access. |
+| `no-tool-authority`, `tool-policy` | Recall only: the turn's tool policy doesn't allow `memory_recall`. |
+| `back-off`, `timeout`, `error` | Recall only: a recent palace failure, or this search failed. |
+| `memory-disabled` | `memory.search.enabled` is false for the agent. |
+| `subagent`, `automation`, `acp`, `heartbeat`, `incognito`, `trigger:*`, `provenance:*`, `no-session-key` | Capture only: not a human turn. |
+| `no-exchange` | Capture only: the run had no complete user/assistant text exchange. |
 
 ---
 

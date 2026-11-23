@@ -17,7 +17,10 @@ export type ProviderDeps = {
   config(): PalaceConfig;
   resolveEnabledAgentId(raw: string | undefined): string | undefined;
   cooldown(agentId: string): string | undefined;
-  recordFailure(agentId: string, message: string): void;
+  recordFailure(agentId: string, error: unknown): void;
+  onSearchOk?(): void;
+  /** This agent's skip/outcome counters for memory.status (no content). */
+  counters?(agentId: string): unknown;
 };
 
 /** Same audience rule as memory-lancedb: operators, or owner-private sessions of this agent. */
@@ -69,8 +72,9 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
           let hits;
           try {
             hits = await searchPalace(deps.client(), cfg, request.query, limit, cfg.recallTimeoutMs);
+            deps.onSearchOk?.();
           } catch (error) {
-            deps.recordFailure(agentId, (error as Error).message);
+            deps.recordFailure(agentId, error);
             throw new Error(`mempalace-memory: search failed: ${(error as Error).message}`);
           }
           assertRead();
@@ -119,6 +123,8 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
             autoRecall: cfg.autoRecall,
             autoCapture: cfg.autoCapture,
           };
+          const counters = denial ? undefined : deps.counters?.(agentId);
+          if (counters) details.counters = counters;
           try {
             const status = await deps.client().callTool("mempalace_status", {}, HEALTH_TIMEOUT_MS);
             assertCurrent();

@@ -85,9 +85,11 @@ export function createApi(pluginConfig, extra = {}) {
   const logs = [];
   const api = {
     id: "mempalace-memory",
+    version: "9.9.9-test",
     pluginConfig,
     logs,
     services: [],
+    commands: new Map(),
     tools: new Map(),
     hooks: new Map(),
     capabilities: [],
@@ -103,6 +105,7 @@ export function createApi(pluginConfig, extra = {}) {
       },
     },
     registerService: (s) => api.services.push(s),
+    registerCommand: (c) => api.commands.set(c.name, c),
     registerMemoryCapability: (c) => api.capabilities.push(c),
     registerTool: (factory, opts) => api.tools.set(opts.name, factory),
     on: (name, handler, opts) => api.hooks.set(name, { handler, opts }),
