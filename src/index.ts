@@ -9,6 +9,7 @@ import {
 import { isIncognitoSessionKey, normalizeAgentId } from "openclaw/plugin-sdk/routing";
 import { textResult } from "openclaw/plugin-sdk/tool-results";
 import { CaptureQueue } from "./capture-queue.js";
+import { Diagnostics, errorClass, formatStatus } from "./diagnostics.js";
 import {
   type ConversationRule,
   type LogLevel,
@@ -51,6 +52,9 @@ type AudienceContext = {
 
 type Access = { recall: boolean; capture: boolean; rule?: ConversationRule; audience: string };
 const NO_ACCESS = (audience: string): Access => ({ recall: false, capture: false, audience });
+/** Skip reason code for a denied audience. */
+const audienceReason = (audience: string) =>
+  audience === "conversation" ? "conversation-not-allowed" : `audience-${audience}`;
 
 /**
  * Who may read or write memory in this turn, from the host-minted memory audience (never inferred
@@ -116,9 +120,13 @@ function registerPlugin(api: OpenClawPluginApi): void {
     return;
   }
 
+  // The host drops plugin debug logs, so logLevel "debug" emits the plugin's debug diagnostics at info.
   const log = (level: LogLevel, message: string) => {
-    if (LEVELS[level] >= LEVELS[cfg.logLevel]) (api.logger[level] ?? api.logger.info)(`${ID}: ${message}`);
+    if (LEVELS[level] < LEVELS[cfg.logLevel]) return;
+    if (level === "debug") api.logger.info(`${ID}: [debug] ${message}`);
+    else (api.logger[level] ?? api.logger.info)(`${ID}: ${message}`);
   };
+  const diag = new Diagnostics((message) => log("info", message));
   const runtimeConfig = (): OpenClawConfig => api.runtime.config.current() as OpenClawConfig;
 
   // Hot-toggled flags (autoRecall/autoCapture/scope) apply without reconnecting.
@@ -163,7 +171,9 @@ function registerPlugin(api: OpenClawPluginApi): void {
     cooldowns.delete(agentId);
     return undefined;
   };
-  const recordFailure = (agentId: string, error: string) => {
+  const recordFailure = (agentId: string, cause: unknown) => {
+    const error = (cause as Error)?.message ?? String(cause);
+    diag.palaceError(cause);
     cooldowns.set(agentId, { until: Date.now() + COOLDOWN_MS, error });
     log("warn", `recall failed for agent ${agentId}, backing off ${COOLDOWN_MS / 1000}s: ${error}`);
   };
@@ -176,13 +186,46 @@ function registerPlugin(api: OpenClawPluginApi): void {
   };
 
   const queue = new CaptureQueue({
-    onError: (job, error, final) =>
-      log(final ? "warn" : "debug", `capture ${job.label} ${final ? "dropped" : "will retry"}: ${(error as Error)?.message ?? error}`),
+    onError: (job, error, final) => {
+      diag.palaceError(error);
+      if (final && job.agentId) diag.agent(job.agentId).capture.failed++;
+      log(final ? "warn" : "debug", `capture ${job.label} ${final ? "dropped" : "will retry"}: ${(error as Error)?.message ?? error}`);
+    },
   });
 
   api.registerMemoryCapability({
-    providerRuntime: createProviderRuntime({ client: getClient, config: currentConfig, resolveEnabledAgentId, cooldown, recordFailure }),
+    providerRuntime: createProviderRuntime({
+      client: getClient,
+      config: currentConfig,
+      resolveEnabledAgentId,
+      cooldown,
+      recordFailure,
+      onSearchOk: () => diag.palaceOk(),
+      counters: (agentId) => diag.snapshot()[agentId],
+    }),
     recallToolNames: ["memory_recall"],
+  });
+
+  const memoryEnabled = (agentId: string) => resolveEnabledAgentId(agentId) !== undefined;
+  // Owner/operator only: chat senders must be owners, Gateway clients need operator.read.
+  api.registerCommand({
+    name: "mempalace_status",
+    description: "Show MemPalace memory status and skip counters",
+    requireAuth: true,
+    requiredScopes: ["operator.read"],
+    handler: () => {
+      const current = currentConfig();
+      return {
+        text: formatStatus({
+          version: api.version ?? "unknown",
+          palace: diag.palace,
+          agents: diag.snapshot(),
+          enabled: memoryEnabled,
+          autoRecall: current.autoRecall,
+          autoCapture: current.autoCapture,
+        }),
+      };
+    },
   });
 
   const registerMemoryTool = (
@@ -237,15 +280,15 @@ function registerPlugin(api: OpenClawPluginApi): void {
       if (cooling) return unavailable(cooling);
       try {
         const hits = await searchPalace(getClient(), current, query, limit, current.recallTimeoutMs, wing);
+        diag.palaceOk();
         if (hits.length === 0) return textResult("No relevant memories found.", { count: 0 });
         return textResult(formatRecallContext(hits, 1500), {
           count: hits.length,
           memories: hits.map(({ id, wing: w, room, distance }) => ({ id, wing: w, room, distance })),
         });
       } catch (error) {
-        const message = (error as Error)?.message ?? String(error);
-        recordFailure(agentId, message);
-        return unavailable(message);
+        recordFailure(agentId, error);
+        return unavailable((error as Error)?.message ?? String(error));
       }
     },
   }));
@@ -276,6 +319,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       const fallbackRoom = access.rule?.archiveRoom ?? `${agentId}-notes`;
       const room = safeRoom(typeof params.room === "string" && params.room.trim() ? params.room : fallbackRoom);
       const result = await addDrawer(getClient(), { wing: current.archiveWing, room, content: text }, WRITE_TIMEOUT_MS);
+      diag.palaceOk();
       return textResult(result.existed ? "Already stored." : "Stored.", {
         action: result.existed ? "already_present" : "created",
         id: result.id,
@@ -303,42 +347,35 @@ function registerPlugin(api: OpenClawPluginApi): void {
       rememberLiveAudience(ctx);
       const current = currentConfig();
       if (!current.autoRecall) return undefined;
+      const label = ctx.agentId?.trim() ? normalizeAgentId(ctx.agentId) : "unknown";
       const authority = ctx.toolAuthority;
-      if (!authority) {
-        log("debug", "auto-recall skipped: turn has no tool authority");
-        return undefined;
-      }
+      if (!authority) return diag.skip("recall", label, "no-tool-authority");
       authority.assertActive();
-      if (!authority.allows("memory_recall")) {
-        log("debug", "auto-recall skipped: memory_recall is not allowed by this turn's tool policy");
-        return undefined;
-      }
+      if (!authority.allows("memory_recall")) return diag.skip("recall", label, "tool-policy");
       const agentId = resolveEnabledAgentId(ctx.agentId);
+      if (!agentId) return diag.skip("recall", label, "memory-disabled");
       const raw = typeof event.currentUserMessage === "string" && event.currentUserMessage.trim() ? event.currentUserMessage : event.prompt;
       const query = cleanUserText(raw ?? "");
-      if (!agentId || query.length < 5) return undefined;
+      if (query.length < 5) return undefined;
       const access = memoryAccess(ctx, agentId, current);
-      if (!access.recall) {
-        log("debug", `auto-recall skipped: ${access.audience} audience is not allowed to recall`);
-        return undefined;
-      }
-      const cooling = cooldown(agentId);
-      if (cooling) {
-        log("debug", `auto-recall skipped during back-off: ${cooling}`);
-        return undefined;
-      }
+      if (!access.recall) return diag.skip("recall", agentId, audienceReason(access.audience));
+      if (cooldown(agentId)) return diag.skip("recall", agentId, "back-off");
       try {
         // Over-fetch slightly: this session's own archived turns are already in context.
         const hits = (await searchPalace(getClient(), recallScope(current, access), query, current.recallLimit + 3, current.recallTimeoutMs))
           .filter((hit) => !fromSession(hit.text, ctx.sessionKey))
           .slice(0, current.recallLimit);
+        diag.palaceOk();
         authority.assertActive();
-        if (!memoryAccess(ctx, agentId, current).recall) return undefined;
+        const after = memoryAccess(ctx, agentId, current);
+        if (!after.recall) return diag.skip("recall", agentId, audienceReason(after.audience));
+        diag.recalled(agentId, hits.length);
         if (hits.length === 0) return undefined;
-        log("debug", `auto-recall injecting ${hits.length} memories`);
+        log("debug", `auto-recall injecting ${hits.length} memories for agent ${agentId}`);
         return { prependContext: formatRecallContext(hits) };
       } catch (error) {
-        recordFailure(agentId, (error as Error)?.message ?? String(error));
+        diag.skip("recall", agentId, errorClass(error) === "timeout" ? "timeout" : "error");
+        recordFailure(agentId, error);
         return undefined;
       }
     },
@@ -352,36 +389,40 @@ function registerPlugin(api: OpenClawPluginApi): void {
     try {
       if (stopped || !event.success || !event.messages?.length || !ctx.agentId?.trim()) return;
       if (!currentConfig().autoCapture) return;
+      const label = normalizeAgentId(ctx.agentId);
       const verdict = classifyTurn(ctx);
-      if (!verdict.human) {
-        log("debug", `capture skipped (${verdict.reason})`);
-        return;
-      }
+      if (!verdict.human) return diag.skip("capture", label, verdict.reason);
       const agentId = resolveEnabledAgentId(ctx.agentId);
-      const exchange = agentId ? lastExchange(event.messages) : undefined;
-      if (!agentId || !exchange) return;
+      if (!agentId) return diag.skip("capture", label, "memory-disabled");
+      const exchange = lastExchange(event.messages);
+      if (!exchange) return diag.skip("capture", agentId, "no-exchange");
       let access = memoryAccess(ctx, agentId, currentConfig());
       if (access.audience === "stale" && live && live.audience === ctx.memoryAudience && live.sessionKey === ctx.sessionKey) {
         access = memoryAccess(ctx, agentId, currentConfig(), { checkCurrent: false });
       }
-      if (!access.capture) {
-        log("debug", `capture skipped: ${access.audience} audience is not allowed to capture`);
-        return;
-      }
+      if (!access.capture) return diag.skip("capture", agentId, audienceReason(access.audience));
       const sessionKey = ctx.sessionKey!;
       const content = captureContent({ agentId, sessionKey, runId: event.runId ?? ctx.runId, channel: ctx.channel, exchange });
-      const label = `${agentId}:${event.runId ?? ctx.runId ?? "run"}`;
+      const job = `${agentId}:${event.runId ?? ctx.runId ?? "run"}`;
       const accepted = queue.enqueue(sessionKey, {
-        label,
+        label: job,
+        agentId,
         run: async () => {
           const current = currentConfig();
           const room = safeRoom(captureRoom(current, agentId, access.rule));
           const result = await addDrawer(getClient(), { wing: current.archiveWing, room, content }, WRITE_TIMEOUT_MS);
-          log("debug", `captured ${label} as ${result.id}${result.existed ? " (already present)" : ""}`);
+          diag.palaceOk();
+          diag.captured(agentId, result.existed);
+          log("debug", `captured ${job} as ${result.id}${result.existed ? " (already present)" : ""}`);
         },
       });
-      if (!accepted) log("warn", `capture queue full or stopped; dropped ${label}`);
+      if (accepted) diag.agent(agentId).capture.queued++;
+      else {
+        diag.agent(agentId).capture.dropped++;
+        log("warn", `capture queue full or stopped; dropped ${job}`);
+      }
     } catch (error) {
+      if (ctx.agentId?.trim()) diag.agent(normalizeAgentId(ctx.agentId)).capture.failed++;
       log("warn", `capture failed: ${(error as Error)?.message ?? String(error)}`);
     }
   });
@@ -391,8 +432,8 @@ function registerPlugin(api: OpenClawPluginApi): void {
     start: () => {
       // Background warm-up only; startup never waits on the network.
       getClient().connect(cfg.recallTimeoutMs).then(
-        () => log("info", "connected"),
-        (error) => log("warn", `warm-up failed, will retry lazily: ${(error as Error)?.message ?? error}`),
+        () => (diag.palaceOk(true), log("info", "connected")),
+        (error) => (diag.palaceError(error, true), log("warn", `warm-up failed, will retry lazily: ${(error as Error)?.message ?? error}`)),
       );
     },
     stop: async () => {

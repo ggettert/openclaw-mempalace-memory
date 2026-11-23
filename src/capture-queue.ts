@@ -1,4 +1,4 @@
-export type CaptureJob = { label: string; run: () => Promise<void> };
+export type CaptureJob = { label: string; agentId?: string; run: () => Promise<void> };
 
 export type CaptureQueueOptions = {
   maxPending?: number;

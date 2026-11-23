@@ -7,7 +7,8 @@ deliberately small and modeled on OpenClaw's bundled `memory-lancedb`.
 
 ## Rules
 
-- Keep it small (roughly 800 source lines). Prefer copying memory-lancedb patterns over inventing new ones.
+- Keep it focused (roughly 1,500 source lines in `src/`). New features need a clear user-facing reason;
+  prefer copying memory-lancedb patterns over inventing new ones.
 - `register()` must never throw and must make no network calls. Bad config registers a placeholder.
 - No module-level mutable singletons. Everything lives in the registration closure.
 - Auth is the `X-Api-Key` header. Never log, echo or commit API keys.

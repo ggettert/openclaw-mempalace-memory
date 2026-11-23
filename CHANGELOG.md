@@ -18,6 +18,22 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
   `memory_store` is worth it and how to write a good drawer, and treats recalled text as untrusted
   data. It also covers never storing secrets, memory in shared chats, and what to do when memory
   seems missing.
+- Skipped recall and capture are now visible. The first time an agent skips for a given reason,
+  the plugin logs one `info` line naming the agent and reason. Later skips for that reason are only
+  counted. Logged pairs are capped at 256.
+- Per-agent in-memory counters. Recall: injected, no hits, and skips by reason. Capture: queued,
+  written, already present, dropped, failed, and skips by reason. Also the last recall and capture
+  times and the last palace connect, success, and error class. All are bounded and reset on reload.
+- `/mempalace_status`: a read-only, owner/operator-only command (`requireAuth` and
+  `operator.read`) that prints the plugin version, palace reachability, and each agent's memory
+  state and counters. It shows no content, session keys, URL or key. Gateway `memory.status`
+  health details carry the same per-agent counters.
+
+### Changed
+
+- `logLevel: "debug"` now has a visible effect. OpenClaw discards plugin debug logs, so the plugin
+  writes its debug diagnostics at `info` with a `[debug]` prefix. The skip reasons that used to
+  be debug-only are now covered by the log-once lines and counters.
 
 ## [2.0.0-alpha.1] - 2026-11-23
 
