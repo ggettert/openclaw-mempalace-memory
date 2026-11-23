@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, mock, test } from "node:test";
 import entry from "../dist/index.js";
-import { inspectTurn, pairedHuman, userHash } from "../dist/policy.js";
+import { inspectTurn, pairedHuman, textHash, userHash } from "../dist/policy.js";
 import { API_KEY, createApi, emit, humanCtx, startMockPalace } from "./helpers.mjs";
 
 let palace;
@@ -84,6 +84,20 @@ const settleInput = (sourceTool = "subagent_settle") => ({
 const reply = (text = ANSWER) => ({ role: "assistant", stopReason: "stop", content: [{ type: "text", text }], timestamp: T0 + 61_000 });
 
 const yieldTurn = (text = HUMAN, ts = T0) => [human(text, ts), ...yielded()];
+// Interim text the agent writes before it yields: alongside the spawn call, then on its own.
+const INTERIM = "Good question, let me get a helper to search the deploy logs.";
+const INTERIM_2 = "Search started; I'll pause until it reports.";
+const interimYielded = (status = "yielded") => {
+  const [spawn, spawned, yieldCall, yieldResult] = yielded(status);
+  return [
+    { ...spawn, content: [{ type: "text", text: INTERIM }, ...spawn.content] },
+    spawned,
+    { role: "assistant", stopReason: "toolUse", content: [{ type: "text", text: INTERIM_2 }], timestamp: T0 + 2500 },
+    yieldCall,
+    yieldResult,
+  ];
+};
+const interimTurn = (status) => [human(), ...interimYielded(status)];
 const settleTurn = (before = yieldTurn(), text = ANSWER) => [
   ...before,
   settleInput(),
@@ -126,6 +140,31 @@ describe("delegated turns: shapes", () => {
     assert.deepEqual(inspectTurn([human(), reply()]).kind, "reply");
     // The acknowledgment lives only in the sessions_yield arguments and result: never a reply.
     assert.ok(!JSON.stringify(inspectTurn(yieldTurn())).includes("report back"));
+  });
+
+  test("interim text before a yield is still a hand-off; only its hashes are kept", () => {
+    const shape = inspectTurn(interimTurn());
+    assert.deepEqual(shape, {
+      kind: "yielded",
+      human: { hash: userHash(HUMAN), at: new Date(T0).toISOString() },
+      interim: [textHash(INTERIM), textHash(INTERIM_2)],
+    });
+    assert.ok(!JSON.stringify(shape).includes("deploy logs"));
+    // A settle run that writes interim text and yields again is a chained hand-off, not the answer.
+    assert.deepEqual(inspectTurn([...yieldTurn(), settleInput(), ...interimYielded()]), {
+      kind: "settle",
+      input: 5,
+      outcome: "yielded",
+      interim: [textHash(INTERIM), textHash(INTERIM_2)],
+    });
+    // A yield that didn't pause the turn leaves the text as its reply.
+    assert.deepEqual(inspectTurn(interimTurn("nothing_pending")).kind, "reply");
+    // Pairing accepts the recorded interim text between the human message and the wake, nothing else.
+    const ref = { hash: userHash(HUMAN), at: new Date(T0).toISOString() };
+    const settle = [...interimTurn(), settleInput(), reply()];
+    assert.deepEqual(pairedHuman(settle, 6, ref, [textHash(INTERIM), textHash(INTERIM_2)]), { user: HUMAN, timestamp: new Date(T0).toISOString() });
+    assert.deepEqual(pairedHuman(settle, 6, ref, [textHash(INTERIM)]), { reason: "pair-ambiguous" });
+    assert.deepEqual(pairedHuman(settle, 6, ref), { reason: "pair-ambiguous" });
   });
 
   test("a yield through dispatch_action shows up only as the appended nested-tool entry", () => {
@@ -181,6 +220,55 @@ describe("delegated turns: capture", () => {
     await drain(api);
     assert.equal(writes().length, 1);
   });
+
+  test("interim text + yield: nothing archived at the yield, then the settle reply pairs without the interim text", async () => {
+    const api = setup();
+    await yieldRun(api, { messages: interimTurn() });
+    assert.equal(writes().length, 0);
+    assert.match(await status(api), /skipped: yielded 1$/m);
+    await settleRun(api, { messages: settleTurn(interimTurn()) });
+    await drain(api);
+    assert.equal(writes().length, 1);
+    const { content } = writes()[0].args;
+    assert.match(content, new RegExp(`run=${YIELD_RUN} via=settle`));
+    assert.match(content, new RegExp(`^Assistant: ${ANSWER}$`, "m"));
+    assert.ok(!content.includes(INTERIM) && !content.includes(INTERIM_2), "interim text is never archived");
+    assert.match(await status(api), /capture: 1 queued, 1 paired, 1 written,.*skipped: yielded 1$/m);
+  });
+
+  test("interim text + yield with no settle archives nothing", async () => {
+    const api = setup();
+    await yieldRun(api, { messages: interimTurn() });
+    await drain(api);
+    assert.equal(writes().length, 0);
+    assert.match(await status(api), /skipped: yielded 1$/m);
+  });
+
+  test("interim text in a chained hand-off pairs too", async () => {
+    const api = setup();
+    await yieldRun(api, { messages: interimTurn() });
+    const first = [...interimTurn(), settleInput(), ...interimYielded()];
+    await settleRun(api, { messages: first });
+    await settleRun(api, { runId: settleRunId(SESSION, 2), messages: [...first, settleInput(), reply()] });
+    await drain(api);
+    assert.equal(writes().length, 1);
+    assert.ok(!writes()[0].args.content.includes(INTERIM));
+    assert.match(await status(api), /skipped: yielded 2$/m);
+  });
+
+  for (const outcome of ["nothing_pending", "already_pending", "deferred"]) {
+    test(`text + sessions_yield ${outcome} is a normal reply, archived at once`, async () => {
+      const api = setup();
+      const messages = interimTurn(outcome);
+      await yieldRun(api, { messages });
+      await settleRun(api, { messages: [...messages, settleInput(), reply()] });
+      await drain(api);
+      assert.equal(writes().length, 1);
+      assert.match(writes()[0].args.content, new RegExp(`^Assistant: ${INTERIM_2.replace(/[;']/g, ".")}$`, "m"));
+      assert.ok(!writes()[0].args.content.includes("via=settle"));
+      assert.match(await status(api), /skipped: pair-missing 1$/m);
+    });
+  }
 
   for (const outcome of ["nothing_pending", "already_pending", "deferred"]) {
     test(`sessions_yield ${outcome} doesn't pause the turn: no-reply, nothing to pair`, async () => {

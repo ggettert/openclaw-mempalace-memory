@@ -511,14 +511,18 @@ Turning `autoRecall` or `autoCapture` off isn't counted per turn; the status hea
 
 ### Delegated turns
 
-An agent that delegates calls `sessions_spawn`, then `sessions_yield` with a short acknowledgment.
-That turn ends with tool calls only, and the real answer arrives later in a host continuation (a
+An agent that delegates calls `sessions_spawn`, then `sessions_yield` with a short acknowledgment,
+sometimes after writing a line of interim text ("let me check…"). The real answer arrives later in a host continuation (a
 "settle" run, id `announce:requester-settle:…`). The settle run's input is the host's wake message,
 not the human's. The plugin pairs the two:
 
 1. When a human turn ends with a `sessions_yield` that paused it, and the turn's own audience allows
    capture, the plugin remembers the session (a hash of the human message, never the text) and counts
-   `yielded`. The acknowledgment is never archived.
+   `yielded`. This holds whether or not the turn wrote interim text first. The acknowledgment and any
+   interim text are never archived; the plugin keeps only hashes of the interim text, to recognize
+   it when pairing. If no settle reply arrives, nothing is archived for that turn. A
+   `sessions_yield` that didn't pause the turn (`nothing_pending`, `already_pending`, `deferred`)
+   leaves an ordinary turn, captured with its text as the reply.
 2. When the settle run for that session ends with a reply, the plugin captures *human message +
    settle reply* as one drawer marked `via=settle`, with the yielding turn's run id. All of these
    must hold first:
@@ -526,10 +530,11 @@ not the human's. The plugin pairs the two:
      normally, and is the same kind as the yielding turn's;
    - the session incarnation (`sessionId`) is the same;
    - the human message is still in the transcript with the same hash and timestamp;
-   - only tool activity and host wakes lie between that message and the settle input.
+   - only tool activity, host wakes and the hand-off's own interim text lie between that message
+     and the settle input.
 3. A newer human message in the session, a reset, the session ending, 6 h passing, or a silent
-   settle reply drops the pending hand-off. Chained hand-offs (a settle run that yields again) pair
-   the final reply, up to 8 hops. Subagent, cron and ACP sessions never pair.
+   settle reply drops the pending hand-off. Chained hand-offs (a settle run that yields again, with
+   or without interim text) pair the final reply, up to 8 hops. Subagent, cron and ACP sessions never pair.
 
 Pairing needs the provenance the embedded runtime stamps on the settle wake. CLI-backed agents
 (`claude-cli`) don't pair: their delegated turns count `no-reply` and their settle runs `not-human`.
@@ -611,7 +616,8 @@ security issues in the public tracker.** See [SECURITY.md](./SECURITY.md).
 - **Delegated turns need the embedded runtime and a live Gateway.** Pending hand-offs are in memory,
   so a reload or restart between the yield and the settle reply loses the turn (`pair-missing`).
   If compaction removes the human message before the settle reply arrives, it is lost the same way.
-  A turn that writes interim text before it yields is archived with that text, as before, and isn't paired.
+  Interim text is matched by hash, up to 16 messages per hand-off; a chain that writes more is
+  `pair-ambiguous`.
 - **Revocation after release.** OpenClaw stops tracking a turn's memory audience once the run has
   released it. A session reset that lands after the run ended, but before the plugin's `agent_end`
   handler runs, can't be detected, so that last turn may still be archived.

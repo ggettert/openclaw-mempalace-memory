@@ -20,8 +20,10 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
   run's reply. The settle run's own host-minted audience must allow capture, have been seen live,
   and match the yielding turn's kind. The pair is captured as one drawer whose header carries the
   yielding run id and `via=settle`. A newer human message, a reset, session end, expiry or a silent
-  settle drops the pending record. The yield acknowledgment is never archived. Embedded runtime
-  only. New `paired` counter in `/mempalace_status`.
+  settle drops the pending record. A turn that ends paused by `sessions_yield` is always a
+  hand-off, even if it wrote interim text first: the interim text is not archived as the answer
+  (only its hashes are kept, to pair), and if no settle reply arrives nothing is archived. The yield
+  acknowledgment is never archived. Embedded runtime only. New `paired` counter in `/mempalace_status`.
 - Skip reasons: `no-exchange` is split into `no-reply`, `silent-reply`, `no-user-text` and
   `not-human`. New `yielded` and `pair-missing` / `pair-stale` / `pair-expired` /
   `pair-ambiguous` / `pair-audience` / `pair-hops`. Up to 32 distinct reasons are now tracked per agent (was 24).

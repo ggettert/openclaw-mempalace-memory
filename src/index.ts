@@ -32,6 +32,7 @@ import {
   type Provenance,
   type RecallHit,
   type RunInput,
+  MAX_INTERIM,
   captureContent,
   classifyTurn,
   cleanUserText,
@@ -570,8 +571,9 @@ function registerPlugin(api: OpenClawPluginApi): void {
   // host answers later in a settle run (`announce:requester-settle:…`) on the same session, whose
   // input is the host's wake, not the human message. The host links the two runs only by session,
   // so remember the yielding turn per session (a hash of the human message, never its text) and
-  // pair it with that settle run's reply. Embedded runtime only: pairing needs the host's
-  // message-level provenance. Each run is checked against its own host-minted audience.
+  // pair it with that settle run's reply. Interim text a yielding run wrote is never archived; its
+  // hashes let pairing tell it from unrelated assistant text. Embedded runtime only: pairing needs
+  // the host's message-level provenance. Each run is checked against its own host-minted audience.
   type PendingYield = {
     sessionId?: string;
     agentId: string;
@@ -579,6 +581,8 @@ function registerPlugin(api: OpenClawPluginApi): void {
     ruleMatch?: string;
     yieldRunId?: string;
     human: HumanRef;
+    /** Hashes of the chain's interim assistant text (textHash), at most MAX_INTERIM. */
+    interim: string[];
     createdAt: number;
     hops: number;
   };
@@ -641,13 +645,14 @@ function registerPlugin(api: OpenClawPluginApi): void {
         if (shape.outcome === "yielded") {
           // Chained hand-off: the settle run yielded again; its own settle carries the reply.
           if (++pending.hops > MAX_YIELD_HOPS) return drop("pair-hops");
+          pending.interim = [...pending.interim, ...(shape.interim ?? [])].slice(0, MAX_INTERIM);
           return diag.skip("capture", agentId, "yielded");
         }
         if (shape.outcome !== "reply") return drop(shape.outcome);
         const access = memoryAccess(ctx, agentId, current, { acceptReleased: seenLive });
         if (!access.capture) return drop(audienceReason(access.audience));
         if (access.audience !== pending.audience || access.rule?.match !== pending.ruleMatch) return drop("pair-audience");
-        const human = pairedHuman(event.messages, shape.input, pending.human);
+        const human = pairedHuman(event.messages, shape.input, pending.human, pending.interim);
         if ("reason" in human) return drop(human.reason);
         pendingYields.delete(sessionKey);
         log("debug", `paired a settle reply for agent ${agentId} (audience ${access.audience})`);
@@ -686,6 +691,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
           ruleMatch: access.rule?.match,
           yieldRunId: runId,
           human: shape.human,
+          interim: shape.interim ?? [],
           createdAt: Date.now(),
           hops: 0,
         });

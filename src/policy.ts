@@ -176,6 +176,10 @@ const messageTimestamp = (message: Message) => {
 
 /** Hash of a cleaned human message (cleanUserText); the pending-yield record keeps this, never the text. */
 export const userHash = (cleaned: string) => createHash("sha256").update(cleaned).digest("hex");
+/** Hash of an assistant message's trimmed text; the pending-yield record keeps interim text only as this. */
+export const textHash = (text: string) => createHash("sha256").update(`assistant\0${text}`).digest("hex");
+/** Interim texts remembered per hand-off chain; text beyond this between yield and settle is pair-ambiguous. */
+export const MAX_INTERIM = 16;
 
 const NESTED_TOOL = "openclaw.nested-tool.v1";
 const MAX_RESULT_JSON = 8192;
@@ -211,34 +215,42 @@ export type HumanRef = { hash: string; at?: string };
 
 export type TurnShape =
   | { kind: "reply"; exchange: Exchange }
-  /** A human turn that handed off with sessions_yield and has no reply of its own. */
-  | { kind: "yielded"; human: HumanRef }
+  /**
+   * A human turn that ended paused by sessions_yield, with or without interim text. `interim` holds
+   * hashes of the assistant text it wrote (oldest first, at most MAX_INTERIM); that text is never archived.
+   */
+  | { kind: "yielded"; human: HumanRef; interim?: string[] }
   /** A run whose input is the host's subagent_settle wake, at message index `input`. */
   | { kind: "settle"; input: number; outcome: "reply"; reply: string }
-  | { kind: "settle"; input: number; outcome: "yielded" | "no-reply" | "silent-reply" }
+  | { kind: "settle"; input: number; outcome: "yielded"; interim?: string[] }
+  | { kind: "settle"; input: number; outcome: "no-reply" | "silent-reply" }
   | { kind: "skip"; reason: "not-human" | "no-reply" | "silent-reply" | "no-user-text" };
 
 /**
  * Classifies a run from its agent_end messages. The run's input is the last user-role message that
  * isn't a tool result; the run's reply is the last assistant text after it. A run yielded when a
- * `sessions_yield` paused it and it wrote no assistant text. Linear; user text is clipped before
- * anything scans it.
+ * `sessions_yield` paused it, whether or not it wrote interim text first: the answer comes from the
+ * settle run. Linear; user text is clipped before anything scans it.
  */
 export function inspectTurn(messages: unknown[]): TurnShape {
   let reply = "";
   let yielded = false;
+  const texts: string[] = [];
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i] as Message;
     if (!message || typeof message !== "object") continue;
     if (message.role === "assistant") {
-      if (!reply) reply = messageText(message).trim();
+      const text = messageText(message).trim();
+      if (text && !reply) reply = text;
+      if (text) texts.push(text);
       continue;
     }
     if (!yielded && isYielded(message)) yielded = true;
     if (!isInput(message)) continue;
     const silent = SILENT_REPLY.test(reply);
+    const interim = yielded && texts.length ? { interim: texts.slice(-MAX_INTERIM).reverse().map(textHash) } : {};
     if (isSettleInput(message.provenance)) {
-      if (yielded && !reply) return { kind: "settle", input: i, outcome: "yielded" };
+      if (yielded) return { kind: "settle", input: i, outcome: "yielded", ...interim };
       if (!reply) return { kind: "settle", input: i, outcome: "no-reply" };
       return silent ? { kind: "settle", input: i, outcome: "silent-reply" } : { kind: "settle", input: i, outcome: "reply", reply };
     }
@@ -247,7 +259,7 @@ export function inspectTurn(messages: unknown[]): TurnShape {
     const user = cleanUserText(messageText(message));
     if (!user) return { kind: "skip", reason: "no-user-text" };
     const timestamp = messageTimestamp(message);
-    if (yielded && !reply) return { kind: "yielded", human: { hash: userHash(user), ...(timestamp ? { at: timestamp } : {}) } };
+    if (yielded) return { kind: "yielded", human: { hash: userHash(user), ...(timestamp ? { at: timestamp } : {}) }, ...interim };
     if (!reply) return { kind: "skip", reason: "no-reply" };
     if (silent) return { kind: "skip", reason: "silent-reply" };
     return { kind: "reply", exchange: { user, assistant: reply, ...(timestamp ? { timestamp } : {}) } };
@@ -261,15 +273,23 @@ const CONTINUATION_TOOLS = new Set(["subagent_settle", "subagent_announce"]);
 /**
  * The human message a settle run answers: the nearest human input before the settle input at
  * `input`, which must hash (and, when both are known, timestamp) to the yielding turn's. Only
- * text-free assistant turns, tool activity and earlier settle/announce wakes may lie between; any
- * other input or assistant text there means the reply may not answer that message.
+ * text-free assistant turns, the hand-off chain's own interim text (`interim`, hashes recorded when
+ * its runs yielded), tool activity and earlier settle/announce wakes may lie between; any other
+ * input or assistant text there means the reply may not answer that message.
  */
-export function pairedHuman(messages: unknown[], input: number, human: HumanRef): { user: string; timestamp?: string } | { reason: "pair-missing" | "pair-ambiguous" } {
+export function pairedHuman(
+  messages: unknown[],
+  input: number,
+  human: HumanRef,
+  interim: readonly string[] = [],
+): { user: string; timestamp?: string } | { reason: "pair-missing" | "pair-ambiguous" } {
+  const known = new Set(interim);
   for (let i = Math.min(input, messages.length) - 1; i >= 0; i--) {
     const message = messages[i] as Message;
     if (!message || typeof message !== "object") continue;
     if (message.role === "assistant") {
-      if (messageText(message).trim()) return { reason: "pair-ambiguous" };
+      const text = messageText(message).trim();
+      if (text && !known.has(textHash(text))) return { reason: "pair-ambiguous" };
       continue;
     }
     if (!isInput(message)) continue;
