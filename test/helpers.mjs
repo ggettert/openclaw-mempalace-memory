@@ -111,7 +111,9 @@ export function createApi(pluginConfig, extra = {}) {
     services: [],
     commands: new Map(),
     tools: new Map(),
+    // hooks: first registration per name; handlers: every registration, in order (see emit).
     hooks: new Map(),
+    handlers: new Map(),
     capabilities: [],
     logger: {
       debug: (m) => logs.push(["debug", m]),
@@ -128,13 +130,30 @@ export function createApi(pluginConfig, extra = {}) {
     registerCommand: (c) => api.commands.set(c.name, c),
     registerMemoryCapability: (c) => api.capabilities.push(c),
     registerTool: (factory, opts) => api.tools.set(opts.name, factory),
-    on: (name, handler, opts) => api.hooks.set(name, { handler, opts }),
+    on: (name, handler, opts) => {
+      if (!api.hooks.has(name)) api.hooks.set(name, { handler, opts });
+      api.handlers.set(name, [...(api.handlers.get(name) ?? []), { handler, opts }]);
+    },
   };
   return api;
 }
 
+/**
+ * Runs every handler registered for a hook, like the host's plain hook runner. Handlers registered
+ * with requiresToolAuthority only run when ctx carries a toolAuthority (the authorized build).
+ */
+export async function emit(api, name, event, ctx) {
+  const results = [];
+  for (const { handler, opts } of api.handlers.get(name) ?? []) {
+    if (opts?.requiresToolAuthority && !ctx.toolAuthority) continue;
+    results.push(await handler(event, ctx));
+  }
+  return results;
+}
+
 export const toolAuthority = { fingerprint: "t", allows: () => true, assertActive() {} };
 
+// Embedded-runner agent_end context (buildEmbeddedAgentHookContext): always reports `sandboxed`.
 export const humanCtx = {
   agentId: "main",
   sessionKey: "agent:main:discord:direct:123",
@@ -142,6 +161,7 @@ export const humanCtx = {
   runId: "run-1",
   trigger: "user",
   channel: "discord",
+  sandboxed: false,
   memoryAudience: { kind: "owner-private", agentId: "main" },
 };
 

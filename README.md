@@ -97,7 +97,8 @@ In `~/.openclaw/openclaw.json` (JSON5):
         hooks: {
           // Required: lets the plugin read the turn (before_prompt_build, llm_input, agent_end).
           allowConversationAccess: true,
-          // Default true. false turns off auto-recall only; auto-capture keeps working.
+          // Default true. false turns off auto-recall; auto-capture keeps working, except on
+          // CLI-backed agents (claude-cli), where it needs this hook to tell human turns apart.
           allowPromptInjection: true,
         },
         config: {
@@ -555,7 +556,9 @@ command is absent.
 | `audience-unavailable` | The host couldn't confirm the audience right now (a reset was pending). |
 | `failed-turn`, `no-messages`, `no-agent-id` | Capture only: the run failed, had no messages, or had no agent id (counted under `agent unknown`). |
 | `memory-disabled` | `memory.search.enabled` is false for the agent. |
-| `subagent`, `automation`, `acp`, `heartbeat`, `incognito`, `trigger:*`, `provenance:*`, `no-session-key` | Capture: not a human turn. `incognito` also counts recall skipped in incognito sessions. |
+| `subagent`, `automation`, `acp`, `heartbeat`, `incognito`, `trigger:*`, `no-session-key` | Capture: not a human turn. `incognito` also counts recall skipped in incognito sessions. |
+| `not-human` | Capture only: the host started the run, not a person. Examples: a subagent settle or announce run (`announce:…` run id), a `sessions_send` message, or an exec-completion or other system input. The host says so in the run's input provenance. |
+| `provenance-unknown` | Capture only, CLI-backed agents: the plugin never saw this run's input provenance (its prompt-build hook didn't run, for example with `allowPromptInjection: false`), and the CLI runtime doesn't record it on the message. The turn is skipped rather than guessed. |
 | `no-exchange` | Capture only: the run had no complete user/assistant text exchange, or the reply was a silent sentinel (`NO_REPLY`, `HEARTBEAT_OK`). |
 
 Turning `autoRecall` or `autoCapture` off isn't counted per turn; the status header shows it.
@@ -606,6 +609,10 @@ Turning `autoRecall` or `autoCapture` off isn't counted per turn; the status hea
 - Turns from subagents, cron or scheduled jobs, ACP sessions, heartbeats, incognito sessions, and
   messages injected by the system or another session are **never** captured. If the plugin can't
   classify a turn, it skips it.
+- Who started a run comes from the host's input provenance for that run, as reported to
+  `before_prompt_build`, and from the provenance the embedded runtime stamps on injected messages.
+  CLI-backed agents report it only to `before_prompt_build`. A CLI run whose provenance the plugin
+  never saw is skipped (`provenance-unknown`). Host-started `announce:…` runs are always refused.
 - Recall injects memories only where the audience allows recall. Memories are wrapped in a
   `<mempalace-recall-…>` block, with a random suffix on each turn, that tells the model they are
   untrusted reference data. Angle brackets, control characters and line breaks in recalled text,
@@ -632,7 +639,7 @@ security issues in the public tracker.** See [SECURITY.md](./SECURITY.md).
 | Component | Supported |
 | --- | --- |
 | OpenClaw | `>=2026.11.5` (plugin API floor; built and tested against 2026.11.5) |
-| OpenClaw, Claude CLI-backed agents (`claude-cli` runtime) | `>=2026.11.10`. Earlier hosts give CLI-backed turns no memory audience ([openclaw/openclaw#194454](https://github.com/openclaw/openclaw/pull/194454)), so the plugin correctly does nothing for them. |
+| OpenClaw, Claude CLI-backed agents (`claude-cli` runtime) | `>=2026.11.10`. Earlier hosts give CLI-backed turns no memory audience ([openclaw/openclaw#194454](https://github.com/openclaw/openclaw/pull/194454)), so the plugin correctly does nothing for them. Auto-capture on these agents needs `allowPromptInjection` left on (see `provenance-unknown`). |
 | MemPalace server | 3.11 or newer recommended. 3.9.x works but is slow (see below). Needs the `mempalace_search`, `mempalace_get_drawer`, `mempalace_add_drawer` and `mempalace_status` MCP tools. |
 | Node.js | The Node version your OpenClaw runs on (`>=24.16.0 <25` or `>=26.1.0`) |
 
