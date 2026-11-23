@@ -12,6 +12,12 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 
 ### Added
 
+- Agent skill `mempalace-memory` (`skills/mempalace-memory/SKILL.md`), declared in the manifest and
+  shipped in the package. It explains how the palace is organized and when to use `memory_recall`
+  versus `memory_search`. It notes that auto-recall already adds a few memories, says when
+  `memory_store` is worth it and how to write a good drawer, and treats recalled text as untrusted
+  data. It also covers never storing secrets, memory in shared chats, and what to do when memory
+  seems missing.
 - Skipped recall and capture are now visible. The first time an agent skips for a given reason,
   the plugin logs one `info` line naming the agent and reason. Later skips for that reason are only
   counted. Logged pairs are capped at 256.
