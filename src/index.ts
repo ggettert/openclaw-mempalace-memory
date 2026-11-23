@@ -28,7 +28,9 @@ import {
 import { McpError, McpHttpClient } from "./mcp-client.js";
 import { type SearchStats, addDrawer, agentScope, searchPalace } from "./palace.js";
 import {
+  type Provenance,
   type RecallHit,
+  type RunInput,
   MIN_QUERY_WORDS,
   captureContent,
   classifyTurn,
@@ -36,9 +38,10 @@ import {
   escapeHeader,
   formatRecallContext,
   fromSession,
-  lastExchange,
   queryWords,
+  readExchange,
   redactSecrets,
+  runOrigin,
   sharedOrigin,
 } from "./policy.js";
 import { PROVIDER_ID, createProviderRuntime } from "./provider-runtime.js";
@@ -68,6 +71,13 @@ type AudienceContext = {
   memoryAudience?: { kind: string; agentId: string; sessionKey?: string };
   assertMemoryAudienceCurrent?: () => void;
 };
+
+/**
+ * The embedded runner stamps a host-started input's provenance onto its transcript message and
+ * always reports `sandboxed`. The CLI runner does neither (its agent_end user message is the bare
+ * prompt), so there a run whose before_prompt_build was never seen can't be classified.
+ */
+const stampsMessageProvenance = (ctx: { sandboxed?: unknown }) => typeof ctx.sandboxed === "boolean";
 
 /** Live config; `invalid` holds the ConfigError message when the live config fails to parse. */
 type LiveConfig = PalaceConfig & { invalid?: string };
@@ -444,11 +454,35 @@ function registerPlugin(api: OpenClawPluginApi): void {
     if (liveAudiences.size > MAX_LIVE_AUDIENCES) liveAudiences.delete(liveAudiences.keys().next().value!);
   };
 
+  // Who started each run. before_prompt_build contexts carry the run's inputProvenance on the
+  // embedded and CLI runners; agent_end contexts don't, and the CLI runner's agent_end user
+  // message has no provenance either, so a settle, announce, sessions_send or system run would
+  // otherwise look like a human turn there. Kept per run until its agent_end, like liveAudiences.
+  const runInputs = new Map<string, RunInput>();
+  const MAX_RUN_INPUTS = 256;
+  const rememberRunInput = (ctx: { runId?: string; sessionKey?: string; inputProvenance?: Provenance }, { seen = true } = {}) => {
+    // llm_input contexts don't carry the field today; only a reported value counts there.
+    if (!ctx.runId || (seen ? !("inputProvenance" in ctx) : ctx.inputProvenance === undefined)) return;
+    const prior = runInputs.get(ctx.runId);
+    runInputs.delete(ctx.runId);
+    // A host-started provenance, once seen for a run, is never overwritten by a later report.
+    const provenance = prior?.provenance && prior.provenance.kind !== "external_user" ? prior.provenance : ctx.inputProvenance;
+    const kind = typeof provenance?.kind === "string" ? provenance.kind : provenance ? "unknown" : undefined;
+    const sourceTool = typeof provenance?.sourceTool === "string" ? provenance.sourceTool : undefined;
+    runInputs.set(ctx.runId, {
+      sessionKey: ctx.sessionKey,
+      ...(provenance ? { provenance: { kind, ...(sourceTool ? { sourceTool } : {}) } } : {}),
+    });
+    if (runInputs.size > MAX_RUN_INPUTS) runInputs.delete(runInputs.keys().next().value!);
+  };
+
   // llm_input runs on every model call of the embedded runner while the audience is still current,
   // and needs only conversation access, so capture keeps working with allowPromptInjection: false
   // (which unregisters before_prompt_build) and when the authorized prompt build is skipped.
   api.on("llm_input", (_event, ctx) => {
-    if (!stopped && !isIncognitoSessionKey(ctx.sessionKey)) rememberLiveAudience(ctx);
+    if (stopped || isIncognitoSessionKey(ctx.sessionKey)) return;
+    rememberLiveAudience(ctx);
+    rememberRunInput(ctx, { seen: false });
   });
 
   api.on(
@@ -456,6 +490,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
     async (event, ctx) => {
       const label = ctx.agentId?.trim() ? normalizeAgentId(ctx.agentId) : "unknown";
       if (stopped) return diag.skip("recall", label, "stopped");
+      rememberRunInput(ctx);
       const incognito = isIncognitoSessionKey(ctx.sessionKey);
       if (!incognito) rememberLiveAudience(ctx);
       const current = currentConfig();
@@ -501,10 +536,23 @@ function registerPlugin(api: OpenClawPluginApi): void {
     { requiresToolAuthority: true },
   );
 
+  // Observer only: the plain prompt build runs for every prepared turn, without tool authority,
+  // so the run's provenance is known even where the authorized build above is skipped.
+  api.on("before_prompt_build", (_event, ctx) => {
+    if (stopped) return undefined;
+    rememberRunInput(ctx);
+    if (!isIncognitoSessionKey(ctx.sessionKey)) rememberLiveAudience(ctx);
+    return undefined;
+  });
+
   api.on("agent_end", async (event, ctx) => {
     const runId = event.runId ?? ctx.runId;
     const live = runId ? liveAudiences.get(runId) : undefined;
-    if (runId) liveAudiences.delete(runId);
+    const input = runId ? runInputs.get(runId) : undefined;
+    if (runId) {
+      liveAudiences.delete(runId);
+      runInputs.delete(runId);
+    }
     try {
       const label = ctx.agentId?.trim() ? normalizeAgentId(ctx.agentId) : "unknown";
       if (stopped) return diag.skip("capture", label, "stopped");
@@ -520,8 +568,12 @@ function registerPlugin(api: OpenClawPluginApi): void {
       if (!verdict.human) return diag.skip("capture", label, verdict.reason);
       const agentId = resolveEnabledAgentId(ctx.agentId);
       if (!agentId) return diag.skip("capture", label, "memory-disabled");
-      const exchange = lastExchange(event.messages);
-      if (!exchange) return diag.skip("capture", agentId, "no-exchange");
+      const origin = runOrigin(runId, ctx.inputProvenance, input?.sessionKey === ctx.sessionKey ? input : undefined);
+      if (origin === "host") return diag.skip("capture", agentId, "not-human");
+      if (origin === "unknown" && !stampsMessageProvenance(ctx)) return diag.skip("capture", agentId, "provenance-unknown");
+      const read = readExchange(event.messages);
+      if ("skip" in read) return diag.skip("capture", agentId, read.skip);
+      const { exchange } = read;
       const seenLive = live !== undefined && live.audience === ctx.memoryAudience && live.sessionKey === ctx.sessionKey;
       const access = memoryAccess(ctx, agentId, current, { acceptReleased: seenLive });
       if (!access.capture) return diag.skip("capture", agentId, audienceReason(access.audience));
@@ -577,6 +629,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       client = undefined;
       cooldowns.clear();
       liveAudiences.clear();
+      runInputs.clear();
       writtenBySession.clear();
     },
   });

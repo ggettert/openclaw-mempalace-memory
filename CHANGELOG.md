@@ -12,6 +12,18 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 
 ### Security
 
+- **Host-started runs on CLI-backed agents are no longer archived as human turns.** From OpenClaw
+  2026.11.10, `claude-cli` turns get a memory audience. Their `agent_end` carries no input
+  provenance, on the context or on the message. Before this fix, a subagent settle or announce
+  run, a `sessions_send` message or a system input (such as an exec completion) would have been
+  captured as `User: <host prompt>`. The plugin now remembers each run's input provenance from
+  `before_prompt_build` (a new observer that needs no tool authority) and from any host that
+  reports it later. It refuses host-started provenance and `announce:` run ids (`not-human`), and
+  skips a CLI run whose provenance it never saw (`provenance-unknown`). Embedded-runtime capture is
+  unchanged: there, injected inputs carry message-level provenance, which still applies.
+- Skip reasons: `provenance:<kind>` is now `not-human`. Messages injected by another session or
+  the system now count as `not-human` instead of `no-exchange`.
+
 - **Shared-conversation captures stay out of private chats by default.** New option
   `recallSharedInPrivate` (default `false`). Owner-private auto-recall, `memory_recall` and Gateway
   `memory.search` / `memory.get` no longer return turns captured in shared conversations: their
