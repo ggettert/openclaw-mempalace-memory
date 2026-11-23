@@ -8,8 +8,30 @@ const MAX_LOGGED = 256;
 const OVERFLOW = "other";
 
 type Reasons = Record<string, number>;
+/** Fixed distance buckets, [lower, upper): `<0.2`, `0.2-0.3`, …, `0.8-1.0`, `>=1.0`. */
+const DISTANCE_EDGES = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 1.0];
+export const DISTANCE_BUCKETS = [
+  `<${DISTANCE_EDGES[0]!.toFixed(1)}`,
+  ...DISTANCE_EDGES.slice(1).map((edge, i) => `${DISTANCE_EDGES[i]!.toFixed(1)}-${edge.toFixed(1)}`),
+  `>=${DISTANCE_EDGES.at(-1)!.toFixed(1)}`,
+];
+/** Closest-dropped bucket for a recall with no in-scope hit between maxDistance and the probe margin. */
+export const NONE_DROPPED = "none";
+
+export function distanceBucket(distance: number): string {
+  const i = DISTANCE_EDGES.findIndex((edge) => distance < edge);
+  return DISTANCE_BUCKETS[i < 0 ? DISTANCE_EDGES.length : i]!;
+}
+
+export type Histogram = Record<string, number>;
+const histogram = (extra: string[] = []): Histogram => Object.fromEntries([...DISTANCE_BUCKETS, ...extra].map((b) => [b, 0]));
+/**
+ * Per-agent auto-recall distance telemetry: the best (smallest) distance among injected memories,
+ * and the closest in-scope hit the maxDistance cut dropped. Distances only, never queries or ids.
+ */
+export type DistanceTelemetry = { bestInjected: Histogram; closestDropped: Histogram };
 export type AgentCounters = {
-  recall: { injected: number; noHits: number; skipped: Reasons };
+  recall: { injected: number; noHits: number; skipped: Reasons; distance: DistanceTelemetry };
   capture: { queued: number; written: number; alreadyPresent: number; dropped: number; failed: number; skipped: Reasons };
   lastRecallAt?: string;
   lastCaptureAt?: string;
@@ -50,7 +72,12 @@ export class Diagnostics {
     if (!counters) {
       const key = this.agents.size < MAX_AGENTS ? agentId : OVERFLOW;
       counters = this.agents.get(key) ?? {
-        recall: { injected: 0, noHits: 0, skipped: {} },
+        recall: {
+          injected: 0,
+          noHits: 0,
+          skipped: {},
+          distance: { bestInjected: histogram(), closestDropped: histogram([NONE_DROPPED]) },
+        },
         capture: { queued: 0, written: 0, alreadyPresent: 0, dropped: 0, failed: 0, skipped: {} },
       };
       this.agents.set(key, counters);
@@ -74,10 +101,16 @@ export class Diagnostics {
     this.info(`${kind} skipped for agent ${agentId}: ${key} (further skips of this kind are counted, not logged)`);
   }
 
-  recalled(agentId: string, hits: number): void {
+  /** A completed auto-recall: hit distances injected, and the closest dropped distance if any. */
+  recalled(agentId: string, distances: number[], closestDropped?: number): void {
     const counters = this.agent(agentId);
-    if (hits === 0) counters.recall.noHits++;
-    else counters.recall.injected++;
+    const { recall } = counters;
+    if (distances.length === 0) recall.noHits++;
+    else {
+      recall.injected++;
+      recall.distance.bestInjected[distanceBucket(Math.min(...distances))]!++;
+    }
+    recall.distance.closestDropped[closestDropped === undefined ? NONE_DROPPED : distanceBucket(closestDropped)]!++;
     counters.lastRecallAt = new Date().toISOString();
   }
 
@@ -116,6 +149,12 @@ const reasons = (skipped: Reasons) =>
     .map(([reason, n]) => `${reason} ${n}`)
     .join(", ") || "none";
 
+const buckets = (counts: Histogram) =>
+  Object.entries(counts)
+    .filter(([, n]) => n > 0)
+    .map(([bucket, n]) => `${bucket} ${n}`)
+    .join(", ") || "no data";
+
 /** Plain-text status for the operator command. */
 export function formatStatus(params: {
   version: string;
@@ -144,6 +183,7 @@ export function formatStatus(params: {
     lines.push(
       `agent ${id}: memory ${id === OVERFLOW ? "n/a (other agents)" : params.enabled(id) ? "enabled" : "disabled"}`,
       `  recall: ${recall.injected} injected, ${recall.noHits} no hits, last ${lastRecallAt ?? "never"}; skipped: ${reasons(recall.skipped)}`,
+      `  recall distance: best injected ${buckets(recall.distance.bestInjected)}; closest dropped ${buckets(recall.distance.closestDropped)}`,
       `  capture: ${capture.queued} queued, ${capture.written} written, ${capture.alreadyPresent} already present, ` +
         `${capture.dropped} dropped, ${capture.failed} failed, last ${lastCaptureAt ?? "never"}; skipped: ${reasons(capture.skipped)}`,
     );

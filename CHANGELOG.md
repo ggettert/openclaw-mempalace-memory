@@ -67,6 +67,11 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 
 ### Added
 
+- **Distance telemetry.** `/mempalace_status` shows a `recall distance` line per agent, and
+  `memory.status` counters carry `recall.distance`: fixed-bucket histograms of the best injected
+  distance and the closest distance the cut-off dropped. Distances only, no content or ids. To
+  observe dropped hits, auto-recall asks the server for hits up to 0.2 past `maxDistance` and
+  discards them.
 - Agent skill `mempalace-memory` (`skills/mempalace-memory/SKILL.md`), declared in the manifest and
   shipped in the package. It explains how the palace is organized and when to use `memory_recall`
   versus `memory_search`. It notes that auto-recall already adds a few memories, says when
@@ -108,13 +113,20 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 - Silent replies (`NO_REPLY`, `HEARTBEAT_OK`) aren't archived as answers.
 - Hits are ordered by the server's `effective_distance` (closet and hybrid boosts) when present.
   Duplicate chunks of one drawer collapse to the best-ranked one.
-- Short questions in non-Latin scripts (2+ characters) are searched; the minimum stays 5 for ASCII.
 - Docs: the skill and README say `memory_search` / `memory_get` exist only if the setup provides
   them. "Live changes" now describes OpenClaw's hybrid reload: config edits re-register the plugin
   without a Gateway restart, and counters reset. `npm:` installs need `--force` when non-interactive.
 
 ### Changed
 
+- **Default `maxDistance` is now `0.6`** (was `1.0`, which never cut anything). In a spot check of
+  real messages against a ~10k-drawer palace, relevant hits sat at 0.10–0.58 and noise at 0.61 or
+  more. The right value is palace-dependent; set `maxDistance: 1.0` to keep the old behavior.
+- **Low-signal messages skip auto-recall.** Messages with fewer than 3 words (`ok`, `status?`,
+  `yes please`) are no longer searched and count as `short-query`. In scripts written without
+  spaces (Chinese, Japanese, Thai, Lao, Khmer, Myanmar) two characters count as one word. This
+  replaces the character minimum. `memory_recall` has no minimum.
+- README: new "Tuning recall" section; keep raw code-mirror wings in `excludeWings`.
 - **Release supply chain.** Every GitHub Action is pinned to a full commit SHA (with a `# vX.Y.Z`
   comment), and CI fails on an unpinned `uses:`. `clawhub-publish.yml` now matches the npm job:
   dependencies, tests and packing run in a `build` job; the `publish` job that holds

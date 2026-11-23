@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { after, before, beforeEach, describe, test } from "node:test";
 import entry from "../dist/index.js";
 import { CaptureQueue } from "../dist/capture-queue.js";
-import { Diagnostics } from "../dist/diagnostics.js";
+import { DISTANCE_BUCKETS, Diagnostics, distanceBucket } from "../dist/diagnostics.js";
 import { captureRoom, parseConfig, wingAllowed } from "../dist/config.js";
 import { captureContent, classifyTurn, lastExchange, redactSecrets } from "../dist/policy.js";
 import { API_KEY, createApi, hit, humanCtx, startMockPalace, toolAuthority, turn, until } from "./helpers.mjs";
@@ -15,8 +15,8 @@ const setup = (extra = {}) => {
   entry.register(api);
   return api;
 };
-const recall = (api, prompt = "deploy window decision", ctx = {}) =>
-  api.hooks.get("before_prompt_build").handler({ prompt, messages: [] }, { ...humanCtx, toolAuthority, ...ctx });
+const recall = (api, prompt = "deploy window decision", ctx = {}, event = {}) =>
+  api.hooks.get("before_prompt_build").handler({ prompt, messages: [], ...event }, { ...humanCtx, toolAuthority, ...ctx });
 const capture = (api, ctx = humanCtx, messages = turn(), success = true) =>
   api.hooks.get("agent_end").handler({ runId: ctx.runId, messages, success }, ctx);
 const tool = (api, name, ctx = { agentId: "main", sessionKey: humanCtx.sessionKey, memoryAudience: humanCtx.memoryAudience }) =>
@@ -134,9 +134,36 @@ describe("auto-recall", () => {
     assert.doesNotMatch(text, /source-openclaw|deployWindow|far away/);
     assert.match(text, /<\/mempalace-recall-[0-9a-f]{8}>$/);
     const search = palace.toolCalls("mempalace_search")[0].args;
-    assert.equal(search.max_distance, 1);
+    assert.equal(search.max_distance, 0.8, "default 0.6 plus the 0.2 probe margin");
     assert.equal(search.wing, undefined);
     assert.ok(search.limit >= 24, "over-fetches to survive client-side exclusion");
+  });
+
+  test("default maxDistance 0.6 drops hits past it; the probe margin never injects", async () => {
+    palace.state.searchResults = [
+      hit("drawer_decisions_r_1", "decisions", 0.45, "Deploy window is Tuesday."),
+      hit("drawer_grace_r_2", "grace", 0.61, "unrelated noise just past the cut"),
+      hit("drawer_grace_r_3", "grace", 0.75, "more noise"),
+    ];
+    const api = setup();
+    const text = (await recall(api)).prependContext;
+    assert.match(text, /Deploy window is Tuesday/);
+    assert.doesNotMatch(text, /noise/);
+    const res = await tool(api, "memory_recall").execute("t", { query: "deploy window" });
+    assert.equal(res.details.count, 1);
+    assert.equal(palace.toolCalls("mempalace_search").at(-1).args.max_distance, 0.6, "tools search at the cut-off itself");
+    assert.equal(parseConfig({ url: palace.url, apiKey: API_KEY }).maxDistance, 0.6);
+  });
+
+  test("low-signal messages skip recall without searching", async () => {
+    const api = setup();
+    for (const prompt of ["ok", "status?", "yes please", "👍👍👍", "[media attached: a.png]\nok"]) {
+      assert.equal(await recall(api, prompt, {}, { currentUserMessage: prompt }), undefined, prompt);
+    }
+    assert.equal(palace.toolCalls("mempalace_search").length, 0);
+    assert.ok(await recall(api, "is it up?"), "three words are searched");
+    const text = (await api.commands.get("mempalace_status").handler({})).text;
+    assert.match(text, /skipped: .*short-query 5/);
   });
 
   test("live config toggles apply without re-registration", async () => {
@@ -640,5 +667,38 @@ describe("visible skips", () => {
     const health = await provider.health();
     assert.equal(health.details.counters.recall.injected, 1);
     assert.ok(health.details.counters.lastRecallAt);
+    assert.equal(health.details.counters.recall.distance.bestInjected["0.4-0.5"], 1);
+    assert.equal(health.details.counters.recall.distance.closestDropped.none, 1);
+  });
+
+  test("distance buckets are fixed and half-open", () => {
+    assert.deepEqual(DISTANCE_BUCKETS, ["<0.2", "0.2-0.3", "0.3-0.4", "0.4-0.5", "0.5-0.6", "0.6-0.7", "0.7-0.8", "0.8-1.0", ">=1.0"]);
+    for (const [d, bucket] of [[0, "<0.2"], [0.19, "<0.2"], [0.2, "0.2-0.3"], [0.58, "0.5-0.6"], [0.6, "0.6-0.7"], [0.95, "0.8-1.0"], [1, ">=1.0"], [1.9, ">=1.0"]]) {
+      assert.equal(distanceBucket(d), bucket, String(d));
+    }
+  });
+
+  test("distance telemetry: best injected and closest dropped, per agent, content-free", async () => {
+    const api = setup();
+    palace.state.searchResults = [
+      hit("drawer_decisions_r_1", "decisions", 0.12, "Deploy window is Tuesday."),
+      hit("drawer_grace_r_2", "grace", 0.35, "Grace prefers morning deploys"),
+      hit("drawer_grace_r_3", "grace", 0.66, "noise past the cut"),
+      hit("drawer_source-x_r_4", "source-x", 0.62, "excluded wing, never counted"),
+    ];
+    await recall(api);
+    palace.state.searchResults = [hit("drawer_grace_r_5", "grace", 0.72, "noise only")];
+    await recall(api);
+    palace.state.searchResults = [hit("drawer_grace_r_6", "grace", 0.95, "far beyond the probe margin")];
+    await recall(api);
+    const text = (await status(api)).text;
+    assert.match(text, /^  recall: 1 injected, 2 no hits, /m);
+    assert.match(text, /^  recall distance: best injected <0\.2 1; closest dropped 0\.6-0\.7 1, 0\.7-0\.8 1, none 1$/m);
+    for (const content of ["Deploy window", "noise", "drawer_", "deploy window decision"]) {
+      assert.ok(!text.includes(content), `status must not contain ${content}`);
+    }
+    const fresh = setup();
+    await recall(fresh, "deploy window decision", { memoryAudience: undefined });
+    assert.match((await status(fresh)).text, /^  recall distance: best injected no data; closest dropped no data$/m);
   });
 });

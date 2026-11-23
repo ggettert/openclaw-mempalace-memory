@@ -170,9 +170,9 @@ Keys live under `plugins.entries.mempalace-memory.config`. Unknown keys are reje
 | `recallLimit` | `3` | Memories injected per prompt by auto-recall (1–10). The `memory_recall` tool has its own `limit` argument (default 5, max 10). |
 | `recallTimeoutMs` | `3000` | Search timeout in ms (200–30000), for auto-recall, `memory_recall` and Gateway `memory.search`. A timeout or error skips the turn and starts a 60 s per-agent back-off. |
 | `getTimeoutMs` | `15000` | Timeout in ms for Gateway `memory.get` (`mempalace_get_drawer`) only (200–60000). A get timeout fails that get and does not start the back-off. |
-| `maxDistance` | `1.0` | Cosine-distance cut-off (0.05–2). Sent to the server and enforced again on the client. Lower is stricter. |
+| `maxDistance` | `0.6` | Cosine-distance cut-off (0.05–2). Lower is stricter. Enforced on the server and again on the client. The right value depends on your palace and embedding model; see [Tuning recall](#tuning-recall). |
 | `recallWings` | unset (all wings) | Allow list of wings to recall from: exact names or `prefix*`, up to 50. With up to 8 exact names, the plugin runs one search per wing. Otherwise it runs one wider search and filters the results. |
-| `excludeWings` | `["source-*"]` | Wings never recalled, same syntax. Always wins over `recallWings`. Setting it replaces the default, so keep `"source-*"` if you want it. |
+| `excludeWings` | `["source-*"]` | Wings never recalled, same syntax. Always wins over `recallWings`. Setting it replaces the default, so keep `"source-*"` if you want it. Put raw code mirrors here too (see [Tuning recall](#tuning-recall)). |
 | `archiveWing` | `openclaw_conversations` | Wing that auto-capture and `memory_store` write to. |
 | `archiveRoom` | the agent id | Room for the owner's auto-captured turns when `agentRooms` doesn't name one. See [Archive rooms](#archive-rooms). |
 | `agentRooms` | unset | Map of agent id → archive room for that agent's captured turns, up to 100 entries. Useful when agents have generated ids. Keys are normalized like OpenClaw agent ids (trimmed, lower-cased). See [Archive rooms](#archive-rooms). |
@@ -184,6 +184,32 @@ Keys live under `plugins.entries.mempalace-memory.config`. Unknown keys are reje
 Wing and room names in `archiveWing`, `archiveRoom`, `agentRooms` values and `recallWings` are 1–80 characters from
 letters, digits, space, `_`, `.` and `-`, starting with a letter or digit. Rooms are written
 lower-cased, with other characters replaced by `-`, up to 60 characters.
+
+### Tuning recall
+
+Auto-recall injects up to `recallLimit` memories whose cosine distance to the message is at most
+`maxDistance`. A cut-off that's too loose injects unrelated memories on every turn; one that's too
+tight hides relevant ones.
+
+- **`maxDistance` depends on your palace.** Distances vary with the embedding model, the drawer
+  sizes and what the palace holds. The default `0.6` comes from a spot check of real messages
+  against a ~10k-drawer palace: relevant hits sat at 0.10–0.58 and every irrelevant one at 0.61
+  or more. With the old default `1.0`, nothing was ever cut.
+- **Tune it with the telemetry.** `/mempalace_status` shows, per agent, a histogram of the best
+  distance among injected memories and of the closest hit the cut-off dropped (see
+  [Status and diagnostics](#status-and-diagnostics)). If most injected recalls sit just under the
+  cut-off and the memories don't help, lower it. If dropped hits cluster just above it and you
+  miss memories you expected, raise it in steps of 0.05. `memory_recall` with a few known
+  questions is a quick manual check.
+- **Exclude raw code mirrors.** Wings that mirror source code chunk by chunk match short or vague
+  messages at moderate distance and crowd out real memories. Keep them in `excludeWings` (the
+  default `source-*` covers the usual naming); agents can still search them on purpose through the
+  official MemPalace tools.
+- **Short messages are not searched.** Auto-recall skips messages with fewer than 3 words
+  (`ok`, `status?`, `yes please`), counted as `short-query`. For scripts written without spaces
+  (Chinese, Japanese, Thai, Lao, Khmer, Myanmar), every two characters count as one word, so a
+  question needs about 5 characters. Words are runs of letters and digits; emoji and punctuation
+  don't count. The `memory_recall` tool has no minimum.
 
 ### Archive rooms
 
@@ -428,12 +454,20 @@ It doesn't contact the palace; it reports what the plugin has seen since it load
 mempalace-memory 2.0.0-alpha.1 (auto-recall on, auto-capture on)
 palace: last connect ok at 2026-11-23T18:00:01.112Z; last ok 2026-11-23T18:20:44.090Z; last error timeout at 2026-11-23T18:05:12.400Z
 agent wren: memory enabled
-  recall: 41 injected, 9 no hits, last 2026-11-23T18:20:43.871Z; skipped: back-off 2, conversation-not-allowed 5, timeout 1
+  recall: 41 injected, 9 no hits, last 2026-11-23T18:20:43.871Z; skipped: back-off 2, conversation-not-allowed 5, short-query 14, timeout 1
+  recall distance: best injected <0.2 6, 0.2-0.3 11, 0.3-0.4 15, 0.4-0.5 7, 0.5-0.6 2; closest dropped 0.6-0.7 21, 0.7-0.8 12, none 17
   capture: 38 queued, 37 written, 1 already present, 0 dropped, 0 failed, last 2026-11-23T18:20:44.090Z; skipped: subagent 12, trigger:heartbeat 30
 Counters reset when the plugin reloads.
 ```
 
-The recall counters cover auto-recall; the capture counters cover auto-capture. Palace errors are
+The recall counters cover auto-recall; the capture counters cover auto-capture. `recall distance`
+holds two fixed histograms of cosine distance per agent, with buckets `<0.2`, `0.2-0.3`, `0.3-0.4`,
+`0.4-0.5`, `0.5-0.6`, `0.6-0.7`, `0.7-0.8`, `0.8-1.0` and `>=1.0` (lower bound included); empty
+buckets are left out. `best injected` counts, per recall that injected memories, the distance of
+the closest one. `closest dropped` counts, per completed recall, the closest in-scope hit that
+`maxDistance` cut. To see it, auto-recall asks the server for hits up to 0.2 past `maxDistance`
+and discards them unread; `none` means nothing in scope was within that margin. They hold
+distances only, never queries, drawer ids or content. Palace errors are
 shown by class only (`timeout`, `auth`, `http`, `protocol`, `tool`, `closed` or `error`). Counters
 are kept in memory per agent: up to 64 agents and 24 reasons each, with anything beyond grouped as
 `other`. They reset when the plugin reloads. Gateway `memory.status` also carries the agent's
@@ -449,7 +483,7 @@ command is absent.
 | `conversation-not-allowed` | A shared conversation that no `conversations` rule opts in for this kind of access. |
 | `no-tool-authority`, `tool-policy` | Recall only: the turn's tool policy doesn't allow `memory_recall`. |
 | `back-off`, `timeout`, `error` | Recall only: a recent palace failure, or this search failed. Errors the palace returns for a request (for example, a rejected wing name in `memory_recall`) don't start the back-off. |
-| `no-text`, `short-query` | Recall only: the turn has no text (for example, image only), or its text is too short to search (under 5 characters, or 2 for non-Latin scripts). |
+| `no-text`, `short-query` | Recall only: the turn has no text (for example, image only), or fewer than 3 words (see [Tuning recall](#tuning-recall)). |
 | `stopped` | The plugin instance was stopping (for example, during a config reload). |
 | `not-seen-live` | Capture only: the run's memory audience was already released and the plugin never saw it current during the run, so it can't tell a normal end from a revocation. |
 | `audience-unavailable` | The host couldn't confirm the audience right now (a reset was pending). |

@@ -26,9 +26,10 @@ import {
   wingAllowed,
 } from "./config.js";
 import { McpError, McpHttpClient } from "./mcp-client.js";
-import { addDrawer, agentScope, searchPalace } from "./palace.js";
+import { type SearchStats, addDrawer, agentScope, searchPalace } from "./palace.js";
 import {
   type RecallHit,
+  MIN_QUERY_WORDS,
   captureContent,
   classifyTurn,
   cleanUserText,
@@ -36,6 +37,7 @@ import {
   formatRecallContext,
   fromSession,
   lastExchange,
+  queryWords,
   redactSecrets,
   sharedOrigin,
 } from "./policy.js";
@@ -471,20 +473,22 @@ function registerPlugin(api: OpenClawPluginApi): void {
       const raw = typeof event.currentUserMessage === "string" ? event.currentUserMessage : event.prompt;
       const query = cleanUserText(raw ?? "");
       if (!query) return diag.skip("recall", agentId, "no-text");
-      // CJK and other non-Latin scripts pack a question into fewer characters.
-      if (query.length < (/[^\x00-\x7f]/.test(query) ? 2 : 5)) return diag.skip("recall", agentId, "short-query");
+      // "ok", "status?", "yes please": too little meaning to search, and they pull in noise.
+      if (queryWords(query) < MIN_QUERY_WORDS) return diag.skip("recall", agentId, "short-query");
       const access = memoryAccess(ctx, agentId, current);
       if (!access.recall) return diag.skip("recall", agentId, audienceReason(access.audience));
       if (cooldown(agentId)) return diag.skip("recall", agentId, "back-off");
       try {
         // Over-fetch slightly: this session's own archived turns are already in context.
-        const found = await searchPalace(getClient(), recallScope(current, agentId, access), query, current.recallLimit + 3, current.recallTimeoutMs);
+        const stats: SearchStats = {};
+        const scope = recallScope(current, agentId, access);
+        const found = await searchPalace(getClient(), scope, query, current.recallLimit + 3, current.recallTimeoutMs, undefined, stats);
         const hits = prepareHits(current, agentId, found, ctx.sessionKey, writtenIn(ctx.sessionKey)).slice(0, current.recallLimit);
         diag.palaceOk();
         authority.assertActive();
         const after = memoryAccess(ctx, agentId, currentConfig());
         if (!after.recall) return diag.skip("recall", agentId, audienceReason(after.audience));
-        diag.recalled(agentId, hits.length);
+        diag.recalled(agentId, hits.map((hit) => hit.distance), stats.closestDropped);
         if (hits.length === 0) return undefined;
         log("debug", `auto-recall injecting ${hits.length} memories for agent ${agentId}`);
         return { prependContext: formatRecallContext(hits) };

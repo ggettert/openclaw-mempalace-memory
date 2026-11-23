@@ -11,6 +11,17 @@ const OVERFETCH = 40;
 const MAX_ROOM_FANOUT = 2;
 const MAX_RESULTS = 200;
 const MAX_HIT_CHARS = 20_000;
+/**
+ * Auto-recall asks the server for hits up to this far past maxDistance, so it can report how close
+ * the nearest dropped hit was. Those hits are never returned or injected.
+ */
+export const PROBE_MARGIN = 0.2;
+
+/** Content-free facts about one search, for distance telemetry. */
+export type SearchStats = {
+  /** Distance of the closest in-scope hit beyond maxDistance (within the probe margin), if any. */
+  closestDropped?: number;
+};
 
 export type SearchScope = Pick<PalaceConfig, "recallWings" | "excludeWings" | "maxDistance" | "archiveWing"> & {
   /** Set when the archive isn't shared across agents: only these archive rooms are visible. */
@@ -55,24 +66,26 @@ export function normalizeQuery(query: string): string {
 }
 
 /**
- * Wing-scoped search. MemPalace filters one wing per call, so exact allow lists fan out per wing;
- * otherwise one over-fetched search is filtered client-side. max_distance is enforced on both sides.
+ * In-scope candidates for a search, best rank first, before the maxDistance cut and the limit
+ * (see selectHits). MemPalace filters one wing per call, so exact allow lists fan out per wing;
+ * otherwise one over-fetched search is filtered client-side. `serverMaxDistance` is sent to the
+ * server and enforced again here.
  *
  * With an archive scope, the archive wing is searched with a room filter for the agent's own
  * rooms (server-side, so other agents' archives can't crowd them out), and every hit in the archive
  * wing is post-filtered to the agent's rooms.
  */
-export async function searchPalace(
+export async function searchCandidates(
   client: McpHttpClient,
   scope: SearchScope,
   rawQuery: string,
   limit: number,
   timeoutMs: number,
-  wing?: string,
+  { wing, serverMaxDistance = scope.maxDistance }: { wing?: string; serverMaxDistance?: number } = {},
 ): Promise<RecallHit[]> {
   const query = normalizeQuery(rawQuery);
   if (!query) return [];
-  const base = { query, max_distance: scope.maxDistance };
+  const base = { query, max_distance: serverMaxDistance };
   const wide = Math.min(100, Math.max(OVERFETCH, limit * 8));
   const { archive } = scope;
   const isArchive = (w: string) => archive !== undefined && canon(w) === canon(archive.wing);
@@ -91,15 +104,48 @@ export async function searchPalace(
     ? exactWings.flatMap((w) => (isArchive(w) ? archiveCalls() : [{ wing: w, limit: scope.exclude && inArchiveWing(w) ? wide : limit }]))
     : [{ limit: wide }, ...ownRooms];
   const payloads = await Promise.all(calls.map((args) => client.callTool("mempalace_search", { ...base, ...args }, timeoutMs)));
-  const seen = new Set<string>();
   return payloads
     .flatMap(toHits)
-    .filter((hit) => hit.distance <= scope.maxDistance && wingAllowed(scope, hit.wing) && archiveAllowed(archive, hit.wing, hit.room))
+    .filter((hit) => hit.distance <= serverMaxDistance && wingAllowed(scope, hit.wing) && archiveAllowed(archive, hit.wing, hit.room))
     .filter((hit) => !(scope.exclude && inArchiveWing(hit.wing) && scope.exclude(hit)))
-    .sort((a, b) => (a.rank ?? a.distance) - (b.rank ?? b.distance))
+    .sort((a, b) => (a.rank ?? a.distance) - (b.rank ?? b.distance));
+}
+
+/** The hits a search returns at a cut-off: within maxDistance, one chunk per drawer, up to limit. */
+export function selectHits(candidates: RecallHit[], maxDistance: number, limit: number): { hits: RecallHit[]; closestDropped?: number } {
+  const seen = new Set<string>();
+  let closestDropped: number | undefined;
+  const hits = candidates
+    .filter((hit) => {
+      if (hit.distance <= maxDistance) return true;
+      closestDropped = Math.min(closestDropped ?? Infinity, hit.distance);
+      return false;
+    })
     // After sorting, so the best-ranked chunk of a chunked drawer is the one kept.
     .filter((hit) => (seen.has(hit.id) ? false : (seen.add(hit.id), true)))
     .slice(0, limit);
+  return { hits, ...(closestDropped !== undefined ? { closestDropped } : {}) };
+}
+
+/**
+ * Wing-scoped search (see searchCandidates). With `stats`, the server is asked for hits up to
+ * PROBE_MARGIN past maxDistance and the closest dropped distance is reported; only hits within
+ * maxDistance are ever returned.
+ */
+export async function searchPalace(
+  client: McpHttpClient,
+  scope: SearchScope,
+  rawQuery: string,
+  limit: number,
+  timeoutMs: number,
+  wing?: string,
+  stats?: SearchStats,
+): Promise<RecallHit[]> {
+  const serverMaxDistance = stats ? Math.min(2, Math.round((scope.maxDistance + PROBE_MARGIN) * 1000) / 1000) : scope.maxDistance;
+  const candidates = await searchCandidates(client, scope, rawQuery, limit, timeoutMs, { wing, serverMaxDistance });
+  const { hits, closestDropped } = selectHits(candidates, scope.maxDistance, limit);
+  if (stats) stats.closestDropped = closestDropped;
+  return hits;
 }
 
 export async function getDrawer(client: McpHttpClient, id: string, timeoutMs: number) {
