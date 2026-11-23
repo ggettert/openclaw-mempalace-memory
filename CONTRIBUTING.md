@@ -79,8 +79,9 @@ MEMPALACE_URL=https://palace.example.com/mcp MEMPALACE_API_KEY=… node scripts/
 
 `--write` writes only to the scratch wing `openclaw_plugin_test` and deletes what it wrote.
 `scripts/isolated-turn.sh` runs one real embedded agent turn in a throwaway OpenClaw state
-directory (never `~/.openclaw`) against a loopback mock LLM; it scrubs channel tokens from the
-environment first so a test Gateway can't log in as a real bot.
+directory (never `~/.openclaw`) against a loopback mock LLM. It starts OpenClaw under `env -i` with an
+allow list, so no token, key, secret or channel variable from your shell reaches the test Gateway
+(only `MEMPALACE_API_KEY`), and it can't log in as a real bot.
 
 ## Branch & Commit Conventions
 
@@ -124,9 +125,11 @@ and the relevant `mempalace-memory:` log lines. Redact API keys and conversation
 1. Push a `v*` tag. **`release.yml`** creates a *draft* GitHub Release with generated notes (marked
    as a prerelease when the tag contains `-`).
 2. A maintainer reviews and publishes the draft. Publishing fires:
-   - **`npm-publish.yml`**: `npm ci`, typecheck, tests, a smoke test that installs the packed
-     tarball into a clean project and loads it, then `npm publish --provenance` via OIDC trusted
-     publishing (no npm token).
+   - **`npm-publish.yml`**: a `build` job (`npm ci`, typecheck, tests, `npm pack`, and a smoke test
+     that installs the packed tarball with the tested `openclaw` version and loads it) uploads the
+     tarball. A separate `publish` job, the only one with `id-token: write`, downloads it and runs
+     `npm publish <tarball> --provenance` with a pinned npm via OIDC trusted publishing (no npm
+     token). No dependency or test code runs in the job that can mint the OIDC token.
    - **`clawhub-publish.yml`**: same checks, then `clawhub package publish` (needs the
      `CLAWHUB_TOKEN` repository secret).
 

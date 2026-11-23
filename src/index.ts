@@ -9,23 +9,33 @@ import {
 import { isIncognitoSessionKey, normalizeAgentId } from "openclaw/plugin-sdk/routing";
 import { textResult } from "openclaw/plugin-sdk/tool-results";
 import { CaptureQueue } from "./capture-queue.js";
-import { Diagnostics, errorClass, formatStatus } from "./diagnostics.js";
+import { Diagnostics, describeError, errorClass, formatStatus } from "./diagnostics.js";
 import {
   type ConversationRule,
   type LogLevel,
   type PalaceConfig,
-  captureRoom,
-  conversationRule,
+  NAME,
+  archiveScope,
+  canon,
   isSecretRef,
+  isSharedRoom,
+  notesRoom,
+  ownerRoom,
   parseConfig,
+  sharedRoom,
+  validApiKey,
+  conversationRule,
   wingAllowed,
 } from "./config.js";
-import { McpHttpClient } from "./mcp-client.js";
-import { addDrawer, safeRoom, searchPalace } from "./palace.js";
+import { McpError, McpHttpClient } from "./mcp-client.js";
+import { addDrawer, searchPalace } from "./palace.js";
 import {
+  type RecallHit,
   captureContent,
+  captureHeader,
   classifyTurn,
   cleanUserText,
+  escapeHeader,
   formatRecallContext,
   fromSession,
   lastExchange,
@@ -40,7 +50,11 @@ const WRITE_TIMEOUT_MS = 30_000;
 // The host allows plugin services 5s to stop during a hot reload.
 const STOP_DRAIN_MS = 4_000;
 const MAX_STORE_CHARS = 4000;
+const CONFIG_WARN_INTERVAL_MS = 10 * 60_000;
 const LEVELS: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
+// Host memory-audience.ts: the attempt released the audience normally when it returned. Every other
+// currency error (reset, delete, reassignment, pending reset) means the turn must not be captured.
+const RELEASED = "memory audience was released by its owner";
 
 // Guards against the host invoking register() twice on one api object; weak, so nothing leaks.
 const registeredApis = new WeakSet<object>();
@@ -50,40 +64,61 @@ type AudienceContext = {
   assertMemoryAudienceCurrent?: () => void;
 };
 
-type Access = { recall: boolean; capture: boolean; rule?: ConversationRule; audience: string };
-const NO_ACCESS = (audience: string): Access => ({ recall: false, capture: false, audience });
+/** Live config; `invalid` holds the ConfigError message when the live config fails to parse. */
+type LiveConfig = PalaceConfig & { invalid?: string };
+
+type Access = { recall: boolean; capture: boolean; store: boolean; rule?: ConversationRule; audience: string };
+const NO_ACCESS = (audience: string): Access => ({ recall: false, capture: false, store: false, audience });
 /** Skip reason code for a denied audience. */
 const audienceReason = (audience: string) =>
-  audience === "conversation" ? "conversation-not-allowed" : `audience-${audience}`;
+  audience === "conversation" ? "conversation-not-allowed" : audience === "config-invalid" ? audience : `audience-${audience}`;
 
 /**
  * Who may read or write memory in this turn, from the host-minted memory audience (never inferred
- * from ids). The agent owner's private turns get both. Shared conversations (groups, channels,
- * threads, other senders) get nothing unless an operator `conversations` rule opts them in.
+ * from ids). The agent owner's private turns get everything. Shared conversations (groups,
+ * channels, threads, other senders) get nothing unless an operator `conversations` rule opts them
+ * in, and never `memory_store`: a shared chat must not be able to write notes in the owner's name.
+ * `acceptReleased` is only for agent_end of a run whose audience was seen current while it ran.
  */
-function memoryAccess(ctx: AudienceContext, agentId: string, cfg: PalaceConfig, { checkCurrent = true } = {}): Access {
+function memoryAccess(ctx: AudienceContext, agentId: string, cfg: LiveConfig, { acceptReleased = false } = {}): Access {
+  if (cfg.invalid) return NO_ACCESS("config-invalid");
   const audience = ctx.memoryAudience;
   if (!audience) return NO_ACCESS("missing");
   if (normalizeAgentId(audience.agentId) !== agentId) return NO_ACCESS("other-agent");
-  if (checkCurrent) {
-    try {
-      ctx.assertMemoryAudienceCurrent?.();
-    } catch {
-      return NO_ACCESS("stale");
-    }
+  try {
+    ctx.assertMemoryAudienceCurrent?.();
+  } catch (error) {
+    if (!(acceptReleased && (error as Error)?.message === RELEASED)) return NO_ACCESS("stale");
   }
-  if (audience.kind === "owner-private") return { recall: true, capture: true, audience: audience.kind };
+  if (audience.kind === "owner-private") return { recall: true, capture: true, store: true, audience: audience.kind };
   if (audience.kind !== "conversation" || !audience.sessionKey) return NO_ACCESS(audience.kind);
   const rule = conversationRule(cfg, audience.sessionKey);
-  return rule ? { recall: rule.recall, capture: rule.capture, rule, audience: "conversation" } : NO_ACCESS("conversation");
+  return rule
+    ? { recall: rule.recall, capture: rule.capture, store: false, rule, audience: "conversation" }
+    : NO_ACCESS("conversation");
 }
 
-/** Recall scope for this turn: a conversation rule may narrow the wings. */
-const recallScope = (cfg: PalaceConfig, access: Access): PalaceConfig =>
-  access.rule?.recallWings ? { ...cfg, recallWings: access.rule.recallWings } : cfg;
+/** Recall scope for this turn and agent: a conversation rule may narrow the wings. */
+const recallScope = (cfg: PalaceConfig, agentId: string, access?: Access) => ({
+  ...(access?.rule?.recallWings ? { ...cfg, recallWings: access.rule.recallWings } : cfg),
+  archive: archiveScope(cfg, agentId),
+});
 
-function unavailable(error: string) {
-  return textResult("Memory recall is unavailable right now.", { count: 0, unavailable: true, error });
+/** Marks hits that came from a shared conversation; drops this session's own archived turns. */
+function prepareHits(cfg: PalaceConfig, hits: RecallHit[], sessionKey?: string): RecallHit[] {
+  return hits
+    .map((hit) => {
+      // Headers count only in the archive wing; elsewhere they are just text someone stored.
+      const archived = canon(hit.wing) === canon(cfg.archiveWing);
+      const header = archived ? captureHeader(hit.text) : undefined;
+      return { hit, archived, shared: archived && (isSharedRoom(cfg, hit.room) || header?.source === "shared") };
+    })
+    .filter(({ hit, archived }) => !(archived && fromSession(hit.text, sessionKey)))
+    .map(({ hit, shared }) => ({ ...hit, shared }));
+}
+
+function unavailable(reason: string) {
+  return textResult("Memory recall is unavailable right now.", { count: 0, unavailable: true, error: reason });
 }
 
 export default definePluginEntry({
@@ -105,7 +140,7 @@ export default definePluginEntry({
       registerPlugin(api);
     } catch (error) {
       // Never let a plugin bug take the Gateway down.
-      api.logger.error(`${ID}: registration failed, plugin disabled: ${(error as Error)?.message ?? String(error)}`);
+      api.logger.error(`${ID}: registration failed, plugin disabled: ${describeError(error)}`);
     }
   },
 });
@@ -115,7 +150,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
   try {
     cfg = parseConfig(api.pluginConfig);
   } catch (error) {
-    const message = (error as Error).message;
+    const message = describeError(error);
     api.registerService({ id: ID, start: () => api.logger.warn(`${ID}: disabled until configured (${message})`) });
     return;
   }
@@ -128,16 +163,29 @@ function registerPlugin(api: OpenClawPluginApi): void {
   };
   const diag = new Diagnostics((message) => log("info", message));
   const runtimeConfig = (): OpenClawConfig => api.runtime.config.current() as OpenClawConfig;
+  /** Server-supplied detail of a palace error, for debug logs only. */
+  const logDetail = (what: string, error: unknown) => {
+    if (error instanceof McpError && error.detail) log("debug", `${what}: ${error.kind}: ${error.detail}`);
+  };
 
-  // Hot-toggled flags (autoRecall/autoCapture/scope) apply without reconnecting.
-  const currentConfig = (): PalaceConfig => {
+  // Hot-toggled flags (autoRecall/autoCapture/scope) apply without reconnecting. An invalid live
+  // config fails closed: no recall, capture or tools until it parses again.
+  let configWarned: { message: string; at: number } | undefined;
+  const currentConfig = (): LiveConfig => {
     const entry = (runtimeConfig()?.plugins?.entries as Record<string, { enabled?: boolean; config?: unknown }> | undefined)?.[ID];
     if (!entry || entry.enabled === false) return { ...cfg, autoRecall: false, autoCapture: false };
     const live = entry.config ?? api.pluginConfig;
     try {
       return { ...parseConfig(live), url: cfg.url, apiKey: cfg.apiKey };
-    } catch {
-      return cfg;
+    } catch (error) {
+      const message = describeError(error);
+      diag.configInvalid();
+      const now = Date.now();
+      if (configWarned?.message !== message || now - configWarned.at >= CONFIG_WARN_INTERVAL_MS) {
+        configWarned = { message, at: now };
+        log("warn", `live config is invalid; recall, capture and memory tools are off until it is fixed: ${message}`);
+      }
+      return { ...cfg, autoRecall: false, autoCapture: false, conversations: [], invalid: message };
     }
   };
 
@@ -151,8 +199,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       const resolved = await resolveSecretRefValues([ref], { config: runtimeConfig(), env: process.env });
       value = [...resolved.values()][0];
     }
-    if (typeof value !== "string" || !value.trim()) throw new Error("apiKey SecretRef did not resolve to a string");
-    cachedKey = value.trim();
+    cachedKey = validApiKey(value, isSecretRef(ref) ? "apiKey SecretRef value" : "apiKey");
     return cachedKey;
   };
 
@@ -172,10 +219,10 @@ function registerPlugin(api: OpenClawPluginApi): void {
     return undefined;
   };
   const recordFailure = (agentId: string, cause: unknown) => {
-    const error = (cause as Error)?.message ?? String(cause);
     diag.palaceError(cause);
-    cooldowns.set(agentId, { until: Date.now() + COOLDOWN_MS, error });
-    log("warn", `recall failed for agent ${agentId}, backing off ${COOLDOWN_MS / 1000}s: ${error}`);
+    cooldowns.set(agentId, { until: Date.now() + COOLDOWN_MS, error: errorClass(cause) });
+    log("warn", `recall failed for agent ${agentId}, backing off ${COOLDOWN_MS / 1000}s: ${describeError(cause)}`);
+    logDetail("recall failure detail", cause);
   };
 
   const resolveEnabledAgentId = (raw: string | undefined, config = runtimeConfig()): string | undefined => {
@@ -189,7 +236,8 @@ function registerPlugin(api: OpenClawPluginApi): void {
     onError: (job, error, final) => {
       diag.palaceError(error);
       if (final && job.agentId) diag.agent(job.agentId).capture.failed++;
-      log(final ? "warn" : "debug", `capture ${job.label} ${final ? "dropped" : "will retry"}: ${(error as Error)?.message ?? error}`);
+      log(final ? "warn" : "debug", `capture ${job.label} ${final ? "dropped" : "will retry"}: ${describeError(error)}`);
+      logDetail(`capture ${job.label} detail`, error);
     },
   });
 
@@ -223,14 +271,17 @@ function registerPlugin(api: OpenClawPluginApi): void {
           enabled: memoryEnabled,
           autoRecall: current.autoRecall,
           autoCapture: current.autoCapture,
+          configError: current.invalid,
+          config: diag.config,
         }),
       };
     },
   });
 
+  type Kind = "recall" | "store";
   const registerMemoryTool = (
     name: string,
-    kind: "recall" | "capture",
+    kind: Kind,
     create: (ctx: OpenClawPluginToolContext, agentId: string) => Omit<AnyAgentTool, "name">,
   ) => {
     api.registerTool(
@@ -247,7 +298,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
     );
   };
   // Tool definitions outlive hot config reloads; revalidate before any palace I/O.
-  const stillAllowed = (ctx: OpenClawPluginToolContext, agentId: string, kind: "recall" | "capture"): Access | undefined => {
+  const stillAllowed = (ctx: OpenClawPluginToolContext, agentId: string, kind: Kind): Access | undefined => {
     const config = ctx.getRuntimeConfig?.() as OpenClawConfig | undefined;
     if (config && !resolveEnabledAgentId(agentId, config)) return undefined;
     const access = memoryAccess(ctx as AudienceContext, agentId, currentConfig());
@@ -270,66 +321,81 @@ function registerPlugin(api: OpenClawPluginApi): void {
     }),
     async execute(_id: string, params: Record<string, unknown>) {
       const access = stillAllowed(ctx, agentId, "recall");
-      if (!access) return unavailable("memory is not available in this conversation");
-      const current = recallScope(currentConfig(), access);
+      if (!access) return unavailable("not-allowed");
+      const current = currentConfig();
+      const scope = recallScope(current, agentId, access);
       const query = typeof params.query === "string" ? params.query : "";
       const limit = Math.min(10, Math.max(1, Math.floor(Number(params.limit) || 5)));
       const wing = typeof params.wing === "string" && params.wing.trim() ? params.wing.trim() : undefined;
-      if (wing && !wingAllowed(current, wing)) return unavailable(`wing ${wing} is outside the configured recall scope`);
-      const cooling = cooldown(agentId);
-      if (cooling) return unavailable(cooling);
+      if (wing && (!NAME.test(wing) || !wingAllowed(scope, wing))) return unavailable("wing-out-of-scope");
+      if (cooldown(agentId)) return unavailable("back-off");
       try {
-        const hits = await searchPalace(getClient(), current, query, limit, current.recallTimeoutMs, wing);
+        const hits = prepareHits(current, await searchPalace(getClient(), scope, query, limit, current.recallTimeoutMs, wing));
         diag.palaceOk();
         if (hits.length === 0) return textResult("No relevant memories found.", { count: 0 });
         return textResult(formatRecallContext(hits, 1500), {
           count: hits.length,
-          memories: hits.map(({ id, wing: w, room, distance }) => ({ id, wing: w, room, distance })),
+          memories: hits.map(({ id, wing: w, room, distance, shared }) => ({ id, wing: w, room, distance, shared })),
         });
       } catch (error) {
         recordFailure(agentId, error);
-        return unavailable((error as Error)?.message ?? String(error));
+        return unavailable(errorClass(error));
       }
     },
   }));
 
-  registerMemoryTool("memory_store", "capture", (ctx, agentId) => ({
+  registerMemoryTool("memory_store", "store", (ctx, agentId) => ({
     label: "Memory Store",
-    description: "Save a durable fact, preference or decision to MemPalace. Secrets are redacted before storage.",
+    description:
+      "Save a durable fact, preference or decision to this agent's notes in MemPalace. Secrets are redacted before storage.",
     parameters: schema({
       type: "object",
       properties: {
         text: { type: "string", description: "Information to remember" },
-        room: { type: "string", description: "Optional room (topic) within the archive wing" },
+        room: { type: "string", description: "Optional topic; notes are filed under this agent's notes room" },
       },
       required: ["text"],
     }),
     async execute(_id: string, params: Record<string, unknown>) {
-      const access = stillAllowed(ctx, agentId, "capture");
+      const access = stillAllowed(ctx, agentId, "store");
       if (!access) throw new Error("Memory storage is not available in this conversation.");
       if (isIncognitoSessionKey(ctx.sessionKey)) {
         return textResult("Memory was not stored because this is an incognito session.", { status: "blocked" });
       }
-      const text = redactSecrets(typeof params.text === "string" ? params.text.trim() : "");
+      const raw = typeof params.text === "string" ? params.text.trim() : "";
+      // Bound the input before any pattern runs; redaction shortens text, so 2x leaves room.
+      if (raw.length > MAX_STORE_CHARS * 2) {
+        return textResult(`Memory was not stored: it exceeds ${MAX_STORE_CHARS} characters.`, { status: "blocked" });
+      }
+      const text = escapeHeader(redactSecrets(raw));
       if (!text) return textResult("Nothing to store.", { status: "blocked" });
       if (text.length > MAX_STORE_CHARS) {
         return textResult(`Memory was not stored: it exceeds ${MAX_STORE_CHARS} characters.`, { status: "blocked" });
       }
       const current = currentConfig();
-      const fallbackRoom = access.rule?.archiveRoom ?? `${agentId}-notes`;
-      const room = safeRoom(typeof params.room === "string" && params.room.trim() ? params.room : fallbackRoom);
-      const result = await addDrawer(getClient(), { wing: current.archiveWing, room, content: text }, WRITE_TIMEOUT_MS);
-      diag.palaceOk();
-      return textResult(result.existed ? "Already stored." : "Stored.", {
-        action: result.existed ? "already_present" : "created",
-        id: result.id,
-      });
+      // Always this agent's notes room; a topic narrows it but can't name another agent's room.
+      const topic = typeof params.room === "string" && params.room.trim() ? params.room : undefined;
+      const room = notesRoom(agentId, topic);
+      try {
+        const result = await addDrawer(getClient(), { wing: current.archiveWing, room, content: text }, WRITE_TIMEOUT_MS);
+        diag.palaceOk();
+        return textResult(result.existed ? "Already stored." : "Stored.", {
+          action: result.existed ? "already_present" : "created",
+          id: result.id,
+        });
+      } catch (error) {
+        diag.palaceError(error);
+        log("warn", `memory_store failed for agent ${agentId}: ${describeError(error)}`);
+        logDetail("memory_store detail", error);
+        return textResult("Memory was not stored: MemPalace is unavailable right now.", { status: "failed", error: errorClass(error) });
+      }
     },
   }));
 
   // The host starts agent_end without waiting and releases the turn's memory audience when the
-  // attempt returns, so the audience is no longer current inside agent_end. Remember, per run, that
-  // it was current while the turn was live; agent_end accepts only that same audience object.
+  // attempt returns, so the audience is normally released inside agent_end. Remember, per run, that
+  // it was current while the turn was live; agent_end accepts only that same audience object, and
+  // only when the host reports it released (not reset, deleted or otherwise revoked).
   const liveAudiences = new Map<string, { audience: object; sessionKey?: string }>();
   const MAX_LIVE_AUDIENCES = 256;
   const rememberLiveAudience = (ctx: AudienceContext & { runId?: string; agentId?: string; sessionKey?: string }) => {
@@ -362,12 +428,11 @@ function registerPlugin(api: OpenClawPluginApi): void {
       if (cooldown(agentId)) return diag.skip("recall", agentId, "back-off");
       try {
         // Over-fetch slightly: this session's own archived turns are already in context.
-        const hits = (await searchPalace(getClient(), recallScope(current, access), query, current.recallLimit + 3, current.recallTimeoutMs))
-          .filter((hit) => !fromSession(hit.text, ctx.sessionKey))
-          .slice(0, current.recallLimit);
+        const found = await searchPalace(getClient(), recallScope(current, agentId, access), query, current.recallLimit + 3, current.recallTimeoutMs);
+        const hits = prepareHits(current, found, ctx.sessionKey).slice(0, current.recallLimit);
         diag.palaceOk();
         authority.assertActive();
-        const after = memoryAccess(ctx, agentId, current);
+        const after = memoryAccess(ctx, agentId, currentConfig());
         if (!after.recall) return diag.skip("recall", agentId, audienceReason(after.audience));
         diag.recalled(agentId, hits.length);
         if (hits.length === 0) return undefined;
@@ -388,7 +453,8 @@ function registerPlugin(api: OpenClawPluginApi): void {
     if (runId) liveAudiences.delete(runId);
     try {
       if (stopped || !event.success || !event.messages?.length || !ctx.agentId?.trim()) return;
-      if (!currentConfig().autoCapture) return;
+      const current = currentConfig();
+      if (!current.autoCapture) return;
       const label = normalizeAgentId(ctx.agentId);
       const verdict = classifyTurn(ctx);
       if (!verdict.human) return diag.skip("capture", label, verdict.reason);
@@ -396,21 +462,27 @@ function registerPlugin(api: OpenClawPluginApi): void {
       if (!agentId) return diag.skip("capture", label, "memory-disabled");
       const exchange = lastExchange(event.messages);
       if (!exchange) return diag.skip("capture", agentId, "no-exchange");
-      let access = memoryAccess(ctx, agentId, currentConfig());
-      if (access.audience === "stale" && live && live.audience === ctx.memoryAudience && live.sessionKey === ctx.sessionKey) {
-        access = memoryAccess(ctx, agentId, currentConfig(), { checkCurrent: false });
-      }
+      const seenLive = live !== undefined && live.audience === ctx.memoryAudience && live.sessionKey === ctx.sessionKey;
+      const access = memoryAccess(ctx, agentId, current, { acceptReleased: seenLive });
       if (!access.capture) return diag.skip("capture", agentId, audienceReason(access.audience));
       const sessionKey = ctx.sessionKey!;
-      const content = captureContent({ agentId, sessionKey, runId: event.runId ?? ctx.runId, channel: ctx.channel, exchange });
+      const shared = access.audience !== "owner-private";
+      const content = captureContent({
+        agentId,
+        source: shared ? "shared" : "private",
+        sessionKey,
+        runId: event.runId ?? ctx.runId,
+        channel: ctx.channel,
+        exchange,
+      });
       const job = `${agentId}:${event.runId ?? ctx.runId ?? "run"}`;
       const accepted = queue.enqueue(sessionKey, {
         label: job,
         agentId,
         run: async () => {
-          const current = currentConfig();
-          const room = safeRoom(captureRoom(current, agentId, access.rule));
-          const result = await addDrawer(getClient(), { wing: current.archiveWing, room, content }, WRITE_TIMEOUT_MS);
+          const now = currentConfig();
+          const room = shared ? sharedRoom(now, agentId, access.rule) : ownerRoom(now, agentId);
+          const result = await addDrawer(getClient(), { wing: now.archiveWing, room, content }, WRITE_TIMEOUT_MS);
           diag.palaceOk();
           diag.captured(agentId, result.existed);
           log("debug", `captured ${job} as ${result.id}${result.existed ? " (already present)" : ""}`);
@@ -423,7 +495,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       }
     } catch (error) {
       if (ctx.agentId?.trim()) diag.agent(normalizeAgentId(ctx.agentId)).capture.failed++;
-      log("warn", `capture failed: ${(error as Error)?.message ?? String(error)}`);
+      log("warn", `capture failed: ${describeError(error)}`);
     }
   });
 
@@ -433,7 +505,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       // Background warm-up only; startup never waits on the network.
       getClient().connect(cfg.recallTimeoutMs).then(
         () => (diag.palaceOk(true), log("info", "connected")),
-        (error) => (diag.palaceError(error, true), log("warn", `warm-up failed, will retry lazily: ${(error as Error)?.message ?? error}`)),
+        (error) => (diag.palaceError(error, true), log("warn", `warm-up failed, will retry lazily: ${describeError(error)}`)),
       );
     },
     stop: async () => {

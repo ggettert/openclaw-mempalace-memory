@@ -1,3 +1,4 @@
+import { ConfigError } from "./config.js";
 import { McpError } from "./mcp-client.js";
 
 /** Bounds: distinct agents tracked, distinct skip reasons per agent, and log-once keys overall. */
@@ -14,10 +15,20 @@ export type AgentCounters = {
   lastCaptureAt?: string;
 };
 export type PalaceHealth = { lastConnect?: { at: string; ok: boolean }; lastOkAt?: string; lastError?: { at: string; class: string } };
+export type ConfigHealth = { invalidChecks: number; lastInvalidAt?: string };
 
-/** Error class for status output: never the message, which may echo server text. */
+/** Error class for status output and the model: never the message, which may echo server text or a key. */
 export function errorClass(error: unknown): string {
-  return error instanceof McpError ? error.kind : "error";
+  if (error instanceof McpError) return error.kind;
+  return error instanceof ConfigError ? "config" : "error";
+}
+
+/**
+ * Error text safe for logs: McpError messages are fixed strings and ConfigError messages never
+ * contain values. Anything else is reduced to its class.
+ */
+export function describeError(error: unknown): string {
+  return error instanceof McpError || error instanceof ConfigError ? error.message : errorClass(error);
 }
 
 /**
@@ -30,6 +41,7 @@ export class Diagnostics {
   private readonly logged = new Set<string>();
   private logCapNoted = false;
   readonly palace: PalaceHealth = {};
+  readonly config: ConfigHealth = { invalidChecks: 0 };
 
   constructor(private readonly info: (message: string) => void) {}
 
@@ -88,6 +100,11 @@ export class Diagnostics {
     if (connect) this.palace.lastConnect = { at, ok: false };
   }
 
+  configInvalid(): void {
+    this.config.invalidChecks++;
+    this.config.lastInvalidAt = new Date().toISOString();
+  }
+
   snapshot(): Record<string, AgentCounters> {
     return structuredClone(Object.fromEntries(this.agents));
   }
@@ -107,10 +124,16 @@ export function formatStatus(params: {
   enabled: (agentId: string) => boolean;
   autoRecall: boolean;
   autoCapture: boolean;
+  /** ConfigError message when the live config is invalid (memory is off until it's fixed). */
+  configError?: string;
+  config?: ConfigHealth;
 }): string {
   const { palace } = params;
   const lines = [
     `mempalace-memory ${params.version} (auto-recall ${params.autoRecall ? "on" : "off"}, auto-capture ${params.autoCapture ? "on" : "off"})`,
+    ...(params.configError
+      ? [`config: INVALID, memory is off until fixed: ${params.configError} (${params.config?.invalidChecks ?? 0} checks failed)`]
+      : []),
     `palace: last connect ${palace.lastConnect ? `${palace.lastConnect.ok ? "ok" : "failed"} at ${palace.lastConnect.at}` : "not yet"}; ` +
       `last ok ${palace.lastOkAt ?? "never"}; last error ${palace.lastError ? `${palace.lastError.class} at ${palace.lastError.at}` : "none"}`,
   ];

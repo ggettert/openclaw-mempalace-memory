@@ -19,7 +19,6 @@ on:
         type: string
 
 permissions:
-  id-token: write
   contents: read
 
 concurrency:
@@ -27,14 +26,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Build & publish to npm
+  # Everything that runs third-party code (dependencies, tests, the smoke install) happens here,
+  # in a job that cannot mint an OIDC token. The publish job only uploads the tarball built here.
+  build:
+    name: Build, test & pack
     runs-on: ubuntu-latest
     timeout-minutes: 15
     if: github.actor == 'ggettert'
     permissions:
-      id-token: write
       contents: read
+    outputs:
+      npm_tag: ${{ steps.release.outputs.npm_tag }}
 
     steps:
       - name: Checkout
@@ -48,12 +50,6 @@ jobs:
         with:
           node-version: "24"
           cache: npm
-          registry-url: "https://registry.npmjs.org"
-
-      # OIDC trusted publishing (tokenless auth) requires npm >= 11.5.1. Upgrade
-      # npm rather than rely on whatever the Node 24 runner image bundles.
-      - name: Upgrade npm for OIDC trusted publishing
-        run: npm install -g npm@latest
 
       - name: Install dependencies
         run: npm ci --no-audit --no-fund --ignore-scripts
@@ -91,23 +87,63 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Pack
+        run: |
+          mkdir -p "$RUNNER_TEMP/pack"
+          npm pack --pack-destination "$RUNNER_TEMP/pack"
+
       - name: Smoke-test the packed tarball
         run: |
-          # Install the exact tarball npm would publish into a clean project, with
-          # only the `openclaw` peer (the host provides it at runtime), and load it.
-          npm pack --pack-destination "$RUNNER_TEMP"
-          TARBALL="$(ls "$RUNNER_TEMP"/*.tgz)"
-          PEER="$(node -p "require('./package.json').peerDependencies.openclaw")"
+          # Install the exact tarball npm will publish into a clean project, with only the
+          # `openclaw` peer at the version this package is built and tested against, and load it.
+          TARBALL="$(ls "$RUNNER_TEMP"/pack/*.tgz)"
+          HOST="$(node -p "require('./package.json').devDependencies.openclaw")"
           mkdir "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
           npm init -y >/dev/null
-          npm install --no-audit --no-fund --ignore-scripts "$TARBALL" "openclaw@${PEER}"
+          npm install --no-audit --no-fund --ignore-scripts "$TARBALL" "openclaw@${HOST}"
           node --input-type=module -e "const m = await import('@ggettert/openclaw-mempalace-memory'); if (m.default?.id !== 'mempalace-memory') throw new Error('unexpected plugin entry'); console.log('OK: runtime entrypoint loads')"
+
+      - name: Upload tarball
+        uses: actions/upload-artifact@v7
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/pack/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish to npm
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.actor == 'ggettert'
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+
+      # OIDC trusted publishing (tokenless auth) requires npm >= 11.5.1. Pinned; bump on purpose.
+      - name: Install a pinned npm for OIDC trusted publishing
+        run: npm install -g --ignore-scripts npm@11.21.3
+
+      - name: Download tarball
+        uses: actions/download-artifact@v7
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/pack
 
       - name: Publish to npm
         env:
-          NPM_TAG: ${{ steps.release.outputs.npm_tag }}
+          NPM_TAG: ${{ needs.build.outputs.npm_tag }}
         run: |
           # Trusted publishing via OIDC — no token. Remove any stale token context.
           unset NODE_AUTH_TOKEN
           unset NPM_TOKEN
-          npm publish --access public --tag "$NPM_TAG" --provenance
+          TARBALL="$(ls "$RUNNER_TEMP"/pack/*.tgz)"
+          npm publish "$TARBALL" --access public --tag "$NPM_TAG" --provenance

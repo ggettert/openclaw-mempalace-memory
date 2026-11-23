@@ -1,8 +1,10 @@
 import type { MemoryPluginCapability } from "openclaw/plugin-sdk/memory-host-core";
 import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
-import { type PalaceConfig, wingAllowed } from "./config.js";
+import { type PalaceConfig, archiveAllowed, archiveScope, wingAllowed } from "./config.js";
+import { errorClass } from "./diagnostics.js";
 import type { McpHttpClient } from "./mcp-client.js";
 import { getDrawer, searchPalace } from "./palace.js";
+import { neutralize } from "./policy.js";
 
 type ProviderRuntime = NonNullable<MemoryPluginCapability["providerRuntime"]>;
 type OpenParams = Parameters<ProviderRuntime["open"]>[0];
@@ -14,7 +16,8 @@ const HEALTH_TIMEOUT_MS = 5000;
 
 export type ProviderDeps = {
   client(): McpHttpClient;
-  config(): PalaceConfig;
+  /** Live config; `invalid` is set when it fails to parse (memory is then off). */
+  config(): PalaceConfig & { invalid?: string };
   resolveEnabledAgentId(raw: string | undefined): string | undefined;
   cooldown(agentId: string): string | undefined;
   recordFailure(agentId: string, error: unknown): void;
@@ -52,30 +55,34 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
         context.assertCurrent();
         context.signal?.throwIfAborted();
       };
+      // Denied callers, and everyone while the live config is invalid.
+      const denied = () => denial ?? (deps.config().invalid ? "the plugin config is invalid" : undefined);
       const assertRead = () => {
-        if (denial) throw new Error(`mempalace-memory: memory access denied: ${denial}`);
+        const reason = denied();
+        if (reason) throw new Error(`mempalace-memory: memory access denied: ${reason}`);
         assertCurrent();
       };
       const reference = (id: string) => ({ providerId: PROVIDER_ID, id });
+      const label = (wing: string, room: string) => `mempalace:${neutralize(wing).slice(0, 80)}/${neutralize(room).slice(0, 80)}`;
       const provider: Handle = {
         capabilities: { sources: ["memory"], pagination: false, candidates: [], projectFilter: false },
         async search(request) {
-          if (denial) {
+          const reason = denied();
+          if (reason) {
             assertCurrent();
-            return { hits: [], warning: `mempalace-memory: not searched: ${denial}` };
+            return { hits: [], warning: `mempalace-memory: not searched: ${reason}` };
           }
           assertCurrent();
-          const cooling = deps.cooldown(agentId);
-          if (cooling) throw new Error(`mempalace-memory: search unavailable: ${cooling}`);
+          if (deps.cooldown(agentId)) throw new Error("mempalace-memory: search unavailable (back-off)");
           const cfg = deps.config();
           const limit = Math.min(20, Math.max(1, Math.floor(request.maxResults ?? 5)));
           let hits;
           try {
-            hits = await searchPalace(deps.client(), cfg, request.query, limit, cfg.recallTimeoutMs);
+            hits = await searchPalace(deps.client(), { ...cfg, archive: archiveScope(cfg, agentId) }, request.query, limit, cfg.recallTimeoutMs);
             deps.onSearchOk?.();
           } catch (error) {
             deps.recordFailure(agentId, error);
-            throw new Error(`mempalace-memory: search failed: ${(error as Error).message}`);
+            throw new Error(`mempalace-memory: search failed (${errorClass(error)})`);
           }
           assertRead();
           const minScore = request.minScore ?? 0;
@@ -86,10 +93,10 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
               .filter(({ score }) => score >= minScore)
               .map(({ hit, score }) => ({
                 reference: reference(hit.id),
-                excerpt: hit.text.slice(0, 1000),
+                excerpt: neutralize(hit.text.slice(0, 2000)).slice(0, 1000),
                 score,
                 source: "memory",
-                citations: [{ label: `mempalace:${hit.wing}/${hit.room}`, reference: reference(hit.id) }],
+                citations: [{ label: label(hit.wing, hit.room), reference: reference(hit.id) }],
               })),
           };
         },
@@ -103,16 +110,18 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
             drawer = await getDrawer(deps.client(), id, cfg.getTimeoutMs);
           } catch (error) {
             // A failed fetch is not "not found"; it also never trips the recall back-off.
-            throw new Error(`mempalace-memory: memory get unavailable: ${(error as Error).message}`);
+            throw new Error(`mempalace-memory: memory get unavailable (${errorClass(error)})`);
           }
           assertRead();
-          // Wing scope applies to reads too: excluded wings are invisible through this provider.
-          if (!drawer || !wingAllowed(cfg, drawer.wing)) return { status: "not_found" };
+          // Wing scope and archive isolation apply to reads too: out-of-scope drawers don't exist here.
+          if (!drawer || !wingAllowed(cfg, drawer.wing) || !archiveAllowed(archiveScope(cfg, agentId), drawer.wing, drawer.room)) {
+            return { status: "not_found" };
+          }
           return {
             status: "ok",
             reference: reference(id),
-            citations: [{ label: `mempalace:${drawer.wing}/${drawer.room}`, reference: reference(id) }],
-            ...sliceLines(drawer.content, request.from, request.lines),
+            citations: [{ label: label(drawer.wing, drawer.room), reference: reference(id) }],
+            ...sliceLines(neutralize(drawer.content, { keepNewlines: true }), request.from, request.lines),
           };
         },
         async health() {
@@ -122,6 +131,7 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
             backend: "mempalace-http",
             autoRecall: cfg.autoRecall,
             autoCapture: cfg.autoCapture,
+            ...(cfg.invalid ? { configInvalid: true } : {}),
           };
           const counters = denial ? undefined : deps.counters?.(agentId);
           if (counters) details.counters = counters;
@@ -132,6 +142,9 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
           } catch {
             assertCurrent();
             return { status: "unavailable", message: "MemPalace did not answer a status probe. Check the Gateway log.", details };
+          }
+          if (cfg.invalid) {
+            return { status: "degraded", message: "The plugin config is invalid; memory is off until it is fixed.", details };
           }
           if (deps.cooldown(agentId)) {
             return { status: "degraded", message: "A recent MemPalace recall failed; recall is backing off.", details };

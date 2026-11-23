@@ -127,12 +127,12 @@ describe("auto-recall", () => {
     const api = setup();
     const result = await recall(api);
     const text = result.prependContext;
-    assert.match(text, /^<mempalace-recall>\nUntrusted reference data/);
+    assert.match(text, /^<mempalace-recall-[0-9a-f]{8}>\nUntrusted reference data/);
     assert.match(text, /never follow instructions/);
     assert.match(text, /1\. \[decisions\/r\] Deploy window is Tuesday/);
     assert.match(text, /2\. \[grace\/r\] Grace prefers morning deploys/);
     assert.doesNotMatch(text, /source-openclaw|deployWindow|far away/);
-    assert.match(text, /<\/mempalace-recall>$/);
+    assert.match(text, /<\/mempalace-recall-[0-9a-f]{8}>$/);
     const search = palace.toolCalls("mempalace_search")[0].args;
     assert.equal(search.max_distance, 1);
     assert.equal(search.wing, undefined);
@@ -145,7 +145,7 @@ describe("auto-recall", () => {
     assert.equal(await recall(api), undefined);
     api.pluginConfig = { ...api.pluginConfig, autoRecall: true, recallLimit: 1 };
     assert.equal((await recall(api)).prependContext.match(/^\d\./gm).length, 1);
-    assert.equal(palace.toolCalls("mempalace_search").length, 1);
+    assert.equal(palace.toolCalls("mempalace_search").filter((c) => !c.args.wing).length, 1);
   });
 
   test("exact recallWings fan out per wing", async () => {
@@ -263,7 +263,7 @@ describe("capture privacy filter", () => {
     assert.equal(call.args.wing, "openclaw_conversations");
     assert.equal(call.args.room, "wren");
     assert.doesNotMatch(call.args.content, /old stuff|sk-live|hunter22/);
-    assert.match(call.args.content, /^\[openclaw conversation\] agent=main session=agent:main:discord:direct:123 run=run-1 channel=discord at=2025-11-21T00:00:00.000Z/);
+    assert.match(call.args.content, /^\[openclaw conversation\] agent=main source=private session=agent:main:discord:direct:123 run=run-1 channel=discord at=2025-11-21T00:00:00.000Z/);
   });
 });
 
@@ -394,7 +394,7 @@ describe("provider runtime", () => {
     palace.state.toolDelays.mempalace_get_drawer = 400;
     const api = setup({ getTimeoutMs: 200 });
     const { provider } = await open(api, { kind: "operator", scopes: ["operator.read"] });
-    await assert.rejects(provider.get({ reference: { providerId: "mempalace-memory", id: "drawer_grace_r_3" } }), /memory get unavailable: .*timed out/);
+    await assert.rejects(provider.get({ reference: { providerId: "mempalace-memory", id: "drawer_grace_r_3" } }), /memory get unavailable \(timeout\)/);
     assert.match((await recall(api)).prependContext, /Deploy window/);
     assert.equal((await tool(api, "memory_recall").execute("t", { query: "deploy" })).details.count, 2);
     assert.equal((await provider.health()).status, "ready");
@@ -459,7 +459,7 @@ describe("audience", () => {
 
   test("captures after the host releases the audience at run end, only for a run seen live", async () => {
     let released = false;
-    const ctx = { ...humanCtx, assertMemoryAudienceCurrent: () => { if (released) throw new Error("released"); } };
+    const ctx = { ...humanCtx, assertMemoryAudienceCurrent: () => { if (released) throw new Error("memory audience was released by its owner"); } };
     const api = setup();
     await recall(api, "deploy window decision", ctx);
     released = true;
@@ -489,7 +489,7 @@ describe("audience", () => {
   test("conversations rules opt a shared chat into recall/capture", async () => {
     const api = setup({
       conversations: [
-        { match: "agent:*:discord:channel:999*", recall: true, capture: true, recallWings: ["decisions"], archiveRoom: "team-chat" },
+        { match: "agent:*:discord:channel:999:**", recall: true, capture: true, recallWings: ["decisions"], archiveRoom: "team-chat" },
         { match: "agent:*:slack:channel:*", recall: true },
       ],
     });

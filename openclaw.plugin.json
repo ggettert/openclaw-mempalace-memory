@@ -59,7 +59,7 @@
     },
     "archiveRoom": {
       "label": "Archive room",
-      "help": "Defaults to the agent id",
+      "help": "Room for the owner's captured turns; defaults to the agent id. memory_store notes go to <agentId>-notes and shared-conversation captures to <room>-shared or the rule's room.",
       "advanced": true
     },
     "agentRooms": {
@@ -67,9 +67,14 @@
       "help": "Map agent ids to readable archive room names, e.g. {\"bot-1f2e3d4c\": \"assistant\"}. A conversations rule archiveRoom still wins; archiveRoom and then the agent id are the fallbacks.",
       "advanced": true
     },
+    "shareArchiveAcrossAgents": {
+      "label": "Share archive across agents",
+      "help": "Default off: each agent recalls only its own rooms in the archive wing (its captured turns, notes and its shared-conversation rooms). Turn on only if every agent on this Gateway may read every other agent's archived conversations.",
+      "advanced": true
+    },
     "conversations": {
       "label": "Shared conversations",
-      "help": "Opt group chats, channels, threads or other senders' DMs into recall and/or capture. Default: only the owner's private chats.",
+      "help": "Opt group chats, channels, threads or other senders' DMs into recall and/or capture. Patterns match whole ':' segments: * is one segment, ** any number (agent:*:discord:channel:123:** = the channel and its threads). Default: only the owner's private chats.",
       "advanced": true
     }
   },
@@ -85,7 +90,8 @@
         "oneOf": [
           {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "pattern": "^\\s*[\\x21-\\x7e]+\\s*$"
           },
           {
             "type": "object",
@@ -148,7 +154,9 @@
         "maxItems": 50,
         "items": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 81,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}\\*?$"
         }
       },
       "excludeWings": {
@@ -156,22 +164,29 @@
         "maxItems": 50,
         "items": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 81,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}\\*?$"
         }
       },
       "archiveWing": {
         "type": "string",
-        "minLength": 1
+        "minLength": 1,
+        "maxLength": 80,
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$"
       },
       "archiveRoom": {
         "type": "string",
-        "minLength": 1
+        "minLength": 1,
+        "maxLength": 80,
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$"
       },
       "agentRooms": {
         "type": "object",
         "maxProperties": 100,
         "propertyNames": {
-          "minLength": 1
+          "minLength": 1,
+          "pattern": "\\S"
         },
         "additionalProperties": {
           "type": "string",
@@ -179,6 +194,10 @@
           "maxLength": 80,
           "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$"
         }
+      },
+      "shareArchiveAcrossAgents": {
+        "type": "boolean",
+        "default": false
       },
       "logLevel": {
         "type": "string",
@@ -201,8 +220,9 @@
           "properties": {
             "match": {
               "type": "string",
-              "pattern": "^[A-Za-z0-9*][A-Za-z0-9*:_.@+-]{0,199}$",
-              "description": "Glob over the conversation session key, e.g. agent:*:discord:channel:123*"
+              "maxLength": 200,
+              "pattern": "^(?=.{1,200}$)(?:\\*\\*|\\*|[A-Za-z0-9_.@+-]+)(?::(?:\\*\\*|\\*|[A-Za-z0-9_.@+-]+))*$",
+              "description": "Session key pattern. Segments are separated by ':'; each is literal, * (one segment) or ** (any number of segments). E.g. agent:*:discord:channel:123:** matches a channel and its threads."
             },
             "recall": {
               "type": "boolean",
@@ -217,12 +237,16 @@
               "maxItems": 50,
               "items": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "maxLength": 81,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}\\*?$"
               }
             },
             "archiveRoom": {
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$"
             }
           }
         }
