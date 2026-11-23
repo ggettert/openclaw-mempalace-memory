@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import { after, before, beforeEach, describe, test } from "node:test";
 import entry from "../dist/index.js";
 import { CaptureQueue } from "../dist/capture-queue.js";
@@ -75,6 +76,21 @@ describe("config", () => {
     entry.register(api);
     assert.equal(api.services.length, 1);
     assert.ok(api.logs.some(([, m]) => /called twice/.test(m)));
+  });
+});
+
+describe("agent skill", () => {
+  test("manifest declares the shipped skill and it names only real tools", () => {
+    const manifest = JSON.parse(readFileSync(new URL("../openclaw.plugin.json", import.meta.url), "utf8"));
+    assert.deepEqual(manifest.skills, ["./skills"]);
+    assert.ok(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).files.includes("skills"));
+    const path = new URL("../skills/mempalace-memory/SKILL.md", import.meta.url);
+    assert.ok(existsSync(path));
+    const skill = readFileSync(path, "utf8");
+    assert.match(skill, /^---\nname: mempalace-memory\ndescription: .+\n/);
+    assert.ok(skill.split("\n").length < 120, "skill stays short; it loads into agent context");
+    for (const name of manifest.contracts.tools) assert.match(skill, new RegExp(`\`${name}\``));
+    assert.doesNotMatch(skill, /^name: mempalace$/m, "must not collide with the official MemPalace skill");
   });
 });
 

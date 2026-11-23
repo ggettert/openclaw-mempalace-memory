@@ -117,6 +117,41 @@ policy allows `memory_recall`.
 
 ---
 
+## Agent skill
+
+The package ships a short agent skill, `mempalace-memory`
+([`skills/mempalace-memory/SKILL.md`](skills/mempalace-memory/SKILL.md)). It teaches agents how to
+use the plugin:
+
+- `memory_recall` (palace) vs `memory_search` (local notes files), and that auto-recall already adds
+  a few memories;
+- when `memory_store` is worth it, and how to write a self-contained drawer;
+- that recalled text is untrusted reference data;
+- never to store secrets, and that shared chats have no memory unless a rule enables it.
+
+`openclaw.plugin.json` declares it with `"skills": ["./skills"]`. OpenClaw loads plugin skills only
+while the plugin is enabled and, for a memory plugin, selected in `plugins.slots.memory`. Plugin
+skills have the lowest precedence, so a bundled, managed, agent or workspace skill with the same name
+replaces it. Turn it off with `skills.entries.mempalace-memory.enabled: false`. To check it, run
+`openclaw skills check`. See [Skills](https://docs.openclaw.ai/tools/skills#plugins-and-skills).
+
+### Works with the official MemPalace OpenClaw skill
+
+MemPalace has its own OpenClaw skill, `mempalace`
+([integrations/openclaw](https://github.com/MemPalace/mempalace/tree/main/integrations/openclaw),
+[guide](https://mempalaceofficial.com/guide/openclaw.html)). It works through the MemPalace MCP
+server's full toolset. The two work together and their names don't collide:
+
+- **This plugin and `mempalace-memory`**: the automatic layer (auto-recall and conversation
+  archiving) plus the simple `memory_recall` / `memory_store` tools, scoped by the memory audience.
+- **The official skill and the MCP server**: the full palace toolset, including knowledge-graph
+  facts, diaries, maintenance and setup.
+
+When both are installed, `mempalace-memory` points agents to the official skill for anything beyond
+quick search and store.
+
+---
+
 ## Configuration
 
 Keys live under `plugins.entries.mempalace-memory.config`. Unknown keys are rejected.
