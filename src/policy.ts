@@ -57,11 +57,18 @@ export function redactSecrets(text: string): string {
   return out;
 }
 
+/** Host input provenance (`inputProvenance` on hook contexts, `provenance` on transcript messages). */
+export type Provenance = { kind?: string; sourceTool?: string };
+
+/** No provenance, or `external_user`: the host's own test for "a person sent this". Anything else is host-started. */
+export const isExternal = (provenance: Provenance | undefined) =>
+  provenance === undefined || provenance === null || provenance.kind === "external_user";
+
 export type TurnContext = {
   sessionKey?: string;
   trigger?: string;
   jobId?: string;
-  inputProvenance?: { kind?: string };
+  inputProvenance?: Provenance;
 };
 
 /**
@@ -77,12 +84,26 @@ export function classifyTurn(ctx: TurnContext): { human: true } | { human: false
   if (isAcpSessionKey(key)) return { human: false, reason: "acp" };
   if (/(^|:)heartbeat(:|$)/i.test(key)) return { human: false, reason: "heartbeat" };
   if (ctx.trigger !== "user") return { human: false, reason: `trigger:${ctx.trigger ?? "missing"}` };
-  const kind = ctx.inputProvenance?.kind;
-  if (kind !== undefined && kind !== "external_user") return { human: false, reason: `provenance:${kind}` };
+  if (!isExternal(ctx.inputProvenance)) return { human: false, reason: "not-human" };
   return { human: true };
 }
 
-type Message = { role?: unknown; content?: unknown; timestamp?: unknown; provenance?: { kind?: unknown } };
+/** What a before_prompt_build context said about a run's input, remembered until its agent_end. */
+export type RunInput = { sessionKey?: string; provenance?: Provenance };
+
+/**
+ * Who started a run, from run-level facts only: `human`, `host` (a settle/announce run, an
+ * inter-session or system input) or `unknown`. `seen` is what before_prompt_build reported for
+ * this run; agent_end contexts don't carry the run's provenance on current hosts. The `announce:`
+ * run-id prefix only ever denies.
+ */
+export function runOrigin(runId: string | undefined, ctx: Provenance | undefined, seen: RunInput | undefined): "human" | "host" | "unknown" {
+  if (runId?.startsWith("announce:")) return "host";
+  if (!isExternal(ctx) || (seen && !isExternal(seen.provenance))) return "host";
+  return ctx !== undefined || seen ? "human" : "unknown";
+}
+
+type Message = { role?: unknown; content?: unknown; timestamp?: unknown; provenance?: Provenance };
 
 /** Anthropic-shaped tool results arrive as user-role messages with only tool_result parts. */
 function isToolResult(message: Message): boolean {
@@ -137,8 +158,11 @@ export function cleanUserText(text: string): string {
 
 export type Exchange = { user: string; assistant: string; timestamp?: string };
 
-/** Last user message followed by the last assistant text reply; undefined when incomplete. */
-export function lastExchange(messages: unknown[]): Exchange | undefined {
+/**
+ * Last user message followed by the last assistant text reply, or why there is none: `not-human`
+ * when the last user-role input was injected by another session or the system.
+ */
+export function readExchange(messages: unknown[]): { exchange: Exchange } | { skip: "not-human" | "no-exchange" } {
   let assistant = "";
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i] as Message;
@@ -147,18 +171,23 @@ export function lastExchange(messages: unknown[]): Exchange | undefined {
       assistant = messageText(message).trim();
     } else if (message.role === "user") {
       if (isToolResult(message)) continue;
-      if (!assistant || SILENT_REPLY.test(assistant)) return undefined;
       // A user-role entry injected by another session or the system is not human input.
-      const kind = message.provenance?.kind;
-      if (kind !== undefined && kind !== "external_user") return undefined;
+      if (!isExternal(message.provenance)) return { skip: "not-human" };
+      if (!assistant || SILENT_REPLY.test(assistant)) return { skip: "no-exchange" };
       const user = cleanUserText(messageText(message));
-      if (!user) return undefined;
+      if (!user) return { skip: "no-exchange" };
       const ts = message.timestamp;
       const timestamp = typeof ts === "number" ? new Date(ts).toISOString() : typeof ts === "string" ? ts : undefined;
-      return { user, assistant, ...(timestamp ? { timestamp } : {}) };
+      return { exchange: { user, assistant, ...(timestamp ? { timestamp } : {}) } };
     }
   }
-  return undefined;
+  return { skip: "no-exchange" };
+}
+
+/** Last user message followed by the last assistant text reply; undefined when incomplete. */
+export function lastExchange(messages: unknown[]): Exchange | undefined {
+  const result = readExchange(messages);
+  return "exchange" in result ? result.exchange : undefined;
 }
 
 function clip(text: string, max: number): string {
