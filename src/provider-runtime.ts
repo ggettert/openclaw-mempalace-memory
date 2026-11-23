@@ -3,8 +3,8 @@ import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
 import { type PalaceConfig, archiveAllowed, archiveScope, wingAllowed } from "./config.js";
 import { errorClass } from "./diagnostics.js";
 import type { McpHttpClient } from "./mcp-client.js";
-import { getDrawer, searchPalace } from "./palace.js";
-import { neutralize } from "./policy.js";
+import { agentScope, getDrawer, searchPalace } from "./palace.js";
+import { neutralize, sharedOrigin } from "./policy.js";
 
 type ProviderRuntime = NonNullable<MemoryPluginCapability["providerRuntime"]>;
 type OpenParams = Parameters<ProviderRuntime["open"]>[0];
@@ -13,6 +13,7 @@ type Authority = OpenParams["context"]["authority"];
 
 export const PROVIDER_ID = "mempalace-memory";
 const HEALTH_TIMEOUT_MS = 5000;
+const SHARED_LABEL = "(from a shared conversation, not the owner)";
 
 export type ProviderDeps = {
   client(): McpHttpClient;
@@ -78,7 +79,9 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
           const limit = Math.min(20, Math.max(1, Math.floor(request.maxResults ?? 5)));
           let hits;
           try {
-            hits = await searchPalace(deps.client(), { ...cfg, archive: archiveScope(cfg, agentId) }, request.query, limit, cfg.recallTimeoutMs);
+            // Every caller here is the owner or an operator: shared-conversation captures only on opt-in.
+            const scope = agentScope(cfg, agentId, { hideShared: !cfg.recallSharedInPrivate });
+            hits = await searchPalace(deps.client(), scope, request.query, limit, cfg.recallTimeoutMs);
             deps.onSearchOk?.();
           } catch (error) {
             deps.recordFailure(agentId, error);
@@ -93,7 +96,7 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
               .filter(({ score }) => score >= minScore)
               .map(({ hit, score }) => ({
                 reference: reference(hit.id),
-                excerpt: neutralize(hit.text.slice(0, 2000)).slice(0, 1000),
+                excerpt: (sharedOrigin(cfg, agentId, hit) ? `${SHARED_LABEL} ` : "") + neutralize(hit.text.slice(0, 2000)).slice(0, 1000),
                 score,
                 source: "memory",
                 citations: [{ label: label(hit.wing, hit.room), reference: reference(hit.id) }],
@@ -113,14 +116,22 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
             throw new Error(`mempalace-memory: memory get unavailable (${errorClass(error)})`);
           }
           assertRead();
-          // Wing scope and archive isolation apply to reads too: out-of-scope drawers don't exist here.
-          if (!drawer || !wingAllowed(cfg, drawer.wing) || !archiveAllowed(archiveScope(cfg, agentId), drawer.wing, drawer.room)) {
+          // Wing scope, archive isolation and the shared-capture filter apply to reads too: out-of-scope
+          // drawers don't exist here.
+          const hideShared = !cfg.recallSharedInPrivate;
+          if (
+            !drawer ||
+            !wingAllowed(cfg, drawer.wing) ||
+            !archiveAllowed(archiveScope(cfg, agentId, { shared: !hideShared }), drawer.wing, drawer.room)
+          ) {
             return { status: "not_found" };
           }
+          const shared = sharedOrigin(cfg, agentId, { ...drawer, text: drawer.content });
+          if (shared && hideShared) return { status: "not_found" };
           return {
             status: "ok",
             reference: reference(id),
-            citations: [{ label: label(drawer.wing, drawer.room), reference: reference(id) }],
+            citations: [{ label: `${label(drawer.wing, drawer.room)}${shared ? ` ${SHARED_LABEL}` : ""}`, reference: reference(id) }],
             ...sliceLines(neutralize(drawer.content, { keepNewlines: true }), request.from, request.lines),
           };
         },

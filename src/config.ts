@@ -34,6 +34,8 @@ export type PalaceConfig = {
   conversations: ConversationRule[];
   /** When false (default), an agent recalls only its own rooms in the archive wing. */
   shareArchiveAcrossAgents: boolean;
+  /** When false (default), owner-private reads never see turns captured in shared conversations. */
+  recallSharedInPrivate: boolean;
   logLevel: LogLevel;
 };
 
@@ -48,13 +50,14 @@ export const DEFAULTS = {
   excludeWings: ["source-*"],
   archiveWing: "openclaw_conversations",
   shareArchiveAcrossAgents: false,
+  recallSharedInPrivate: false,
   logLevel: "info" as LogLevel,
 };
 
 const KEYS = new Set([
   "url", "apiKey", "autoRecall", "autoCapture", "recallLimit", "recallTimeoutMs", "getTimeoutMs", "maxDistance",
   "recallWings", "excludeWings", "archiveWing", "archiveRoom", "agentRooms", "conversations", "shareArchiveAcrossAgents",
-  "logLevel",
+  "recallSharedInPrivate", "logLevel",
 ]);
 // Mirrored as `pattern` in openclaw.plugin.json; test/schema.test.mjs keeps them in sync.
 export const NAME = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$/;
@@ -159,22 +162,37 @@ export const notesRoom = (agentId: string, topic?: string) =>
   safeRoom(topic ? `${agentId}-notes-${topic}` : `${agentId}-notes`);
 const SHARED_SUFFIX = "-shared";
 
+/** Owner rooms: the agent's own and notes rooms, every agentRooms room and archiveRoom. */
+function ownerRooms(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">, agentId: string): Set<string> {
+  return new Set([
+    ownerRoom(cfg, agentId),
+    notesRoom(agentId),
+    ...[...(cfg.agentRooms?.values() ?? [])].map(safeRoom),
+    ...(cfg.archiveRoom ? [safeRoom(cfg.archiveRoom)] : []),
+  ]);
+}
+
 /**
  * Room for turns captured in a shared conversation: the rule's archiveRoom, else `<owner room>-shared`.
  * Never an owner room, so shared-chat text can't pass as the owner's own notes or turns.
  */
 export function sharedRoom(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">, agentId: string, rule?: Pick<ConversationRule, "archiveRoom">): string {
-  const own = ownerRoom(cfg, agentId);
-  const room = rule?.archiveRoom ? safeRoom(rule.archiveRoom) : `${own}${SHARED_SUFFIX}`;
+  const room = rule?.archiveRoom ? safeRoom(rule.archiveRoom) : `${ownerRoom(cfg, agentId)}${SHARED_SUFFIX}`;
   const notes = notesRoom(agentId);
-  const ownerRooms = new Set([own, notes, ...[...(cfg.agentRooms?.values() ?? [])].map(safeRoom), ...(cfg.archiveRoom ? [safeRoom(cfg.archiveRoom)] : [])]);
-  return ownerRooms.has(room) || room.startsWith(`${notes}-`) ? safeRoom(`${room}${SHARED_SUFFIX}`) : room;
+  return ownerRooms(cfg, agentId).has(room) || room.startsWith(`${notes}-`) ? safeRoom(`${room}${SHARED_SUFFIX}`) : room;
 }
 
-/** True for archive rooms that hold shared-conversation captures (see sharedRoom). */
-export function isSharedRoom(cfg: Pick<PalaceConfig, "conversations">, room: string): boolean {
+/**
+ * True for archive rooms that hold shared-conversation captures (see sharedRoom): the agent's shared
+ * rooms, every rule's room, and any other `*-shared` room except owner rooms and this agent's notes
+ * topics (which a `memory_store` topic may legitimately end in "-shared").
+ */
+export function isSharedRoom(cfg: Pick<PalaceConfig, "conversations" | "agentRooms" | "archiveRoom">, agentId: string, room: string): boolean {
   const r = room.toLowerCase();
-  return r.endsWith(SHARED_SUFFIX) || cfg.conversations.some((rule) => rule.archiveRoom && safeRoom(rule.archiveRoom) === r);
+  if (r === sharedRoom(cfg, agentId) || cfg.conversations.some((rule) => rule.archiveRoom && sharedRoom(cfg, agentId, rule) === r)) {
+    return true;
+  }
+  return r.endsWith(SHARED_SUFFIX) && !ownerRooms(cfg, agentId).has(r) && !r.startsWith(`${notesRoom(agentId)}-`);
 }
 
 const RULE_KEYS = new Set(["match", "recall", "capture", "recallWings", "archiveRoom"]);
@@ -244,11 +262,15 @@ function ruleAppliesTo(rule: ConversationRule, agentId: string): boolean {
 /** Archive rooms an agent may recall when the archive isn't shared across agents. */
 export type ArchiveScope = { wing: string; rooms: Set<string>; notesPrefix: string };
 
-export function archiveScope(cfg: PalaceConfig, agentId: string): ArchiveScope | undefined {
+/** `shared: false` leaves out the agent's shared-conversation rooms (owner-private reads by default). */
+export function archiveScope(cfg: PalaceConfig, agentId: string, { shared = true } = {}): ArchiveScope | undefined {
   if (cfg.shareArchiveAcrossAgents) return undefined;
-  const rooms = new Set([ownerRoom(cfg, agentId), notesRoom(agentId), sharedRoom(cfg, agentId)]);
-  for (const rule of cfg.conversations) {
-    if (rule.capture && ruleAppliesTo(rule, agentId)) rooms.add(sharedRoom(cfg, agentId, rule));
+  const rooms = new Set([ownerRoom(cfg, agentId), notesRoom(agentId)]);
+  if (shared) {
+    rooms.add(sharedRoom(cfg, agentId));
+    for (const rule of cfg.conversations) {
+      if (rule.capture && ruleAppliesTo(rule, agentId)) rooms.add(sharedRoom(cfg, agentId, rule));
+    }
   }
   return { wing: cfg.archiveWing, rooms, notesPrefix: `${notesRoom(agentId)}-` };
 }
@@ -304,6 +326,7 @@ export function parseConfig(input: unknown): PalaceConfig {
     agentRooms: agentRooms(input),
     conversations: conversations(input),
     shareArchiveAcrossAgents: bool(input, "shareArchiveAcrossAgents", DEFAULTS.shareArchiveAcrossAgents),
+    recallSharedInPrivate: bool(input, "recallSharedInPrivate", DEFAULTS.recallSharedInPrivate),
     logLevel: logLevel as LogLevel,
   };
 }

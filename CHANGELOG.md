@@ -12,6 +12,15 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 
 ### Security
 
+- **Shared-conversation captures stay out of private chats by default.** New option
+  `recallSharedInPrivate` (default `false`). Owner-private auto-recall, `memory_recall` and Gateway
+  `memory.search` / `memory.get` no longer return turns captured in shared conversations: their
+  rooms are left out of the isolated archive room filter, and every archive hit in a shared room or
+  with a `source=shared` header is dropped client-side (`memory.get` reports "not found"). Shared
+  conversations whose rule grants recall still see them. Set `true` to recall them in private chats
+  again; they stay labeled, and `memory.search` / `memory.get` now label them too. A notes topic
+  ending in `-shared` is no longer mistaken for a shared room, and a rule `archiveRoom` that names
+  an owner room no longer marks the owner room as shared.
 - **Agent isolation by default.** New option `shareArchiveAcrossAgents` (default `false`). Each
   agent's auto-recall, `memory_recall` and Gateway `memory.search` / `memory.get` now see only its
   own rooms in the archive wing: owner room, notes room and topics, and its shared-conversation

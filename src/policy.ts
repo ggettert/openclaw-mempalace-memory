@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { type PalaceConfig, canon, isSharedRoom } from "./config.js";
 import { isAcpSessionKey, isCronSessionKey, isIncognitoSessionKey, isSubagentSessionKey } from "openclaw/plugin-sdk/routing";
 
 export const RECALL_TAG = "mempalace-recall";
@@ -214,6 +215,20 @@ export function captureHeader(text: string): Record<string, string> | undefined 
 /** True when an archived turn (see captureContent) came from the given session. */
 export function fromSession(text: string, sessionKey: string | undefined): boolean {
   return Boolean(sessionKey) && captureHeader(text)?.session === sessionKey;
+}
+
+/**
+ * True for an archived drawer captured in a shared conversation: it sits in a shared room, or carries
+ * the plugin-written `source=shared` header (only the first chunk of a long drawer does). Headers
+ * count only in the archive wing; elsewhere they are just text someone stored.
+ */
+export function sharedOrigin(
+  cfg: Pick<PalaceConfig, "archiveWing" | "conversations" | "agentRooms" | "archiveRoom">,
+  agentId: string,
+  drawer: { wing: string; room: string; text: string },
+): boolean {
+  if (canon(drawer.wing) !== canon(cfg.archiveWing)) return false;
+  return isSharedRoom(cfg, agentId, drawer.room) || captureHeader(drawer.text)?.source === "shared";
 }
 
 export type RecallHit = {

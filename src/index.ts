@@ -15,10 +15,8 @@ import {
   type LogLevel,
   type PalaceConfig,
   NAME,
-  archiveScope,
   canon,
   isSecretRef,
-  isSharedRoom,
   notesRoom,
   ownerRoom,
   parseConfig,
@@ -28,11 +26,10 @@ import {
   wingAllowed,
 } from "./config.js";
 import { McpError, McpHttpClient } from "./mcp-client.js";
-import { addDrawer, searchPalace } from "./palace.js";
+import { addDrawer, agentScope, searchPalace } from "./palace.js";
 import {
   type RecallHit,
   captureContent,
-  captureHeader,
   classifyTurn,
   cleanUserText,
   escapeHeader,
@@ -40,6 +37,7 @@ import {
   fromSession,
   lastExchange,
   redactSecrets,
+  sharedOrigin,
 } from "./policy.js";
 import { PROVIDER_ID, createProviderRuntime } from "./provider-runtime.js";
 
@@ -114,28 +112,28 @@ function memoryAccess(ctx: AudienceContext, agentId: string, cfg: LiveConfig, { 
     : NO_ACCESS("conversation");
 }
 
-/** Recall scope for this turn and agent: a conversation rule may narrow the wings. */
-const recallScope = (cfg: PalaceConfig, agentId: string, access?: Access) => ({
-  ...(access?.rule?.recallWings ? { ...cfg, recallWings: access.rule.recallWings } : cfg),
-  archive: archiveScope(cfg, agentId),
-});
+/**
+ * Recall scope for this turn and agent: a conversation rule may narrow the wings. Owner-private turns
+ * don't see shared-conversation captures unless recallSharedInPrivate; a shared conversation whose
+ * rule grants recall keeps seeing them.
+ */
+const recallScope = (cfg: PalaceConfig, agentId: string, access: Access) =>
+  agentScope(cfg, agentId, {
+    hideShared: access.audience === "owner-private" && !cfg.recallSharedInPrivate,
+    recallWings: access.rule?.recallWings ?? cfg.recallWings,
+  });
 
 /**
  * Marks hits that came from a shared conversation; drops this session's own archived turns. MemPalace
  * splits long drawers into chunks and only the first carries the header, so `written` (drawer ids
  * this process captured for the session) catches the later chunks.
  */
-function prepareHits(cfg: PalaceConfig, hits: RecallHit[], sessionKey?: string, written?: ReadonlySet<string>): RecallHit[] {
+function prepareHits(cfg: PalaceConfig, agentId: string, hits: RecallHit[], sessionKey?: string, written?: ReadonlySet<string>): RecallHit[] {
   return hits
     .filter((hit) => !written?.has(hit.id))
-    .map((hit) => {
-      // Headers count only in the archive wing; elsewhere they are just text someone stored.
-      const archived = canon(hit.wing) === canon(cfg.archiveWing);
-      const header = archived ? captureHeader(hit.text) : undefined;
-      return { hit, archived, shared: archived && (isSharedRoom(cfg, hit.room) || header?.source === "shared") };
-    })
-    .filter(({ hit, archived }) => !(archived && fromSession(hit.text, sessionKey)))
-    .map(({ hit, shared }) => ({ ...hit, shared }));
+    // Headers count only in the archive wing; elsewhere they are just text someone stored.
+    .filter((hit) => !(canon(hit.wing) === canon(cfg.archiveWing) && fromSession(hit.text, sessionKey)))
+    .map((hit) => ({ ...hit, shared: sharedOrigin(cfg, agentId, hit) }));
 }
 
 function unavailable(reason: string) {
@@ -368,7 +366,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       if (wing && (!NAME.test(wing) || !wingAllowed(scope, wing))) return unavailable("wing-out-of-scope");
       if (cooldown(agentId)) return unavailable("back-off");
       try {
-        const hits = prepareHits(current, await searchPalace(getClient(), scope, query, limit, current.recallTimeoutMs, wing));
+        const hits = prepareHits(current, agentId, await searchPalace(getClient(), scope, query, limit, current.recallTimeoutMs, wing));
         diag.palaceOk();
         if (hits.length === 0) return textResult("No relevant memories found.", { count: 0 });
         return textResult(formatRecallContext(hits, 1500), {
@@ -481,7 +479,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       try {
         // Over-fetch slightly: this session's own archived turns are already in context.
         const found = await searchPalace(getClient(), recallScope(current, agentId, access), query, current.recallLimit + 3, current.recallTimeoutMs);
-        const hits = prepareHits(current, found, ctx.sessionKey, writtenIn(ctx.sessionKey)).slice(0, current.recallLimit);
+        const hits = prepareHits(current, agentId, found, ctx.sessionKey, writtenIn(ctx.sessionKey)).slice(0, current.recallLimit);
         diag.palaceOk();
         authority.assertActive();
         const after = memoryAccess(ctx, agentId, currentConfig());

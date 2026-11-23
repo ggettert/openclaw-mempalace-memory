@@ -69,7 +69,12 @@
     },
     "shareArchiveAcrossAgents": {
       "label": "Share archive across agents",
-      "help": "Default off: each agent recalls only its own rooms in the archive wing (its captured turns, notes and its shared-conversation rooms). Turn on only if every agent on this Gateway may read every other agent's archived conversations.",
+      "help": "Default off: each agent recalls only its own rooms in the archive wing (its captured turns, notes and its shared-conversation rooms). Turn on only if every agent on this Gateway may read every other agent's archived conversations. With it off, each recall runs up to 2 extra room-filtered searches.",
+      "advanced": true
+    },
+    "recallSharedInPrivate": {
+      "label": "Recall shared chats in private chats",
+      "help": "Default off: the owner's private chats (auto-recall, memory_recall, memory.search / memory.get) never see turns captured in shared conversations. Turn on to recall them there, labeled as coming from a shared conversation. Shared conversations whose rule grants recall see them either way.",
       "advanced": true
     },
     "conversations": {
@@ -196,6 +201,10 @@
         }
       },
       "shareArchiveAcrossAgents": {
+        "type": "boolean",
+        "default": false
+      },
+      "recallSharedInPrivate": {
         "type": "boolean",
         "default": false
       },

