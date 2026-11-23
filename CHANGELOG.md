@@ -115,6 +115,15 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 
 ### Changed
 
+- **Release supply chain.** Every GitHub Action is pinned to a full commit SHA (with a `# vX.Y.Z`
+  comment), and CI fails on an unpinned `uses:`. `clawhub-publish.yml` now matches the npm job:
+  dependencies, tests and packing run in a `build` job; the `publish` job that holds
+  `CLAWHUB_TOKEN` has no `GITHUB_TOKEN` permissions, installs the pinned ClawHub CLI with
+  `--ignore-scripts` and publishes the packed tarball's contents, so ClawHub receives the same
+  files as npm instead of the whole repository. Checkouts no longer persist credentials, release
+  build jobs no longer use the npm cache, and a dispatched tag must look like a version tag.
+- `scripts/live-smoke.mjs` matches the current plugin (`registerCommand`, owner memory audience)
+  and has a `--check` mode that needs no palace; CI runs it.
 - `engines.node` matches OpenClaw's range (`>=24.16.0 <25 || >=26.1.0`), and
   `openclaw.install.minHostVersion` is `>=2026.11.5`.
 - **Breaking (config):** `conversations[].match` patterns now match whole `:`-separated segments.

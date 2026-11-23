@@ -17,9 +17,10 @@ jobs:
       contents: write
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       # Create the Release as a DRAFT. Publishing it manually (as a real user)
       # is what emits the release:published event that fans out to the npm and
@@ -28,7 +29,7 @@ jobs:
       # publish step is the intentional gate that makes auto-publish fire.
       # Tags with a prerelease part (v2.0.0-alpha.1) are marked as prereleases.
       - name: Create draft GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           generate_release_notes: true
           draft: true

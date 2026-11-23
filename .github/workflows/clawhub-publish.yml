@@ -18,34 +18,39 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: clawhub-publish-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Publish to ClawHub
+  # Everything that runs third-party code (dependencies, tests, packing) happens here, in a job that
+  # never sees CLAWHUB_TOKEN. The publish job only uploads the package built here.
+  build:
+    name: Build, test & pack
     runs-on: ubuntu-latest
     timeout-minutes: 15
     if: github.actor == 'ggettert'
     permissions:
       contents: read
+    outputs:
+      clawhub_tag: ${{ steps.release.outputs.clawhub_tag }}
+      source_commit: ${{ steps.release.outputs.source_commit }}
+      source_ref: ${{ steps.release.outputs.source_ref }}
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name || github.ref }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
-          cache: npm
 
       - name: Install dependencies
         run: npm ci --no-audit --no-fund --ignore-scripts
@@ -58,6 +63,10 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${TARGET_TAG}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::Not a release tag: $TAG"
+            exit 1
+          fi
           RAW_VERSION="${TAG#v}"
           PACKAGE_VERSION="$(node -p "require('./package.json').version")"
           MANIFEST_VERSION="$(node -p "require('./openclaw.plugin.json').version")"
@@ -75,18 +84,64 @@ jobs:
             exit 1
           fi
           echo "Publishing $RAW_VERSION with ClawHub tag: $CLAWHUB_TAG"
-          echo "clawhub_tag=${CLAWHUB_TAG}" >> "$GITHUB_OUTPUT"
-
-      - name: Install ClawHub CLI
-        # Pinned for reproducible releases. Bump intentionally when validating a new
-        # ClawHub CLI release; do not use @latest in CI.
-        run: npm install --global clawhub@0.23.0
+          {
+            echo "clawhub_tag=${CLAWHUB_TAG}"
+            echo "source_commit=$(git rev-parse HEAD)"
+            echo "source_ref=${TAG}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Typecheck
         run: npm run typecheck
 
       - name: Run tests
         run: npm test
+
+      # The same tarball npm publishes: only the files listed in package.json "files".
+      - name: Pack
+        run: |
+          mkdir -p "$RUNNER_TEMP/pack"
+          npm pack --pack-destination "$RUNNER_TEMP/pack"
+
+      - name: Upload package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clawhub-package
+          path: ${{ runner.temp }}/pack/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish to ClawHub
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.actor == 'ggettert'
+    # No checkout and no GITHUB_TOKEN scopes: the job only needs the artifact and CLAWHUB_TOKEN.
+    permissions: {}
+
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      - name: Install ClawHub CLI
+        # Pinned for reproducible releases. Bump intentionally when validating a new
+        # ClawHub CLI release; do not use @latest in CI.
+        run: npm install --global --ignore-scripts --no-audit --no-fund clawhub@0.23.0
+
+      - name: Download package
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: clawhub-package
+          path: ${{ runner.temp }}/pack
+
+      - name: Unpack
+        run: |
+          set -euo pipefail
+          TARBALL="$(ls "$RUNNER_TEMP"/pack/*.tgz)"
+          mkdir "$RUNNER_TEMP/publish"
+          tar -xzf "$TARBALL" -C "$RUNNER_TEMP/publish"
 
       - name: Authenticate ClawHub CLI
         env:
@@ -107,14 +162,14 @@ jobs:
           CLAWHUB_CONFIG_PATH: ${{ runner.temp }}/clawhub-config.json
           CLAWHUB_SITE: https://clawhub.ai
           CLAWHUB_REGISTRY: https://clawhub.ai
-          CLAWHUB_TAGS: ${{ steps.release.outputs.clawhub_tag }}
-          SOURCE_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          CLAWHUB_TAGS: ${{ needs.build.outputs.clawhub_tag }}
+          SOURCE_COMMIT: ${{ needs.build.outputs.source_commit }}
+          SOURCE_REF: ${{ needs.build.outputs.source_ref }}
         run: |
           set -euo pipefail
-          ACTUAL_SHA="$(git rev-parse HEAD)"
-          clawhub package publish . \
+          clawhub package publish "$RUNNER_TEMP/publish/package" \
             --tags "${CLAWHUB_TAGS}" \
             --source-repo "${GITHUB_REPOSITORY}" \
-            --source-commit "${ACTUAL_SHA}" \
+            --source-commit "${SOURCE_COMMIT}" \
             --source-ref "${SOURCE_REF}" \
             --source-path "."
