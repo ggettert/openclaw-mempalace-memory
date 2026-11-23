@@ -45,16 +45,17 @@ jobs:
         run: npm test
 
       - name: Verify package contents
-        # The published tarball must contain only the build output, the manifest, README and LICENSE.
+        # The published tarball must contain only the build output, the manifest, the agent skill,
+        # README and LICENSE.
         run: |
           npm pack --dry-run --json --ignore-scripts > pack.json
           node -e '
             const files = require("./pack.json")[0].files.map((f) => f.path);
-            const allowed = /^(dist\/[^/]+\.js|openclaw\.plugin\.json|package\.json|README\.md|LICENSE)$/;
+            const allowed = /^(dist\/[^/]+\.js|skills\/[^/]+\/SKILL\.md|openclaw\.plugin\.json|package\.json|README\.md|LICENSE)$/;
             const bad = files.filter((f) => !allowed.test(f));
             console.log(files.join("\n"));
             if (bad.length) { console.error("::error::Unexpected files in package: " + bad.join(", ")); process.exit(1); }
-            for (const need of ["dist/index.js", "openclaw.plugin.json", "README.md", "LICENSE"]) {
+            for (const need of ["dist/index.js", "skills/mempalace-memory/SKILL.md", "openclaw.plugin.json", "README.md", "LICENSE"]) {
               if (!files.includes(need)) { console.error("::error::Missing from package: " + need); process.exit(1); }
             }
           '

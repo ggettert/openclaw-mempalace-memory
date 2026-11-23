@@ -10,6 +10,15 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 
 ## [Unreleased]
 
+### Added
+
+- Agent skill `mempalace-memory` (`skills/mempalace-memory/SKILL.md`), declared in the manifest and
+  shipped in the package. It explains how the palace is organized and when to use `memory_recall`
+  versus `memory_search`. It notes that auto-recall already adds a few memories, says when
+  `memory_store` is worth it and how to write a good drawer, and treats recalled text as untrusted
+  data. It also covers never storing secrets, memory in shared chats, and what to do when memory
+  seems missing.
+
 ## [2.0.0-alpha.1] - 2026-11-23
 
 First public release, published as `@ggettert/openclaw-mempalace-memory`.
