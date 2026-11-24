@@ -68,6 +68,7 @@ describe("fixture: sessions_send hand-off through dispatch_action (live yield-un
       human: inspectTurn(SEND.yield.messages).human,
       children: [],
       sent: [{ key: SEND.child, run: SEND.childRun }],
+      runs: [SEND.childRun],
     });
   });
 
@@ -113,8 +114,9 @@ describe("fixture: sessions_send hand-off through dispatch_action (live yield-un
     // A settle id the host hashed past its length cap lists no runs: unbound too.
     const hashed = { ...SEND.settle, runId: `announce:requester-settle:wren:${"x".repeat(120)}:${"f".repeat(64)}:yield-1` };
     assert.match((await handoff(SEND, { settle: hashed })).text, /skipped: pair-unbound 1, yielded 1$/m);
-    assert.equal(settlesRun(SEND.settle.runId, SEND.childRun), true);
-    assert.equal(settlesRun(SEND.settle.runId, SEND.childRun.slice(0, 20)), false, "whole run ids only");
+    const batch = { sessionKey: SEND.sessionKey, runs: [SEND.childRun] };
+    assert.equal(settlesRun(SEND.settle.runId, SEND.childRun, batch), true);
+    assert.equal(settlesRun(SEND.settle.runId, SEND.childRun.slice(0, 20), batch), false, "whole run ids only");
   });
 
   test("B1: an older hand-off's settle to the same helper never answers the newer message", async () => {

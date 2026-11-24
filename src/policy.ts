@@ -229,13 +229,18 @@ export type Exchange = { user: string; assistant: string; timestamp?: string };
 /**
  * A user-role row the host wrote that is nobody's message to the agent: a runtime-context carrier
  * (`runtimeContext` / `runtimeContextCarrier`), or a slash command the command system handled
- * (`idempotencyKey: "command-input:…"`, answered by a host `openclaw/command` row). Only the host
- * sets these fields; a human message never has them.
+ * (`idempotencyKey: "command-input:<commandId>"`, no provenance, answered by a host
+ * `openclaw/command` row). A chat.send client picks its own idempotency key, so the key alone is no
+ * proof: the host stores a chat.send message under `<key>:user` and stamps its provenance
+ * (`external_user` for a real client), and neither is true of a command row.
  */
 const isHostInput = (message: Message) =>
   message.runtimeContext !== undefined ||
   message.runtimeContextCarrier === true ||
-  (typeof message.idempotencyKey === "string" && message.idempotencyKey.startsWith("command-input:"));
+  (typeof message.idempotencyKey === "string" &&
+    message.idempotencyKey.startsWith("command-input:") &&
+    !message.idempotencyKey.endsWith(":user") &&
+    message.provenance === undefined);
 const isInput = (message: Message) => message.role === "user" && !isToolResult(message) && !isHostInput(message);
 const isSettleInput = (provenance: Provenance | undefined) =>
   provenance?.kind === "inter_session" && provenance.sourceTool === "subagent_settle";
@@ -304,7 +309,9 @@ function hostToolOutcome(message: Message): ToolOutcome | undefined {
   if (message.role === "toolResult") {
     if (message.isError === true || typeof message.toolName !== "string") return undefined;
     if (message.toolName !== DISPATCH_TOOL) return { tool: message.toolName, payload: resultPayload(message.details, message.content) };
-    return dispatched(message.details) ?? dispatched(resultJson(message.content));
+    // The wrapper's details carry the failure `status`; its text never does, so it's read only when
+    // the details are gone (the history view drops them).
+    return isRecord(message.details) ? dispatched(message.details) : dispatched(resultJson(message.content));
   }
   if (message.role !== "custom" || message.customType !== NESTED_TOOL) return undefined;
   const activity = isRecord(message.details)
@@ -331,14 +338,16 @@ export type SentTask = { key: string; run: string };
  * Who a hand-off delegated to, from an accepted host result: `sessions_spawn` names a new child
  * (`childSessionKey`), `sessions_send` an existing session (`sessionKey`, agent-qualified; a `main`
  * alias can't be matched) and the `runId` of the task it queued there. The host's settle wake names
- * one of these sessions as its `sourceSessionKey`.
+ * one of these sessions as its `sourceSessionKey`. A spawn's `runId` (the child's run) is kept too:
+ * the settle's run id is built from the runs of the whole batch (settlesRun).
  */
-function delegatedTo(outcome: ToolOutcome | undefined): { child: string } | { sent: SentTask } | undefined {
+function delegatedTo(outcome: ToolOutcome | undefined): { child: string; run?: string } | { sent: SentTask } | undefined {
   const payload = outcome?.payload;
   if (payload?.status !== "accepted") return undefined;
   if (outcome!.tool === "sessions_spawn") {
-    const key = payload.childSessionKey;
-    return typeof key === "string" && key.trim() ? { child: key } : undefined;
+    const { childSessionKey: key, runId: run } = payload;
+    if (typeof key !== "string" || !key.trim()) return undefined;
+    return typeof run === "string" && run.trim() ? { child: key, run } : { child: key };
   }
   if (outcome!.tool === "sessions_send") {
     const { sessionKey: key, runId: run } = payload;
@@ -356,13 +365,54 @@ const isYielded = (message: Message) => {
   return outcome?.tool === "sessions_yield" && outcome.payload?.status === "yielded";
 };
 
+/** Longest announce key the host keeps whole; past it, the key is hashed (announceKey). */
+const MAX_ANNOUNCE_KEY_LENGTH = 256;
+const SETTLE_PREFIX = "announce:requester-settle:";
+
 /**
- * True when a settle run's id lists `run` among the child runs of the batch it settles
- * (`announce:requester-settle:<agent>:<session>:<run>,<run>…:yield-<n>`). A long id the host
- * hashed may have lost the list; then nothing matches.
+ * The host's `buildAnnounceIdempotencyKey` and the `truncateUtf16Safe` it uses, copied from
+ * OpenClaw 2026.11.5 (dist/subagent-requester-settle-identity-nWTNu5xx.mjs:15-21,
+ * dist/utf16-slice-CuDyEXgS.mjs:15-34): a key past 256 characters keeps a prefix, the sha256 of
+ * the whole key and its `:yield-<n>:pause:retry-<n>:wake` suffix.
  */
-export const settlesRun = (settleRunId: string | undefined, run: string) =>
-  Boolean(settleRunId) && settleRunId!.split(/[:,]/).includes(run);
+function announceKey(key: string): string {
+  const full = `announce:${key}`;
+  if (full.length <= MAX_ANNOUNCE_KEY_LENGTH) return full;
+  const suffix = /(?::yield-\d+)?(?::pause)?(?::retry-\d+)?(?::wake)?$/u.exec(full)?.[0] ?? "";
+  const hash = createHash("sha256").update(full).digest("hex");
+  let end = Math.max(0, MAX_ANNOUNCE_KEY_LENGTH - hash.length - 1 - suffix.length);
+  const high = (c: number) => c >= 0xd800 && c <= 0xdbff;
+  const low = (c: number) => c >= 0xdc00 && c <= 0xdfff;
+  if (end > 0 && end < full.length && high(full.charCodeAt(end - 1)) && low(full.charCodeAt(end))) end -= 1;
+  return `${full.slice(0, end)}:${hash}${suffix}`;
+}
+
+/** The hand-off a settle run is checked against: the session, and the runs its yielding turn started. */
+export type SettleBatch = { sessionKey: string; runs: readonly string[] };
+
+/**
+ * True when a settle run's id is for a batch that includes `run`. The host builds the id as
+ * `announce:requester-settle:<agent>:<session>:<sorted batch runs>:yield-<n>[:pause][:retry-<n>]`
+ * (buildRequesterSettleWakeIdentity, subagent-requester-settle-identity-nWTNu5xx.mjs:25-43) and
+ * hashes it past 256 characters (announceKey). Either the id is exactly what the host builds from
+ * `batch.runs` (the runs the yielding turn started, hashed or not), or it is unhashed and its run
+ * list (only that segment, for `batch.sessionKey`) names `run`. A hashed id for any other set of
+ * runs never matches.
+ */
+export function settlesRun(settleRunId: string | undefined, run: string, batch: SettleBatch): boolean {
+  if (!settleRunId || !run || !settleRunId.startsWith(SETTLE_PREFIX) || settleRunId.length > MAX_ANNOUNCE_KEY_LENGTH) return false;
+  const agent = /^[^:,]+/.exec(settleRunId.slice(SETTLE_PREFIX.length))?.[0];
+  if (!agent) return false;
+  const suffix = /(?::yield-\d+)?(?::pause)?(?::retry-\d+)?$/u.exec(settleRunId)?.[0] ?? "";
+  const head = `${SETTLE_PREFIX}${agent}:${batch.sessionKey}:`;
+  if (batch.runs.includes(run)) {
+    const runs = [...new Set(batch.runs)].sort().join(",");
+    if (announceKey(`requester-settle:${agent}:${batch.sessionKey}:${runs}${suffix}`) === settleRunId) return true;
+  }
+  if (!settleRunId.startsWith(head) || settleRunId.length - suffix.length < head.length) return false;
+  const list = settleRunId.slice(head.length, settleRunId.length - suffix.length);
+  return !list.includes(":") && list.split(",").includes(run);
+}
 
 /** A human message, identified without keeping its text. */
 export type HumanRef = { hash: string; at?: string };
@@ -373,15 +423,16 @@ export type TurnShape =
    * A human turn that ended paused by sessions_yield, with or without interim text. `interim` holds
    * hashes of the assistant text it wrote (oldest first, at most MAX_INTERIM); that text is never archived.
    * `children`: session keys of the children its own `sessions_spawn` calls started; `sent`: the tasks
-   * its own `sessions_send` calls queued (together at most MAX_CHILDREN).
+   * its own `sessions_send` calls queued (together at most MAX_CHILDREN). `runs`, with `sent` only:
+   * the run ids of all of them, spawns included, the batch a hashed settle id is checked against.
    */
-  | { kind: "yielded"; human: HumanRef; interim?: string[]; children: string[]; sent?: SentTask[] }
+  | { kind: "yielded"; human: HumanRef; interim?: string[]; children: string[]; sent?: SentTask[]; runs?: string[] }
   /**
    * A run whose input is the host's subagent_settle wake, at message index `input`. `source` is the
    * wake's host-stamped `provenance.sourceSessionKey`: one child of the batch it settles.
    */
   | { kind: "settle"; input: number; source?: string; outcome: "reply"; reply: string }
-  | { kind: "settle"; input: number; source?: string; outcome: "yielded"; interim?: string[]; children: string[]; sent?: SentTask[] }
+  | { kind: "settle"; input: number; source?: string; outcome: "yielded"; interim?: string[]; children: string[]; sent?: SentTask[]; runs?: string[] }
   | { kind: "settle"; input: number; source?: string; outcome: "no-reply" | "silent-reply" }
   | { kind: "skip"; reason: "not-human" | "no-reply" | "silent-reply" | "no-user-text" | "steered" };
 
@@ -477,6 +528,7 @@ export function inspectTurn(messages: unknown[], { runEnds, cli = false }: { run
   const texts: string[] = [];
   const children: string[] = [];
   const sent: SentTask[] = [];
+  const runs: string[] = [];
   for (let at = messages.length - 1; at >= 0; at--) {
     const entry = messages[at] as Message;
     if (!entry || typeof entry !== "object") continue;
@@ -493,13 +545,15 @@ export function inspectTurn(messages: unknown[], { runEnds, cli = false }: { run
     if (target && children.length + sent.length < MAX_CHILDREN) {
       if ("child" in target && !children.includes(target.child)) children.push(target.child);
       if ("sent" in target && !sent.some((s) => s.key === target.sent.key && s.run === target.sent.run)) sent.push(target.sent);
+      const run = "sent" in target ? target.sent.run : target.run;
+      if (run && !runs.includes(run) && runs.length < MAX_CHILDREN) runs.push(run);
     }
     if (!isInput(entry)) continue;
     const i = cli ? (storedCopy(messages, at) ?? at) : at;
     const message = messages[i] as Message;
     const silent = SILENT_REPLY.test(reply);
     const interim = yielded && texts.length ? { interim: texts.slice(-MAX_INTERIM).reverse().map(textHash) } : {};
-    const bound = { children: children.reverse(), ...(sent.length ? { sent: sent.reverse() } : {}) };
+    const bound = { children: children.reverse(), ...(sent.length ? { sent: sent.reverse(), runs: runs.reverse() } : {}) };
     if (isSettleInput(message.provenance)) {
       const source = typeof message.provenance?.sourceSessionKey === "string" ? { source: message.provenance.sourceSessionKey } : {};
       if (yielded) return { kind: "settle", input: i, ...source, outcome: "yielded", ...interim, ...bound };

@@ -29,6 +29,27 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
   127.0.0.1 with and without a token (auto-recall, auto-capture, `memory_store`, `memory_recall`,
   memory capability search/get/health).
 
+### Fixed
+
+- **A chat.send client can no longer hide a steered message as a slash command.** A row counts as a
+  host command row only when its `command-input:` key has no `:user` suffix and the row carries no
+  provenance. chat.send stores the client's own key as `<key>:user` with `external_user`
+  provenance, so a client choosing `command-input:…` got its message skipped as a steering witness,
+  and the run could be archived as the owner's turn.
+- **The CLI steering rule applies only to runs positively recognized as CLI runs.** Before, any run
+  whose hook context lacked `sandboxed` got it, agentsapi included, which takes steered input mid-run.
+  A CLI run is now recognized by the hook prompt and the hook's own reply (`api: "responses"`) the
+  CLI runner ends its agent_end messages with. Any other run gets the full steering check, which
+  fails closed.
+- **A `sessions_send` hand-off pairs when the host hashed the settle run id.** The host hashes ids
+  over 256 characters. With long agent ids that happens at 3 hand-off runs in a Discord DM, or 2 in
+  a thread. Those replies were dropped as `pair-unbound`. The yielding turn now records the run ids
+  of its accepted spawns and sends. A hashed settle id must equal the id the host builds from
+  exactly those runs. An unhashed id is matched only on its run-list segment, no longer on any part
+  of the id.
+- A failed `dispatch_action` call (failure `status` in the wrapper's details) no longer binds a
+  hand-off through the wrapper's text.
+
 ## [2.0.0-alpha.3] - 2026-11-24
 
 First published release (2.0.0-alpha.1 and 2.0.0-alpha.2 were never published; their changes are
