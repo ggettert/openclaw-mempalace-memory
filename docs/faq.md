@@ -364,7 +364,8 @@ openclaw plugins update mempalace-memory
 OpenClaw keeps the release line you installed from (`@alpha` stays on alpha). Read the
 [CHANGELOG](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md) first:
 during the 2.0 prerelease, config keys may still change. Coming from 2.0.0-alpha.3 or earlier with
-a server that reads `X-Api-Key`? Set `authScheme: "x-api-key"` before you upgrade.
+a server that reads `X-Api-Key`? Set `authScheme: "x-api-key"` right after
+you upgrade (older versions reject the key, so it can't go in first).
 
 **Uninstall.**
 

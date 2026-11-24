@@ -1,6 +1,6 @@
 {
   "name": "@ggettert/openclaw-mempalace-memory",
-  "version": "2.0.0-alpha.3",
+  "version": "2.0.0-alpha.4",
   "description": "OpenClaw memory-slot plugin backed by a remote MemPalace server over HTTPS MCP: wing-scoped auto-recall and human-turn auto-capture.",
   "type": "module",
   "main": "./dist/index.js",
