@@ -6,7 +6,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
-import { ConfigError, canon, parseConfig, validApiKey } from "../dist/config.js";
+import { ConfigError, canon, isLoopbackHost, parseConfig, validApiKey } from "../dist/config.js";
 import { describeError } from "../dist/diagnostics.js";
 import { McpHttpClient } from "../dist/mcp-client.js";
 import { PROBE_MARGIN, agentScope, searchCandidates, selectHits } from "../dist/palace.js";
@@ -14,7 +14,8 @@ import { MIN_QUERY_WORDS, cleanUserText, neutralize, queryWords } from "../dist/
 
 const USAGE = `Usage: openclaw-mempalace-calibrate <questions.jsonl> [options]
 
-Reads MEMPALACE_URL and MEMPALACE_API_KEY from the environment. Read-only.
+Reads MEMPALACE_URL and MEMPALACE_API_KEY (optional for a loopback url) from the environment, and
+MEMPALACE_AUTH_SCHEME (bearer or x-api-key; default: --config authScheme, else bearer). Read-only.
 
 Each line of questions.jsonl is one question:
   {"query": "what did we decide about the deploy window?", "expect": ["drawer_decisions_..."]}
@@ -25,7 +26,7 @@ prefix) that auto-recall should inject. An empty list means nothing should be in
 
 Options:
   --config <file>     JSON plugin config (plugins.entries.mempalace-memory.config) for recallLimit,
-                      maxDistance, wings and isolation; url and apiKey in it are ignored
+                      maxDistance, wings, isolation and authScheme; url and apiKey in it are ignored
   --agent <id>        agent whose archive rooms are visible (default: main)
   --cutoffs <list>    comma-separated maxDistance values (default: 0.30,0.35,...,0.90)
   --timeout <ms>      search timeout (default: 15000)
@@ -263,7 +264,7 @@ export function toJson({ results, rows, recommended }, { cfg, agentId, show }) {
 }
 
 /** Plugin config from --config (url/apiKey ignored) with the palace URL from the environment. */
-export function loadConfig(path, url) {
+export function loadConfig(path, url, authScheme) {
   let raw = {};
   if (path) {
     try {
@@ -274,7 +275,7 @@ export function loadConfig(path, url) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new UsageError("--config must hold a JSON object");
   }
   const { url: _url, apiKey: _key, ...rest } = raw;
-  return parseConfig({ ...rest, url, apiKey: "unused" });
+  return parseConfig({ ...rest, ...(authScheme ? { authScheme } : {}), url, apiKey: "unused" });
 }
 
 export async function main(argv = process.argv.slice(2), env = process.env, out = console.log) {
@@ -284,15 +285,18 @@ export async function main(argv = process.argv.slice(2), env = process.env, out 
     return 0;
   }
   if (!env.MEMPALACE_URL) throw new UsageError("set MEMPALACE_URL (https://…/mcp) and MEMPALACE_API_KEY");
-  const apiKey = validApiKey(env.MEMPALACE_API_KEY, "MEMPALACE_API_KEY");
-  const cfg = loadConfig(opts.config, env.MEMPALACE_URL);
+  const cfg = loadConfig(opts.config, env.MEMPALACE_URL, env.MEMPALACE_AUTH_SCHEME);
+  // A loopback server may run without a token; anywhere else the key is required.
+  const apiKey = env.MEMPALACE_API_KEY === undefined && isLoopbackHost(new URL(cfg.url).hostname)
+    ? undefined
+    : validApiKey(env.MEMPALACE_API_KEY, "MEMPALACE_API_KEY");
   let questions;
   try {
     questions = parseQuestions(readFileSync(opts.file, "utf8"));
   } catch (error) {
     throw error instanceof UsageError ? error : new UsageError("cannot read the questions file");
   }
-  const client = new McpHttpClient({ url: cfg.url, apiKey: async () => apiKey });
+  const client = new McpHttpClient({ url: cfg.url, apiKey: apiKey === undefined ? undefined : async () => apiKey, authScheme: cfg.authScheme });
   try {
     const result = await calibrate({ client, cfg, agentId: opts.agent, questions, cutoffs: opts.cutoffs, timeoutMs: opts.timeoutMs });
     const ctx = { cfg, agentId: opts.agent, show: opts.show };

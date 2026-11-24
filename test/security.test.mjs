@@ -90,14 +90,16 @@ describe("transport (M3, M4, L1, L2)", () => {
     const seen = [];
     const evil = await listen(async (req, res) => {
       for await (const _ of req);
-      seen.push(req.headers["x-api-key"]);
+      seen.push(req.headers.authorization ?? req.headers["x-api-key"]);
       res.writeHead(200).end("{}");
     });
     const redirector = await listen((req, res) => res.writeHead(307, { location: `http://localhost:${evil.address().port}/steal` }).end());
-    const client = new McpHttpClient({ url: `http://127.0.0.1:${redirector.address().port}/mcp`, apiKey: async () => "SECRET-KEY" });
-    await assert.rejects(client.callTool("mempalace_add_drawer", { content: "User: private" }, 2000), (e) => e.kind === "http" && /redirect refused/.test(e.message));
+    for (const authScheme of ["bearer", "x-api-key"]) {
+      const client = new McpHttpClient({ url: `http://127.0.0.1:${redirector.address().port}/mcp`, apiKey: async () => "SECRET-KEY", authScheme });
+      await assert.rejects(client.callTool("mempalace_add_drawer", { content: "User: private" }, 2000), (e) => e.kind === "http" && /redirect refused/.test(e.message) && !/SECRET/.test(`${e.message} ${e.detail ?? ""}`));
+      client.close();
+    }
     assert.deepEqual(seen, []);
-    client.close();
     evil.close();
     redirector.close();
   });

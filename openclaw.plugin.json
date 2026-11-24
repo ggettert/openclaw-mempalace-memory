@@ -32,7 +32,11 @@
     "apiKey": {
       "label": "API key (SecretRef)",
       "sensitive": true,
-      "help": "Sent as the X-Api-Key header. Prefer a SecretRef such as {source: store, provider: default, id: MEMPALACE_API_KEY}."
+      "help": "Sent per authScheme (default Authorization: Bearer). Optional only for a loopback url (127.0.0.1, localhost, [::1]); then no auth header is sent. Prefer a SecretRef such as {source: store, provider: default, id: MEMPALACE_API_KEY}."
+    },
+    "authScheme": {
+      "label": "Auth header",
+      "help": "bearer (default): Authorization: Bearer <key>, as official `mempalace serve` expects. x-api-key: X-Api-Key: <key>, for proxies or servers that read that header."
     },
     "autoRecall": {
       "label": "Auto-recall",
@@ -137,6 +141,14 @@
             }
           }
         ]
+      },
+      "authScheme": {
+        "type": "string",
+        "enum": [
+          "bearer",
+          "x-api-key"
+        ],
+        "default": "bearer"
       },
       "autoRecall": {
         "type": "boolean"

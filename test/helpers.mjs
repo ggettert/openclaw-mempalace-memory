@@ -3,8 +3,13 @@ import http from "node:http";
 
 export const API_KEY = "test-key-123";
 
-/** Loopback MemPalace MCP mock: JSON responses, X-Api-Key auth, deterministic drawer ids. */
+/**
+ * Loopback MemPalace MCP mock: JSON responses, deterministic drawer ids. Auth like official
+ * `mempalace serve` (`Authorization: Bearer`) by default; `authScheme: "x-api-key"` checks
+ * `X-Api-Key` instead and `"none"` accepts any request (a tokenless loopback server).
+ */
 export async function startMockPalace(opts = {}) {
+  const authScheme = opts.authScheme ?? "bearer";
   const state = {
     requests: [],
     drawers: new Map(),
@@ -22,8 +27,19 @@ export async function startMockPalace(opts = {}) {
     let body = "";
     for await (const chunk of req) body += chunk;
     const msg = JSON.parse(body || "{}");
-    state.requests.push({ method: msg.method, tool: msg.params?.name, args: msg.params?.arguments, apiKey: req.headers["x-api-key"] });
-    if (req.headers["x-api-key"] !== API_KEY) {
+    const bearer = /^Bearer (.*)$/.exec(req.headers.authorization ?? "")?.[1];
+    state.requests.push({
+      method: msg.method,
+      tool: msg.params?.name,
+      args: msg.params?.arguments,
+      apiKey: authScheme === "x-api-key" ? req.headers["x-api-key"] : bearer,
+      authorization: req.headers.authorization,
+      xApiKey: req.headers["x-api-key"],
+      host: req.headers.host,
+      origin: req.headers.origin,
+    });
+    const key = authScheme === "x-api-key" ? req.headers["x-api-key"] : bearer;
+    if (authScheme !== "none" && key !== API_KEY) {
       res.writeHead(401).end();
       return;
     }

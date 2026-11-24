@@ -40,8 +40,8 @@ over new ones.
   a second input with no reply in between, and one after a reply that wasn't a run end the plugin saw
   in the session (it keeps only timestamps and hashes of recent run ends).
 - Recalled text is untrusted reference data, never instructions.
-- Never log or return message content, session keys, the palace URL or API keys (auth is the `X-Api-Key`
-  header). Status and counters carry agent ids, reason codes and error classes only.
+- Never log or return message content, session keys, the palace URL or API keys (auth is `Authorization: Bearer`
+  or `X-Api-Key`, per `authScheme`). Status and counters carry agent ids, reason codes and error classes only.
 - Skip paths must be counted in `diagnostics.ts`. Silent skips are a bug. The only uncounted exits are
   `autoRecall` / `autoCapture` being off, which the status header shows.
 - Errors reaching logs, status or the model carry an error class or a fixed message (`describeError`,

@@ -10,6 +10,25 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: the API key is now sent as `Authorization: Bearer <key>` by default**, which is what
+  official `mempalace serve` expects. 2.0.0-alpha.3 and earlier always sent `X-Api-Key`, which
+  official serve rejects with 401. If your server or proxy reads `X-Api-Key` (for example a palace
+  daemon behind Caddy), set `authScheme: "x-api-key"` before upgrading, or every palace call fails
+  as `auth`.
+
+### Added
+
+- `authScheme` config option: `"bearer"` (default) or `"x-api-key"`. The live smoke and calibration
+  scripts read it from `MEMPALACE_AUTH_SCHEME` (calibration also from `--config`).
+- `apiKey` is optional when `url` is loopback (`localhost`, `127.0.0.1`, `[::1]`), for a local
+  `mempalace serve` hub, which needs no token on a loopback bind. Without a key the plugin sends no auth
+  header. Any other host still requires `apiKey`; a config without one registers only the
+  placeholder service, as before. Verified end to end against MemPalace 3.12.0 `mempalace serve` on
+  127.0.0.1 with and without a token (auto-recall, auto-capture, `memory_store`, `memory_recall`,
+  memory capability search/get/health).
+
 ## [2.0.0-alpha.3] - 2026-11-24
 
 First published release (2.0.0-alpha.1 and 2.0.0-alpha.2 were never published; their changes are

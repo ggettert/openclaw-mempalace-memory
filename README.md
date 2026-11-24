@@ -49,8 +49,10 @@ OpenClaw's bundled `memory-lancedb`, so it behaves like a first-party memory plu
 ### 1. Requirements
 
 - OpenClaw **2026.11.5** or newer (see [Compatibility](#compatibility)).
-- A MemPalace server that serves MCP over streamable HTTP at an `https://…/mcp` URL and accepts an
-  API key in the `X-Api-Key` header. Version 3.11 or newer is recommended.
+- A MemPalace server that serves MCP over streamable HTTP at an `https://…/mcp` URL (or plain
+  `http` on loopback), such as official `mempalace serve` (Bearer token; a loopback bind needs none)
+  or a proxy that reads `X-Api-Key` (set `authScheme: "x-api-key"`). Version 3.11 or newer is
+  recommended; tested against 3.12.0.
 
 ### 2. Install
 
@@ -170,7 +172,8 @@ Keys live under `plugins.entries.mempalace-memory.config`. Unknown keys are reje
 | Key | Default | Description |
 | --- | --- | --- |
 | `url` | — (required) | MemPalace MCP endpoint, e.g. `https://palace.example.com/mcp`. Must be `https`; plain `http` is allowed only for `localhost`, `127.0.0.1` and `[::1]`. Must not contain credentials. |
-| `apiKey` | — (required) | SecretRef `{ source, provider, id }` (preferred; `source` is `env`, `file`, `exec` or `store`) or a literal string. Sent as the `X-Api-Key` header. Resolved lazily on first use and re-resolved after a 401/403, so rotating the secret doesn't need a restart. Must be one line of printable ASCII (surrounding whitespace is trimmed); a key with inner spaces, line breaks or control characters is rejected without being echoed. |
+| `apiKey` | — (required unless `url` is loopback) | SecretRef `{ source, provider, id }` (preferred; `source` is `env`, `file`, `exec` or `store`) or a literal string. Sent per `authScheme`. Optional only when `url` is `localhost`, `127.0.0.1` or `[::1]`; without it no auth header is sent. Resolved lazily on first use and re-resolved after a 401/403, so rotating the secret doesn't need a restart. Must be one line of printable ASCII (surrounding whitespace is trimmed); a key with inner spaces, line breaks or control characters is rejected without being echoed. |
+| `authScheme` | `"bearer"` | How `apiKey` is sent: `"bearer"` sends `Authorization: Bearer <key>` (official `mempalace serve`); `"x-api-key"` sends `X-Api-Key: <key>` (servers or proxies that read that header, as 2.0.0-alpha.3 and earlier always did). |
 | `autoRecall` | `true` | Prepend relevant memories to each eligible prompt. |
 | `autoCapture` | `true` | Archive the last user/assistant exchange after each eligible successful turn. |
 | `recallLimit` | `3` | Memories injected per prompt by auto-recall (1–10). The `memory_recall` tool has its own `limit` argument (default 5, max 10). |
@@ -631,8 +634,8 @@ Turning `autoRecall` or `autoCapture` off isn't counted per turn; the status hea
   writes live in a bounded
   in-memory queue (up to 32 pending writes, serialized per session, 3 attempts each), which is
   drained for up to 4 s on shutdown and is lost on a crash.
-- **The API key** is read from your SecretRef on first use and held in memory. It's sent only as
-  the `X-Api-Key` header to `url`, and never logged or echoed in error messages. The plugin never
+- **The API key** is read from your SecretRef on first use and held in memory. It's sent only to `url`,
+  in the header `authScheme` names, and never logged or echoed in error messages. The plugin never
   follows HTTP redirects (a 3xx answer is an error), so the key and your conversation can't be
   forwarded to another host. Responses larger than 4 MB are rejected.
 - **Errors.** Logs and tool results carry an error class (`timeout`, `http`, `auth`, …) or a fixed

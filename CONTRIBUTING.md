@@ -62,8 +62,10 @@ The plugin is deliberately small (about 1,200 source lines) and modeled on OpenC
 - Test runner: Node's built-in [`node:test`](https://nodejs.org/api/test.html) (`npm test`).
 - Tests import the built `dist/` output; `npm test` builds first.
 - Network I/O goes to a loopback mock MemPalace MCP server (`test/helpers.mjs`) that enforces
-  `X-Api-Key` auth exactly like the real server. Do not loosen the mock to accept other auth
-  schemes; an earlier version shipped an auth bug that a permissive mock hid.
+  auth exactly like the real server: `Authorization: Bearer` by default (official `mempalace serve`),
+  `X-Api-Key` with `authScheme: "x-api-key"`, none only for a tokenless loopback server. Do not
+  loosen the mock to accept other auth schemes; an earlier version shipped an auth bug that a
+  permissive mock hid.
 - No real network in unit tests.
 
 > Do not hardcode the test count in user-facing docs. Reference the CI badge or "full suite passes" instead.
@@ -76,6 +78,10 @@ These need a real MemPalace server and are never run in CI:
 MEMPALACE_URL=https://palace.example.com/mcp MEMPALACE_API_KEY=… npm run smoke:live           # read-only
 MEMPALACE_URL=https://palace.example.com/mcp MEMPALACE_API_KEY=… node scripts/live-smoke.mjs --write
 ```
+
+The scripts send `Authorization: Bearer` (official `mempalace serve`); set `MEMPALACE_AUTH_SCHEME=x-api-key`
+for a server that reads `X-Api-Key`. Against a tokenless loopback `mempalace serve`, leave
+`MEMPALACE_API_KEY` unset (`MEMPALACE_URL=http://127.0.0.1:8765/mcp`).
 
 `--write` writes only to the scratch wing `openclaw_plugin_test` and deletes what it wrote.
 `node scripts/live-smoke.mjs --check` needs no palace or network: it only checks that the

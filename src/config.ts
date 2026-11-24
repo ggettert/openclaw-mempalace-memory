@@ -2,6 +2,9 @@ import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
 
 export type SecretRefInput = { source: "env" | "file" | "exec" | "store"; provider: string; id: string };
 export type LogLevel = "debug" | "info" | "warn" | "error";
+/** How the API key is sent: `Authorization: Bearer <key>` (official `mempalace serve`) or `X-Api-Key: <key>`. */
+export type AuthScheme = "bearer" | "x-api-key";
+export const AUTH_SCHEMES: readonly AuthScheme[] = ["bearer", "x-api-key"];
 
 /** Opt-in for a shared conversation (group, channel, thread or another sender's DM). */
 export type ConversationRule = {
@@ -18,7 +21,9 @@ export type ConversationRule = {
 
 export type PalaceConfig = {
   url: string;
-  apiKey: string | SecretRefInput;
+  /** Absent only for a loopback url: then no auth header is sent. */
+  apiKey?: string | SecretRefInput;
+  authScheme: AuthScheme;
   autoRecall: boolean;
   autoCapture: boolean;
   recallLimit: number;
@@ -46,6 +51,7 @@ export type PalaceConfig = {
 };
 
 export const DEFAULTS = {
+  authScheme: "bearer" as AuthScheme,
   autoRecall: true,
   autoCapture: true,
   recallLimit: 3,
@@ -63,7 +69,7 @@ export const DEFAULTS = {
 };
 
 const KEYS = new Set([
-  "url", "apiKey", "autoRecall", "autoCapture", "recallLimit", "recallTimeoutMs", "getTimeoutMs", "maxDistance",
+  "url", "apiKey", "authScheme", "autoRecall", "autoCapture", "recallLimit", "recallTimeoutMs", "getTimeoutMs", "maxDistance",
   "recallWings", "excludeWings", "archiveWing", "archiveRoom", "agentRooms", "conversations", "shareArchiveAcrossAgents",
   "recallSharedInPrivate", "trustSettleAudience", "logLevel",
 ]);
@@ -290,9 +296,14 @@ export function archiveAllowed(scope: ArchiveScope | undefined, wing: string, ro
   return scope.rooms.has(r) || r.startsWith(scope.notesPrefix);
 }
 
+/** Hosts a MemPalace server on this machine listens on; the only ones where apiKey may be omitted. */
+export function isLoopbackHost(hostname: string): boolean {
+  return ["127.0.0.1", "localhost", "[::1]"].includes(hostname.toLowerCase());
+}
+
 /** Validates plugin config; throws ConfigError with a message that never contains the API key. */
 export function parseConfig(input: unknown): PalaceConfig {
-  if (!isRecord(input)) throw new ConfigError("config is missing; set url and apiKey");
+  if (!isRecord(input)) throw new ConfigError("config is missing; set url (and apiKey unless the url is loopback)");
   for (const key of Object.keys(input)) {
     if (!KEYS.has(key)) throw new ConfigError(`unknown config key ${JSON.stringify(key)}`);
   }
@@ -302,25 +313,32 @@ export function parseConfig(input: unknown): PalaceConfig {
   } catch {
     throw new ConfigError("url must be an absolute https URL");
   }
-  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  const loopback = isLoopbackHost(url.hostname);
   if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
     throw new ConfigError("url must use https (plain http is allowed only for loopback)");
   }
   if (url.username || url.password) throw new ConfigError("url must not embed credentials");
   const apiKey = input.apiKey;
-  if (!isSecretRef(apiKey)) {
+  // A loopback server (`mempalace serve` on 127.0.0.1) needs no token unless it was given one.
+  if (apiKey === undefined && !loopback) {
+    throw new ConfigError("apiKey is required unless the url is loopback (127.0.0.1, localhost or [::1])");
+  }
+  if (apiKey !== undefined && !isSecretRef(apiKey)) {
     if (!(typeof apiKey === "string" && apiKey.trim())) {
       throw new ConfigError("apiKey must be a SecretRef {source, provider, id} or a non-empty string");
     }
     validApiKey(apiKey);
   }
+  const authScheme = input.authScheme === undefined ? DEFAULTS.authScheme : input.authScheme;
+  if (!AUTH_SCHEMES.includes(authScheme as AuthScheme)) throw new ConfigError("authScheme must be bearer or x-api-key");
   const logLevel = input.logLevel ?? DEFAULTS.logLevel;
   if (!["debug", "info", "warn", "error"].includes(logLevel as string)) {
     throw new ConfigError("logLevel must be debug, info, warn or error");
   }
   return {
     url: url.toString(),
-    apiKey: apiKey as PalaceConfig["apiKey"],
+    ...(apiKey !== undefined ? { apiKey: apiKey as PalaceConfig["apiKey"] } : {}),
+    authScheme: authScheme as AuthScheme,
     autoRecall: bool(input, "autoRecall", DEFAULTS.autoRecall),
     autoCapture: bool(input, "autoCapture", DEFAULTS.autoCapture),
     recallLimit: num(input, "recallLimit", DEFAULTS.recallLimit, 1, 10),
