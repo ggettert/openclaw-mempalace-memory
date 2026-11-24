@@ -13,6 +13,10 @@ Package: `@ggettert/openclaw-mempalace-memory` · Plugin id: `mempalace-memory`
 
 > **Status: 2.0 prerelease (`2.0.0-alpha.x`).** Config keys may still change before 2.0.0. See
 > [CHANGELOG.md](./CHANGELOG.md).
+>
+> Verified live (OpenClaw 2026.11.5, embedded-runtime agents): recall, capture, delegated-turn pairing
+> (beta), `/mempalace_status`. Not yet verified live: Claude CLI-backed agents (need OpenClaw
+> 2026.11.10), shared-conversation rules.
 
 ---
 
@@ -58,7 +62,7 @@ openclaw plugins install npm:@ggettert/openclaw-mempalace-memory@alpha
 ```
 
 While only prereleases exist, pass the `@alpha` tag or an exact version
-(`@2.0.0-alpha.1`); OpenClaw won't install a prerelease from an unversioned npm spec. After a
+(`@2.0.0-alpha.2`); OpenClaw won't install a prerelease from an unversioned npm spec. After a
 stable release, `openclaw plugins install @ggettert/openclaw-mempalace-memory` is enough. An
 `npm:` install asks for confirmation because npm isn't a trusted source by default; in scripts,
 review the package and pass `--force`.
@@ -518,7 +522,7 @@ counted.
 It doesn't contact the palace; it reports what the plugin has seen since it loaded:
 
 ```text
-mempalace-memory 2.0.0-alpha.1 (auto-recall on, auto-capture on)
+mempalace-memory 2.0.0-alpha.2 (auto-recall on, auto-capture on)
 palace: last connect ok at 2026-11-23T18:00:01.112Z; last ok 2026-11-23T18:20:44.090Z; last error timeout at 2026-11-23T18:05:12.400Z
 agent wren: memory enabled
   recall: 41 injected, 9 no hits, last 2026-11-23T18:20:43.871Z; skipped: back-off 2, conversation-not-allowed 5, short-query 14, timeout 1
@@ -562,7 +566,7 @@ command is absent.
 | `no-reply` | Capture only: the run wrote no assistant text, for example it only called tools, or a `sessions_yield` didn't pause it. |
 | `silent-reply` | Capture only: the reply was a silent sentinel (`NO_REPLY`, `HEARTBEAT_OK`). |
 | `no-user-text` | Capture only: the human message has no text (for example, image only). |
-| `yielded` | Capture only, not a loss: the turn handed off with `sessions_yield` and its answer will come from the settle run (see [Delegated turns](#delegated-turns)). `paired` counts the captures that followed. |
+| `yielded` | Capture only, not a loss: the turn handed off with `sessions_yield` and its answer will come from the settle run (see [Delegated turns](#delegated-turns-beta)). `paired` counts the captures that followed. |
 | `pair-missing`, `pair-stale`, `pair-expired`, `pair-ambiguous`, `pair-audience`, `pair-hops` | Capture only: a settle reply that couldn't be paired with its human message. There was no pending hand-off (plugin reload, or a newer human message superseded it), a different session incarnation, more than 6 h, other input or assistant text in between, a different audience kind, or more than 8 chained hand-offs. |
 
 Turning `autoRecall` or `autoCapture` off isn't counted per turn; the status header shows it.
@@ -580,7 +584,7 @@ Turning `autoRecall` or `autoCapture` off isn't counted per turn; the status hea
     and timestamp
   - the human message (up to 4,000 characters)
   - the assistant's reply (up to 4,000 characters). For a delegated turn this is the reply from the
-    settle run, and the header adds `via=settle` (see [Delegated turns](#delegated-turns)).
+    settle run, and the header adds `via=settle` (see [Delegated turns](#delegated-turns-beta)).
 
   Recall blocks and media placeholders are removed from the message first. A
   `[openclaw conversation]` marker inside the text is rewritten to `(openclaw conversation)`, so
@@ -609,7 +613,11 @@ Turning `autoRecall` or `autoCapture` off isn't counted per turn; the status hea
   message, never text from the palace's response. Server error details appear only at
   `logLevel: "debug"`, truncated to one line.
 
-### Delegated turns
+### Delegated turns (beta)
+
+Pairing is verified live on one embedded-runtime setup. Each new host behaviour has needed a fix so
+far; if a delegated turn isn't archived, `/mempalace_status` names the `pair-*` reason. Please report
+it.
 
 An agent that delegates calls `sessions_spawn`, then `sessions_yield` with a short acknowledgment,
 sometimes after writing a line of interim text ("let me check…"). The real answer arrives later in a host continuation (a
