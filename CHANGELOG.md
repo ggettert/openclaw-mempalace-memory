@@ -10,7 +10,16 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 
 ## [Unreleased]
 
-Fixes from the pre-public delta review of 2.0.0-alpha.2.
+## [2.0.0-alpha.3] - 2026-11-24
+
+First published release (2.0.0-alpha.1 and 2.0.0-alpha.2 were never published; their changes are
+listed below). This release adds the fixes from the pre-public delta review of 2.0.0-alpha.2 and
+live-shape fixes for delegated turns.
+
+Verified live on OpenClaw 2026.11.5 with embedded-runtime agents: auto-recall, auto-capture,
+delegated-turn pairing (beta) in owner DMs with `trustSettleAudience: true`, skip diagnostics and
+`/mempalace_status`. Not yet verified live: Claude CLI-backed agents (need OpenClaw 2026.11.10),
+shared-conversation rules, install from npm/ClawHub.
 
 ### Security
 
@@ -105,7 +114,7 @@ Fixes from the pre-public delta review of 2.0.0-alpha.2.
 
 ## [2.0.0-alpha.2] - 2026-11-24
 
-First published release (2.0.0-alpha.1 was never published; its changes are listed below it).
+Not published. Its changes first ship in 2.0.0-alpha.3.
 
 Verified live on OpenClaw 2026.11.5 with embedded-runtime agents: auto-recall, auto-capture, delegated-turn
 pairing (beta), skip diagnostics and `/mempalace_status`, agent isolation settings. Not yet verified live:
@@ -341,6 +350,7 @@ Not published. Its changes first ship in 2.0.0-alpha.2.
 - Public release setup: MIT license, `package-lock.json`, CI with version-sync and
   package-contents checks, and release, npm (trusted publishing) and ClawHub workflows.
 
-[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0-alpha.2...HEAD
-[2.0.0-alpha.2]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-alpha.2
+[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0-alpha.3...HEAD
+[2.0.0-alpha.3]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-alpha.3
+[2.0.0-alpha.2]: https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md#200-alpha2---2026-11-24
 [2.0.0-alpha.1]: https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md#200-alpha1---2026-11-23

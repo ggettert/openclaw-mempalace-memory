@@ -14,12 +14,10 @@ Package: `@ggettert/openclaw-mempalace-memory` · Plugin id: `mempalace-memory`
 > **Status: 2.0 prerelease (`2.0.0-alpha.x`).** Config keys may still change before 2.0.0. See
 > [CHANGELOG.md](./CHANGELOG.md).
 >
-> Verified live (OpenClaw 2026.11.5, embedded-runtime agents): recall, capture, `/mempalace_status`.
-> Delegated-turn pairing (beta) in owner DMs was verified live in 2.0.0-alpha.2, before it was bound
-> to each hand-off's own children and made opt-in. On 2026.11.5 it now pairs owner DMs only with
-> `trustSettleAudience: true` (off by default; see [Delegated turns](#delegated-turns-beta)), and that
-> build is not yet verified live. Not yet verified live: Claude CLI-backed agents (need OpenClaw
-> 2026.11.10), shared-conversation rules.
+> Verified live (OpenClaw 2026.11.5, embedded-runtime agents): recall, capture, `/mempalace_status`,
+> and delegated-turn pairing (beta) in owner DMs with `trustSettleAudience: true` (off by default;
+> see [Delegated turns](#delegated-turns-beta)). Not yet verified live: Claude CLI-backed agents (need
+> OpenClaw 2026.11.10), shared-conversation rules.
 
 ---
 
@@ -65,7 +63,7 @@ openclaw plugins install npm:@ggettert/openclaw-mempalace-memory@alpha
 ```
 
 While only prereleases exist, pass the `@alpha` tag or an exact version
-(`@2.0.0-alpha.2`); OpenClaw won't install a prerelease from an unversioned npm spec. After a
+(`@2.0.0-alpha.3`); OpenClaw won't install a prerelease from an unversioned npm spec. After a
 stable release, `openclaw plugins install @ggettert/openclaw-mempalace-memory` is enough. An
 `npm:` install asks for confirmation because npm isn't a trusted source by default; in scripts,
 review the package and pass `--force`.
@@ -542,7 +540,7 @@ counted.
 It doesn't contact the palace; it reports what the plugin has seen since it loaded:
 
 ```text
-mempalace-memory 2.0.0-alpha.2 (auto-recall on, auto-capture on)
+mempalace-memory 2.0.0-alpha.3 (auto-recall on, auto-capture on)
 palace: last connect ok at 2026-11-23T18:00:01.112Z; last ok 2026-11-23T18:20:44.090Z; last error timeout at 2026-11-23T18:05:12.400Z
 agent wren: memory enabled
   recall: 41 injected, 9 no hits, last 2026-11-23T18:20:43.871Z; skipped: back-off 2, conversation-not-allowed 5, short-query 14, timeout 1
