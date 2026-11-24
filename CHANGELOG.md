@@ -58,6 +58,33 @@ Fixes from the pre-public delta review of 2.0.0-alpha.2.
 
 ### Fixed
 
+- **Hand-offs through `sessions_send` bind to their settle run** (live `yield-unbound`). An agent
+  that hands a task to a helper session it already has (`sessions_send`, then `sessions_yield`) was
+  never bound, because only `sessions_spawn` results counted, so its settle reply was never archived.
+  The host's settle wake names that session as `provenance.sourceSessionKey` (the target becomes the
+  run's `childSessionKey`). Now an accepted `sessions_send` result binds its agent-qualified
+  `sessionKey` together with its `runId`. A settle pairs with it only when its run id lists that run:
+  one helper session can take several hand-offs' tasks, so the session alone would let an older
+  hand-off's answer pair with a newer message.
+- **Hand-off results are read in every shape the host writes.** That covers direct `toolResult`
+  rows, the `dispatch_action` wrapper (`details`/text `{ tool: { id: "openclaw:core:<name>", name,
+  source: "openclaw" }, result: { content, details } }`, OpenClaw's own core tools only), the
+  nested-tool entry agent_end appends (`details.result`) and its chat-history form (`[toolCall,
+  toolResult]` parts). A result's payload comes from `details` when that carries the `status`,
+  otherwise from its JSON text (the host keeps only `{ sessionKey }` in a nested `sessions_send`
+  result's details). Failed and non-accepted results, and assistant text, never bind.
+- **CLI-backed turns are no longer counted as `steered`** (live false positive). The CLI runner's
+  agent_end is the stored transcript, which already holds the run's own message, plus that message
+  again as a bare prompt with recall and runtime context around it. The stored copy read as a second
+  human message. On CLI runs, a stored user row right before the prompt whose text the prompt
+  contains is now taken as the run's input. That input carries the host's provenance and no added
+  context, and the archived `User:` text comes from it. Any assistant row before the input ends the
+  previous run (CLI runs take no input mid-run, and the hook's reply never matches the stored one).
+  A second stored human message with no reply in between still counts as `steered`.
+- **Host rows never count as human messages.** Runtime-context rows (`runtimeContext` /
+  `runtimeContextCarrier`) and slash commands the command system answered (`idempotencyKey:
+  "command-input:…"`) are no longer taken as a run's input, a steered message, or a message between
+  a hand-off and its settle. Previously the next turn after `/mempalace_status` read as steered.
 - Auto-recall's distance probe can no longer push in-range hits out of the server's top results.
   While probing, each search asks for 8 more results. A search that comes back full with fewer
   in-range hits than its normal limit is repeated without the probe margin. Auto-recall now returns

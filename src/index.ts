@@ -32,6 +32,7 @@ import {
   type Provenance,
   type RecallHit,
   type RunInput,
+  type SentTask,
   MIN_QUERY_WORDS,
   MAX_INTERIM,
   MAX_RUN_ENDS,
@@ -47,6 +48,7 @@ import {
   redactSecrets,
   runEnd,
   runOrigin,
+  settlesRun,
   sharedOrigin,
 } from "./policy.js";
 import { PROVIDER_ID, createProviderRuntime } from "./provider-runtime.js";
@@ -591,9 +593,11 @@ function registerPlugin(api: OpenClawPluginApi): void {
   // host answers later in a settle run (`announce:requester-settle:…`) on the same session, whose
   // input is the host's wake, not the human message. Remember the yielding turn per session (a hash
   // of the human message, never its text) with the child sessions its own sessions_spawn calls
-  // started, and pair it only with a settle run whose wake names one of those children
-  // (`provenance.sourceSessionKey`). Only the newest hand-off per session is kept: a newer human turn
-  // supersedes it, so an older cohort's settle never pairs with a newer message. Interim text a
+  // started and the tasks its own sessions_send calls queued, and pair it only with a settle run
+  // whose wake names one of those children (`provenance.sourceSessionKey`), or a sent-to session
+  // when the settle's run id lists that task's run (one session can take several hand-offs' tasks).
+  // Only the newest hand-off per session is kept: a newer human turn supersedes it, so an older
+  // cohort's settle never pairs with a newer message. Interim text a
   // yielding run wrote is never archived; its hashes let pairing tell it from unrelated assistant
   // text. Embedded runtime only: pairing needs the host's message-level provenance. Each run is
   // checked against its own host-minted audience.
@@ -606,6 +610,8 @@ function registerPlugin(api: OpenClawPluginApi): void {
     human: HumanRef;
     /** Child session keys the latest yielding run of the chain spawned, at most MAX_CHILDREN. */
     children: string[];
+    /** Tasks the latest yielding run of the chain sent to existing sessions (sessions_send). */
+    sent: SentTask[];
     /** Hashes of the chain's interim assistant text (textHash), at most MAX_INTERIM. */
     interim: string[];
     createdAt: number;
@@ -674,7 +680,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       const sessionKey = ctx.sessionKey!;
       const seen = input?.sessionKey === ctx.sessionKey ? input : undefined;
       const seenLive = live !== undefined && live.audience === ctx.memoryAudience && live.sessionKey === ctx.sessionKey;
-      const shape = inspectTurn(event.messages, { runEnds: priorEnds });
+      const shape = inspectTurn(event.messages, { runEnds: priorEnds, cli: !stampsMessageProvenance(ctx) });
 
       if (shape.kind === "settle") {
         // The wake's provenance and the run id only select this path; nothing here grants access.
@@ -691,7 +697,9 @@ function registerPlugin(api: OpenClawPluginApi): void {
         if (!ctx.sessionId || pending.sessionId !== ctx.sessionId || pending.agentId !== agentId) return drop("pair-stale");
         // The settle must be for this hand-off's own children: another hand-off's settle (an older
         // cohort, another sender's under dmScope "main") is skipped and leaves this one pending.
-        if (!shape.source || !pending.children.includes(shape.source) || !YIELD_SETTLE_RUN.test(runId ?? "")) {
+        const source = shape.source;
+        const bound = source !== undefined && (pending.children.includes(source) || pending.sent.some((task) => task.key === source && settlesRun(runId, task.run)));
+        if (!bound || !YIELD_SETTLE_RUN.test(runId ?? "")) {
           return diag.skip("capture", agentId, "pair-unbound");
         }
         // Every settle run, chained or final, passes the audience check before it changes the record.
@@ -718,10 +726,11 @@ function registerPlugin(api: OpenClawPluginApi): void {
         if (access.audience !== pending.audience || access.rule?.match !== pending.ruleMatch) return drop("pair-audience");
         if (shape.outcome === "yielded") {
           // Chained hand-off: the settle run yielded again; its own settle carries the reply and must
-          // come from the children this run spawned.
+          // come from the children this run spawned or the tasks it sent.
           if (++pending.hops > MAX_YIELD_HOPS) return drop("pair-hops");
-          if (shape.children.length === 0) return drop("yield-unbound");
+          if (shape.children.length === 0 && !shape.sent?.length) return drop("yield-unbound");
           pending.children = shape.children;
+          pending.sent = shape.sent ?? [];
           pending.interim = [...pending.interim, ...(shape.interim ?? [])].slice(0, MAX_INTERIM);
           return diag.skip("capture", agentId, "yielded");
         }
@@ -758,8 +767,8 @@ function registerPlugin(api: OpenClawPluginApi): void {
       if (shape.kind === "yielded") {
         // Pairing needs the settle input's message-level provenance (embedded runtime only).
         if (!stampsMessageProvenance(ctx)) return diag.skip("capture", agentId, "no-reply");
-        // Without a child to bind to (spawned some other way), no settle could be told apart.
-        if (shape.children.length === 0) return diag.skip("capture", agentId, "yield-unbound");
+        // Without a child or sent task to bind to (delegated some other way), no settle could be told apart.
+        if (shape.children.length === 0 && !shape.sent?.length) return diag.skip("capture", agentId, "yield-unbound");
         pendingYields.set(sessionKey, {
           sessionId: ctx.sessionId,
           agentId,
@@ -768,6 +777,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
           yieldRunId: runId,
           human: shape.human,
           children: shape.children,
+          sent: shape.sent ?? [],
           interim: shape.interim ?? [],
           createdAt: Date.now(),
           hops: 0,

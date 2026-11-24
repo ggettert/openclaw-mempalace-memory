@@ -1,0 +1,490 @@
+{
+  "description": "Embedded runner hand-off: sessions_spawn through dispatch_action, then a direct sessions_yield; the host's settle run answers. agent_end messages as the host builds them.",
+  "observed": "agent:wren discord direct, 2026-11-23 21:42 UTC, OpenClaw 2026.11.5",
+  "sessionKey": "agent:wren:discord:direct:100000000000000001",
+  "child": "agent:codex:subagent:00000000-0000-4000-8000-00000000c101",
+  "childRun": "00000000-0000-4000-8000-00000000a101",
+  "yield": {
+    "runId": "00000000-0000-4000-8000-00000000f101",
+    "messages": [
+      {
+        "role": "user",
+        "content": "<owner message 1>",
+        "timestamp": 1795470100000,
+        "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000570",
+        "__openclaw": {
+          "senderIsOwner": true,
+          "senderId": "100000000000000001",
+          "senderName": "Owner",
+          "senderUsername": "owner_0001",
+          "senderIdentity": {
+            "type": "observation",
+            "id": "100000000000000001",
+            "pluginId": "discord",
+            "accountId": "default",
+            "senderKind": "unknown"
+          },
+          "transport": {
+            "channel": "discord",
+            "conversationRef": "conv_00000000000000000000000000000001",
+            "messageId": "200000000000000001"
+          },
+          "id": "00000000-0000-4000-8000-0000000001570",
+          "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000570",
+          "recordTimestampMs": 1795470100700,
+          "transcriptPosition": {
+            "source": "transcript-source-0001",
+            "rawSeq": 570
+          },
+          "seq": 570
+        }
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "<assistant reply 1>"
+          }
+        ],
+        "api": "openai-chatgpt-responses",
+        "provider": "openai",
+        "model": "model-0001",
+        "stopReason": "stop",
+        "timestamp": 1795470108000,
+        "__openclaw": {
+          "runId": "00000000-0000-4000-8000-00000000f100"
+        }
+      },
+      {
+        "role": "user",
+        "content": "<owner message 2: resolve the conflict>",
+        "timestamp": 1795470194000,
+        "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000578",
+        "__openclaw": {
+          "senderIsOwner": true,
+          "senderId": "100000000000000001",
+          "senderName": "Owner",
+          "senderUsername": "owner_0001",
+          "senderIdentity": {
+            "type": "observation",
+            "id": "100000000000000001",
+            "pluginId": "discord",
+            "accountId": "default",
+            "senderKind": "unknown"
+          },
+          "transport": {
+            "channel": "discord",
+            "conversationRef": "conv_00000000000000000000000000000001",
+            "messageId": "200000000000000002"
+          },
+          "id": "00000000-0000-4000-8000-0000000001578",
+          "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000578",
+          "recordTimestampMs": 1795470194700,
+          "transcriptPosition": {
+            "source": "transcript-source-0001",
+            "rawSeq": 578
+          },
+          "seq": 578
+        }
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "toolCall",
+            "id": "call_0101|fc_0101",
+            "name": "dispatch_action",
+            "arguments": {
+              "id": "sessions_spawn",
+              "args": {
+                "agentId": "codex",
+                "label": "<label>",
+                "task": "<task for the helper>",
+                "cleanup": "keep",
+                "completionTarget": "parent"
+              }
+            }
+          }
+        ],
+        "api": "openai-chatgpt-responses",
+        "provider": "openai",
+        "model": "model-0001",
+        "stopReason": "toolUse",
+        "timestamp": 1795470194100,
+        "__openclaw": {
+          "runId": "00000000-0000-4000-8000-00000000f101"
+        }
+      },
+      {
+        "role": "toolResult",
+        "toolCallId": "call_0101|fc_0101",
+        "toolName": "dispatch_action",
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"tool\":{\"id\":\"openclaw:core:sessions_spawn\",\"name\":\"sessions_spawn\",\"source\":\"openclaw\"},\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"status\\\": \\\"accepted\\\",\\n  \\\"childSessionKey\\\": \\\"agent:codex:subagent:00000000-0000-4000-8000-00000000c101\\\",\\n  \\\"label\\\": \\\"<label>\\\",\\n  \\\"runId\\\": \\\"00000000-0000-4000-8000-00000000a101\\\",\\n  \\\"mode\\\": \\\"run\\\",\\n  \\\"expectsCompletionMessage\\\": true,\\n  \\\"completionTarget\\\": \\\"parent\\\",\\n  \\\"context\\\": \\\"isolated\\\",\\n  \\\"note\\\": \\\"<host note>\\\",\\n  \\\"resolvedModel\\\": \\\"provider-0001/model-0002\\\",\\n  \\\"resolvedProvider\\\": \\\"provider-0001\\\",\\n  \\\"modelApplied\\\": true\\n}\"}]}}"
+          }
+        ],
+        "details": {
+          "tool": {
+            "id": "openclaw:core:sessions_spawn",
+            "name": "sessions_spawn",
+            "source": "openclaw"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"status\": \"accepted\",\n  \"childSessionKey\": \"agent:codex:subagent:00000000-0000-4000-8000-00000000c101\",\n  \"label\": \"<label>\",\n  \"runId\": \"00000000-0000-4000-8000-00000000a101\",\n  \"mode\": \"run\",\n  \"expectsCompletionMessage\": true,\n  \"completionTarget\": \"parent\",\n  \"context\": \"isolated\",\n  \"note\": \"<host note>\",\n  \"resolvedModel\": \"provider-0001/model-0002\",\n  \"resolvedProvider\": \"provider-0001\",\n  \"modelApplied\": true\n}"
+              }
+            ]
+          }
+        },
+        "isError": false,
+        "timestamp": 1795470202900,
+        "__openclaw": {
+          "runId": "00000000-0000-4000-8000-00000000f101"
+        }
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "toolCall",
+            "id": "call_0102|fc_0102",
+            "name": "sessions_yield",
+            "arguments": {
+              "acknowledgment": "<yield acknowledgment>"
+            }
+          }
+        ],
+        "api": "openai-chatgpt-responses",
+        "provider": "openai",
+        "model": "model-0001",
+        "stopReason": "toolUse",
+        "timestamp": 1795470203200,
+        "__openclaw": {
+          "runId": "00000000-0000-4000-8000-00000000f101"
+        }
+      },
+      {
+        "role": "toolResult",
+        "toolCallId": "call_0102|fc_0102",
+        "toolName": "sessions_yield",
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"status\": \"yielded\",\n  \"acknowledgment\": \"<yield acknowledgment>\"\n}"
+          }
+        ],
+        "details": {
+          "status": "yielded",
+          "acknowledgment": "<yield acknowledgment>"
+        },
+        "isError": false,
+        "timestamp": 1795470207900,
+        "__openclaw": {
+          "runId": "00000000-0000-4000-8000-00000000f101"
+        }
+      },
+      {
+        "role": "custom",
+        "customType": "openclaw.nested-tool.v1",
+        "display": true,
+        "excludeFromContext": true,
+        "content": "{\"scopeId\":\"scope-0101\",\"toolCallId\":\"tool_call:call_0101_fc_0101:sessions_spawn:3\",\"toolName\":\"sessions_spawn\",\"isError\":false}",
+        "details": {
+          "runId": "00000000-0000-4000-8000-00000000f101",
+          "scopeId": "scope-0101",
+          "afterEntryId": "entry-0101",
+          "startOrder": 2,
+          "parentToolCallId": "call_0101|fc_0101",
+          "toolCallId": "tool_call:call_0101_fc_0101:sessions_spawn:3",
+          "toolName": "sessions_spawn",
+          "input": {
+            "agentId": "codex",
+            "label": "<label>",
+            "task": "<task for the helper>",
+            "cleanup": "keep",
+            "completionTarget": "parent"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"status\": \"accepted\",\n  \"childSessionKey\": \"agent:codex:subagent:00000000-0000-4000-8000-00000000c101\",\n  \"label\": \"<label>\",\n  \"runId\": \"00000000-0000-4000-8000-00000000a101\",\n  \"mode\": \"run\",\n  \"expectsCompletionMessage\": true,\n  \"completionTarget\": \"parent\",\n  \"context\": \"isolated\",\n  \"note\": \"<host note>\",\n  \"resolvedModel\": \"provider-0001/model-0002\",\n  \"resolvedProvider\": \"provider-0001\",\n  \"modelApplied\": true\n}"
+              }
+            ]
+          },
+          "isError": false,
+          "startedAt": 1795470202500,
+          "timestamp": 1795470202510
+        },
+        "timestamp": 1795470202500
+      }
+    ]
+  },
+  "settle": {
+    "runId": "announce:requester-settle:wren:agent:wren:discord:direct:100000000000000001:00000000-0000-4000-8000-00000000a101:yield-1",
+    "inputProvenance": {
+      "kind": "inter_session",
+      "sourceSessionKey": "agent:codex:subagent:00000000-0000-4000-8000-00000000c101",
+      "sourceChannel": "internal",
+      "sourceTool": "subagent_settle"
+    },
+    "messages": [
+      {
+        "role": "user",
+        "content": "<owner message 1>",
+        "timestamp": 1795470100000,
+        "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000570",
+        "__openclaw": {
+          "senderIsOwner": true,
+          "senderId": "100000000000000001",
+          "senderName": "Owner",
+          "senderUsername": "owner_0001",
+          "senderIdentity": {
+            "type": "observation",
+            "id": "100000000000000001",
+            "pluginId": "discord",
+            "accountId": "default",
+            "senderKind": "unknown"
+          },
+          "transport": {
+            "channel": "discord",
+            "conversationRef": "conv_00000000000000000000000000000001",
+            "messageId": "200000000000000001"
+          },
+          "id": "00000000-0000-4000-8000-0000000001570",
+          "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000570",
+          "recordTimestampMs": 1795470100700,
+          "transcriptPosition": {
+            "source": "transcript-source-0001",
+            "rawSeq": 570
+          },
+          "seq": 570
+        }
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "<assistant reply 1>"
+          }
+        ],
+        "api": "openai-chatgpt-responses",
+        "provider": "openai",
+        "model": "model-0001",
+        "stopReason": "stop",
+        "timestamp": 1795470108000,
+        "__openclaw": {
+          "runId": "00000000-0000-4000-8000-00000000f100"
+        }
+      },
+      {
+        "role": "user",
+        "content": "<owner message 2: resolve the conflict>",
+        "timestamp": 1795470194000,
+        "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000578",
+        "__openclaw": {
+          "senderIsOwner": true,
+          "senderId": "100000000000000001",
+          "senderName": "Owner",
+          "senderUsername": "owner_0001",
+          "senderIdentity": {
+            "type": "observation",
+            "id": "100000000000000001",
+            "pluginId": "discord",
+            "accountId": "default",
+            "senderKind": "unknown"
+          },
+          "transport": {
+            "channel": "discord",
+            "conversationRef": "conv_00000000000000000000000000000001",
+            "messageId": "200000000000000002"
+          },
+          "id": "00000000-0000-4000-8000-0000000001578",
+          "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000578",
+          "recordTimestampMs": 1795470194700,
+          "transcriptPosition": {
+            "source": "transcript-source-0001",
+            "rawSeq": 578
+          },
+          "seq": 578
+        }
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "toolCall",
+            "id": "call_0101|fc_0101",
+            "name": "dispatch_action",
+            "arguments": {
+              "id": "sessions_spawn",
+              "args": {
+                "agentId": "codex",
+                "label": "<label>",
+                "task": "<task for the helper>",
+                "cleanup": "keep",
+                "completionTarget": "parent"
+              }
+            }
+          }
+        ],
+        "api": "openai-chatgpt-responses",
+        "provider": "openai",
+        "model": "model-0001",
+        "stopReason": "toolUse",
+        "timestamp": 1795470194100,
+        "__openclaw": {
+          "runId": "00000000-0000-4000-8000-00000000f101"
+        }
+      },
+      {
+        "role": "toolResult",
+        "toolCallId": "call_0101|fc_0101",
+        "toolName": "dispatch_action",
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"tool\":{\"id\":\"openclaw:core:sessions_spawn\",\"name\":\"sessions_spawn\",\"source\":\"openclaw\"},\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\n  \\\"status\\\": \\\"accepted\\\",\\n  \\\"childSessionKey\\\": \\\"agent:codex:subagent:00000000-0000-4000-8000-00000000c101\\\",\\n  \\\"label\\\": \\\"<label>\\\",\\n  \\\"runId\\\": \\\"00000000-0000-4000-8000-00000000a101\\\",\\n  \\\"mode\\\": \\\"run\\\",\\n  \\\"expectsCompletionMessage\\\": true,\\n  \\\"completionTarget\\\": \\\"parent\\\",\\n  \\\"context\\\": \\\"isolated\\\",\\n  \\\"note\\\": \\\"<host note>\\\",\\n  \\\"resolvedModel\\\": \\\"provider-0001/model-0002\\\",\\n  \\\"resolvedProvider\\\": \\\"provider-0001\\\",\\n  \\\"modelApplied\\\": true\\n}\"}]}}"
+          }
+        ],
+        "details": {
+          "tool": {
+            "id": "openclaw:core:sessions_spawn",
+            "name": "sessions_spawn",
+            "source": "openclaw"
+          },
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\n  \"status\": \"accepted\",\n  \"childSessionKey\": \"agent:codex:subagent:00000000-0000-4000-8000-00000000c101\",\n  \"label\": \"<label>\",\n  \"runId\": \"00000000-0000-4000-8000-00000000a101\",\n  \"mode\": \"run\",\n  \"expectsCompletionMessage\": true,\n  \"completionTarget\": \"parent\",\n  \"context\": \"isolated\",\n  \"note\": \"<host note>\",\n  \"resolvedModel\": \"provider-0001/model-0002\",\n  \"resolvedProvider\": \"provider-0001\",\n  \"modelApplied\": true\n}"
+              }
+            ]
+          }
+        },
+        "isError": false,
+        "timestamp": 1795470202900,
+        "__openclaw": {
+          "runId": "00000000-0000-4000-8000-00000000f101"
+        }
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "toolCall",
+            "id": "call_0102|fc_0102",
+            "name": "sessions_yield",
+            "arguments": {
+              "acknowledgment": "<yield acknowledgment>"
+            }
+          }
+        ],
+        "api": "openai-chatgpt-responses",
+        "provider": "openai",
+        "model": "model-0001",
+        "stopReason": "toolUse",
+        "timestamp": 1795470203200,
+        "__openclaw": {
+          "runId": "00000000-0000-4000-8000-00000000f101"
+        }
+      },
+      {
+        "role": "toolResult",
+        "toolCallId": "call_0102|fc_0102",
+        "toolName": "sessions_yield",
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"status\": \"yielded\",\n  \"acknowledgment\": \"<yield acknowledgment>\"\n}"
+          }
+        ],
+        "details": {
+          "status": "yielded",
+          "acknowledgment": "<yield acknowledgment>"
+        },
+        "isError": false,
+        "timestamp": 1795470207900,
+        "__openclaw": {
+          "runId": "00000000-0000-4000-8000-00000000f101"
+        }
+      },
+      {
+        "role": "user",
+        "content": "<settle wake: helper findings>",
+        "timestamp": 1795470470000,
+        "idempotencyKey": "announce:requester-settle:wren:agent:wren:discord:direct:100000000000000001:00000000-0000-4000-8000-00000000a101:yield-1:active-wake",
+        "provenance": {
+          "kind": "inter_session",
+          "sourceSessionKey": "agent:codex:subagent:00000000-0000-4000-8000-00000000c101",
+          "sourceChannel": "internal",
+          "sourceTool": "subagent_settle"
+        }
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "toolCall",
+            "id": "call_0103|fc_0103",
+            "name": "exec",
+            "arguments": {
+              "command": "<command>"
+            }
+          }
+        ],
+        "api": "openai-chatgpt-responses",
+        "provider": "openai",
+        "model": "model-0001",
+        "stopReason": "toolUse",
+        "timestamp": 1795470473300,
+        "__openclaw": {
+          "runId": "announce:requester-settle:wren:agent:wren:discord:direct:100000000000000001:00000000-0000-4000-8000-00000000a101:yield-1"
+        }
+      },
+      {
+        "role": "toolResult",
+        "toolCallId": "call_0103|fc_0103",
+        "toolName": "exec",
+        "content": [
+          {
+            "type": "text",
+            "text": "<command output>"
+          }
+        ],
+        "details": {
+          "status": "completed",
+          "exitCode": 0
+        },
+        "isError": false,
+        "timestamp": 1795470480000,
+        "__openclaw": {
+          "runId": "announce:requester-settle:wren:agent:wren:discord:direct:100000000000000001:00000000-0000-4000-8000-00000000a101:yield-1"
+        }
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "<settle answer>"
+          }
+        ],
+        "api": "openai-chatgpt-responses",
+        "provider": "openai",
+        "model": "model-0001",
+        "stopReason": "stop",
+        "timestamp": 1795470480200,
+        "__openclaw": {
+          "runId": "announce:requester-settle:wren:agent:wren:discord:direct:100000000000000001:00000000-0000-4000-8000-00000000a101:yield-1"
+        }
+      }
+    ]
+  }
+}
