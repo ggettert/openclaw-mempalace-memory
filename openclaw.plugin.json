@@ -220,7 +220,8 @@
       },
       "trustSettleAudience": {
         "type": "boolean",
-        "default": false
+        "default": false,
+        "description": "Treat a settle run's conversation audience in the owner's own chat as owner-private, to pair delegated turns there. Enabling it trusts every Gateway client with operator.write not to forge settle runs. With it off, delegated turns in owner DMs on OpenClaw 2026.11.5 aren't paired (pair-audience)."
       },
       "logLevel": {
         "type": "string",

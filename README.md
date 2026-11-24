@@ -14,8 +14,11 @@ Package: `@ggettert/openclaw-mempalace-memory` · Plugin id: `mempalace-memory`
 > **Status: 2.0 prerelease (`2.0.0-alpha.x`).** Config keys may still change before 2.0.0. See
 > [CHANGELOG.md](./CHANGELOG.md).
 >
-> Verified live (OpenClaw 2026.11.5, embedded-runtime agents): recall, capture, delegated-turn pairing
-> (beta), `/mempalace_status`. Not yet verified live: Claude CLI-backed agents (need OpenClaw
+> Verified live (OpenClaw 2026.11.5, embedded-runtime agents): recall, capture, `/mempalace_status`.
+> Delegated-turn pairing (beta) in owner DMs was verified live in 2.0.0-alpha.2, before it was bound
+> to each hand-off's own children and made opt-in. On 2026.11.5 it now pairs owner DMs only with
+> `trustSettleAudience: true` (off by default; see [Delegated turns](#delegated-turns-beta)), and that
+> build is not yet verified live. Not yet verified live: Claude CLI-backed agents (need OpenClaw
 > 2026.11.10), shared-conversation rules.
 
 ---
@@ -183,6 +186,7 @@ Keys live under `plugins.entries.mempalace-memory.config`. Unknown keys are reje
 | `agentRooms` | unset | Map of agent id → archive room for that agent's captured turns, up to 100 entries. Useful when agents have generated ids. Keys are normalized like OpenClaw agent ids (trimmed, lower-cased). See [Archive rooms](#archive-rooms). |
 | `shareArchiveAcrossAgents` | `false` | When `false`, each agent recalls only its **own** rooms in `archiveWing`; other agents' archived conversations and notes are invisible to it. Curated wings are unaffected. Costs up to 2 extra room-filtered searches per recall. See [Agent isolation](#agent-isolation). |
 | `recallSharedInPrivate` | `false` | When `false`, the owner's private chats (auto-recall, `memory_recall`, Gateway `memory.search` / `memory.get`) never see turns captured in shared conversations. Set `true` to recall them there too, labeled. See [Shared captures in private chats](#shared-captures-in-private-chats). |
+| `trustSettleAudience` | `false` | Pair delegated turns in the owner's DMs on OpenClaw 2026.11.5. **Enabling it trusts every Gateway client with `operator.write` not to forge settle runs**: any such client can start a run that looks like a settle run in your chat, and its reply would be archived as your private memory. With it off, delegated turns in owner DMs on OpenClaw 2026.11.5 are not paired (`pair-audience`). Turn it on only if no one but you holds `operator.write` on the Gateway. See [Delegated turns](#delegated-turns-beta). |
 | `conversations` | `[]` | Opt-in rules for shared conversations. See [Shared conversations](#shared-conversations). |
 | `logLevel` | `info` | `debug`, `info`, `warn` or `error`. The plugin drops its own messages below this level. OpenClaw's host discards plugin `debug` logs, so with `debug` the plugin writes its debug diagnostics at `info`, prefixed `[debug]` (see [Status and diagnostics](#status-and-diagnostics)). `warn` and `error` also hide the one-time skip lines. |
 
@@ -417,6 +421,18 @@ Under the default `session.dmScope: "main"`, DMs from other people share the age
 (`agent:<id>:main`), so you can't opt in one person's DM without opting in all of them. Use
 `dmScope: "per-channel-peer"` if you want per-person rules.
 
+**Shared sessions and steering.** When several people share one session (`dmScope: "main"`, a
+shared Control UI session), OpenClaw's collaborative steering
+(`messages.queue.allowCollaborativeSteering`) can add one person's message to a run another person
+started, under the first person's audience. The host doesn't say who sent each message in a run.
+So the plugin skips a human run that took in more than one human message (`steered`), on ordinary
+and delegated turns alike, rather than archive someone else's words as the owner's. It counts a run
+as steered when a human message follows another with no reply in between, or follows a reply that
+wasn't the end of an earlier run (a message steered in while the agent was writing its answer).
+Your own follow-ups that land in a still-running turn are skipped the same way. Another sender's
+messages in a shared session also cancel a pending delegated turn of yours (see
+[Known limitations](#known-limitations)).
+
 **Recall-only vs capture.** `recall: true` lets the conversation *read* the palace.
 `capture: true` lets it *write*. They're independent:
 
@@ -536,11 +552,13 @@ holds two fixed histograms of cosine distance per agent, with buckets `<0.2`, `0
 `0.4-0.5`, `0.5-0.6`, `0.6-0.7`, `0.7-0.8`, `0.8-1.0` and `>=1.0` (lower bound included); empty
 buckets are left out. `best injected` counts, per recall that injected memories, the distance of
 the closest one. `closest dropped` counts, per completed recall, the closest in-scope hit that
-`maxDistance` cut. To see it, auto-recall asks the server for hits up to 0.2 past `maxDistance`
-and discards them unread; `none` means nothing in scope was within that margin. They hold
+`maxDistance` cut. To see it, auto-recall asks the server for hits up to 0.2 past `maxDistance`,
+with 8 more results per search, and discards them unread. `none` means nothing in scope was
+within that margin. If a search comes back full with fewer in-range hits than it would otherwise
+return, the plugin repeats it without the margin, so the probe never changes what is recalled. They hold
 distances only, never queries, drawer ids or content. Palace errors are
 shown by class only (`timeout`, `auth`, `http`, `protocol`, `tool`, `closed` or `error`). Counters
-are kept in memory per agent: up to 64 agents and 24 reasons each, with anything beyond grouped as
+are kept in memory per agent: up to 64 agents and 40 reasons each, with anything beyond grouped as
 `other`. They reset when the plugin reloads. Gateway `memory.status` also carries the agent's
 counters in its health details for operators and the agent's owner-private sessions. The command
 is named `mempalace_status`, not `mempalace`, so it doesn't shadow the official MemPalace skill's
@@ -566,8 +584,11 @@ command is absent.
 | `no-reply` | Capture only: the run wrote no assistant text, for example it only called tools, or a `sessions_yield` didn't pause it. |
 | `silent-reply` | Capture only: the reply was a silent sentinel (`NO_REPLY`, `HEARTBEAT_OK`). |
 | `no-user-text` | Capture only: the human message has no text (for example, image only). |
+| `steered` | Capture only: the run took in more than one human message (a second one with no reply in between, or one after a reply that didn't end an earlier run), so another participant may have steered into it (see [Shared sessions and steering](#shared-conversations)). A steered turn that yields records no hand-off. |
 | `yielded` | Capture only, not a loss: the turn handed off with `sessions_yield` and its answer will come from the settle run (see [Delegated turns](#delegated-turns-beta)). `paired` counts the captures that followed. |
-| `pair-missing`, `pair-stale`, `pair-expired`, `pair-ambiguous`, `pair-audience`, `pair-hops` | Capture only: a settle reply that couldn't be paired with its human message. There was no pending hand-off (plugin reload, or a newer human message superseded it), a different session incarnation, more than 6 h, other input or assistant text in between, a different audience kind, or more than 8 chained hand-offs. |
+| `pair-missing`, `pair-stale`, `pair-expired`, `pair-ambiguous`, `pair-audience`, `pair-hops` | Capture only: a settle reply that couldn't be paired with its human message. There was no pending hand-off (plugin reload, or a newer human message superseded it), a different session incarnation, more than 6 h, other input or assistant text in between, a different audience kind (including an owner DM on OpenClaw 2026.11.5 with `trustSettleAudience` off), or more than 8 chained hand-offs. |
+| `pair-unbound` | Capture only: a settle run for some other hand-off. Its wake doesn't name a child that the pending hand-off's own `sessions_spawn` calls started, or its run id lacks the host's `yield-<n>` generation. Examples: an older hand-off's children finishing after a newer one, or another sender's under `dmScope: "main"`. The pending hand-off is kept. |
+| `yield-unbound` | Capture only: a turn (or chained settle run) paused by `sessions_yield` without an accepted `sessions_spawn` result to bind its settle to, for example children started some other way. Nothing is recorded; the hand-off is lost. |
 
 Turning `autoRecall` or `autoCapture` off isn't counted per turn; the status header shows it.
 
@@ -601,8 +622,11 @@ Turning `autoRecall` or `autoCapture` off isn't counted per turn; the status hea
   Redaction is pattern-based and conservative. Don't rely on it as your only protection for secrets
   you paste into chat.
 - **Nothing local.** The plugin keeps no files or database. A delegated turn waiting for its settle
-  reply is remembered in memory as a SHA-256 hash of the human message plus run and session
-  identifiers, never the text (at most 256 sessions, 6 h). Pending writes live in a bounded
+  reply is remembered in memory as a SHA-256 hash of the human message, plus run and session
+  identifiers and the session keys of the children it spawned. The text itself is never kept (at most
+  256 sessions, 6 h). For steering detection, the plugin also keeps the timestamp and a SHA-256 hash
+  of the replies a session's last few runs ended on (up to 8 per session, 256 sessions). Pending
+  writes live in a bounded
   in-memory queue (up to 32 pending writes, serialized per session, 3 attempts each), which is
   drained for up to 4 s on shutdown and is lost on a crash.
 - **The API key** is read from your SecretRef on first use and held in memory. It's sent only as
@@ -615,9 +639,9 @@ Turning `autoRecall` or `autoCapture` off isn't counted per turn; the status hea
 
 ### Delegated turns (beta)
 
-Pairing is verified live on one embedded-runtime setup. Each new host behaviour has needed a fix so
-far; if a delegated turn isn't archived, `/mempalace_status` names the `pair-*` reason. Please report
-it.
+Pairing was verified live on one embedded-runtime setup before the hand-off binding and the
+`trustSettleAudience` opt-in were added. Each new host behaviour has needed a fix so far; if a
+delegated turn isn't archived, `/mempalace_status` names the `pair-*` reason. Please report it.
 
 An agent that delegates calls `sessions_spawn`, then `sessions_yield` with a short acknowledgment,
 sometimes after writing a line of interim text ("let me check…"). The real answer arrives later in a host continuation (a
@@ -625,33 +649,63 @@ sometimes after writing a line of interim text ("let me check…"). The real ans
 not the human's. The plugin pairs the two:
 
 1. When a human turn ends with a `sessions_yield` that paused it, and the turn's own audience allows
-   capture, the plugin remembers the session (a hash of the human message, never the text) and counts
-   `yielded`. This holds whether or not the turn wrote interim text first. The acknowledgment and any
-   interim text are never archived; the plugin keeps only hashes of the interim text, to recognize
-   it when pairing. If no settle reply arrives, nothing is archived for that turn. A
-   `sessions_yield` that didn't pause the turn (`nothing_pending`, `already_pending`, `deferred`)
-   leaves an ordinary turn, captured with its text as the reply.
-2. When the settle run for that session ends with a reply, the plugin captures *human message +
+   capture, the plugin remembers the hand-off: a hash of the human message (never the text) and the
+   child session keys from the turn's own accepted `sessions_spawn` results (direct calls and calls
+   through `dispatch_action`). It counts `yielded`. This holds whether or not the turn wrote interim
+   text first. The acknowledgment and any interim text are never archived; the plugin keeps only
+   hashes of the interim text, to recognize it when pairing. If no settle reply arrives, nothing is
+   archived for that turn. Exceptions:
+   - A turn that spawned no child this way records nothing (`yield-unbound`). On OpenClaw
+     2026.11.8 that includes a later turn that ends with an acknowledgment while an earlier turn's
+     children are still running (`sessions_yield` returns `yielded` with `pendingChildren`): it
+     answers nothing itself, and as a newer human turn it also drops the earlier hand-off.
+   - A steered turn records nothing (`steered`; see [Shared sessions and steering](#shared-conversations)).
+   - A `sessions_yield` that didn't pause the turn (`nothing_pending`, `already_pending`,
+     `deferred`) leaves an ordinary turn, captured with its text as the reply.
+2. When a settle run for that session ends with a reply, the plugin captures *human message +
    settle reply* as one drawer marked `via=settle`, with the yielding turn's run id. All of these
    must hold first:
+   - the settle wake names one of the hand-off's own children (its host-stamped
+     `provenance.sourceSessionKey`, the first of the settled batch's child session keys in sorted
+     order), and the run id carries the host's `yield-<n>` batch generation.
+     Otherwise the run settles some other hand-off: it is skipped (`pair-unbound`) and the pending
+     hand-off is kept;
    - the settle run's own audience is host-minted, was seen live during the run and was released
-     normally, and is the same kind as the yielding turn's, with one exception (below);
+     normally, and is the same kind as the yielding turn's (see the opt-in below for owner DMs);
    - the session incarnation (`sessionId`) is the same;
    - the human message is still in the transcript with the same hash and timestamp;
-   - only tool activity, host wakes and the hand-off's own interim text lie between that message
-     and the settle input.
-3. A newer human message in the session, a reset, the session ending, 6 h passing, or a silent
-   settle reply drops the pending hand-off. Chained hand-offs (a settle run that yields again, with
-   or without interim text) pair the final reply, up to 8 hops. Subagent, cron and ACP sessions never pair.
+   - only tool activity, host wakes, host automation results and the hand-off's own interim text lie
+     between that message and the settle input.
+3. Only the newest hand-off per session is kept. A newer human message in the session, a reset, the
+   session ending, 6 h passing, or a silent settle reply drops it. An older hand-off's settle that
+   arrives later is `pair-unbound`, so it never pairs with the newer message. Chained hand-offs (a
+   settle run that yields again, with or without interim text) pair the final reply, up to 8 hops.
+   Each chained settle run passes the same binding and audience checks before it changes the record,
+   and the next settle must then come from the children that run spawned. Subagent, cron and ACP
+   sessions never pair.
 
-**The one inferred audience.** OpenClaw 2026.11.5 sends the settle wake from an internal client
-without owner scope, so in the owner's direct chat the settle run gets a `conversation` audience
-rooted at that chat, not `owner-private`. The plugin treats that audience as owner-private for one
-purpose only, archiving the reply paired with an owner-private hand-off, and only when the audience
-was seen current in the same run, was released rather than revoked, belongs to this agent, and is
-rooted at the same session key and session id as the hand-off. Any other human message in the
-session first cancels the hand-off. This is the only place the plugin infers an audience instead of
-taking the host's; it will be removed once OpenClaw passes the requester's audience to settle runs.
+**Owner DMs on OpenClaw 2026.11.5: `trustSettleAudience` (off by default).** OpenClaw 2026.11.5
+sends the settle wake from an internal client without owner scope. So in the owner's direct chat,
+the settle run gets a `conversation` audience rooted at that chat, not `owner-private`. With
+`trustSettleAudience` off, that reply doesn't pair with the owner-private hand-off (`pair-audience`),
+and delegated turns in owner DMs are not archived. With it on, the plugin treats that audience as
+owner-private for one purpose only: archiving the reply paired with an owner-private hand-off. All of
+these must hold:
+- the audience was seen current in the same run and was released rather than revoked;
+- it belongs to this agent and is rooted at the same session key and session id as the hand-off;
+- the settle run passed the child binding above.
+
+The run id prefix and the `subagent_settle` provenance that select the settle path **do not prove
+the host started the run**. On 2026.11.5, any Gateway client with `operator.write` can start a run
+with both markers. In the owner's chat, a non-admin client's run gets the same conversation audience
+as the host's own settle run. So **enabling `trustSettleAudience` trusts every Gateway client with
+`operator.write` not to forge settle runs**. A client that can write to your session and can read a
+pending hand-off's child session key (for example from the transcript) could have arbitrary reply
+text archived as your private memory. Leave it off on Gateways where anyone else holds
+`operator.write`. This is the only place the plugin infers an audience instead of taking the host's.
+
+Shared conversations with a `capture` rule don't need the opt-in: their settle run's `conversation`
+audience matches the hand-off's and pairs as a shared capture.
 
 Pairing needs the provenance the embedded runtime stamps on the settle wake. CLI-backed agents
 (`claude-cli`) don't pair: their delegated turns count `no-reply` and their settle runs `not-human`.
@@ -735,6 +789,39 @@ security issues in the public tracker.** See [SECURITY.md](./SECURITY.md).
   If compaction removes the human message before the settle reply arrives, it is lost the same way.
   Interim text is matched by hash, up to 16 messages per hand-off; a chain that writes more is
   `pair-ambiguous`.
+- **Settle runs can be imitated (OpenClaw 2026.11.5).** The host accepts `subagent_settle` input
+  provenance and `announce:` run ids from any caller of its `agent` method, which needs only
+  `operator.write`. In the owner's DM, a non-admin caller's run gets the same conversation audience as
+  the host's own settle run. The plugin can't tell the two apart; closing this needs a host-side
+  change. With `trustSettleAudience` off (the default), such a run is never archived as
+  owner-private, and delegated turns in owner DMs aren't paired. With it on, see
+  [Delegated turns](#delegated-turns-beta). Either way, a run that imitates a settle for a pending
+  hand-off's own child can cancel that hand-off (with a silent or invalid reply). That's a loss only.
+- **`dmScope: "main"` and multi-operator Gateways.** Under OpenClaw's default `dmScope: "main"`,
+  every allowed DM sender shares one session. Another sender's message there cancels your pending
+  delegated turn, and their own delegated turns are never paired (no capture rule). Their settle reply
+  is skipped (`pair-unbound` or `pair-missing`), but because it lands in the shared transcript, your
+  hand-off's later settle is then `pair-ambiguous`. Runs that another sender steered into are skipped (`steered`). All
+  of these are losses, never mis-attribution. On a Gateway where other people hold `operator.write`
+  (shared Control UI sessions, `sessions.others: "write"`, session membership), leave
+  `trustSettleAudience` off. Use `dmScope: "per-channel-peer"` to keep people's DMs apart.
+- **Delegated turns: one hand-off per session, children from `sessions_spawn` only.** A newer
+  hand-off replaces an older one in the same session; the older one's settle is skipped
+  (`pair-unbound`), and if it lands first its reply makes the newer settle `pair-ambiguous`. Children
+  the turn didn't start with `sessions_spawn` aren't bound: for example an existing child resumed with
+  `sessions_send`, or workers started by other tools. Their settle is skipped, and a yield with no
+  bound child records nothing (`yield-unbound`). Children beyond the first 64 a turn spawns aren't
+  remembered.
+- **Steering detection is a heuristic.** The host doesn't mark which messages were steered into a
+  run, or by whom. The plugin skips a run as `steered` when a human message follows another with no
+  reply in between, or follows a reply that wasn't the end of an earlier run it saw. Losses: your
+  own quick follow-ups, a message resent after a turn that failed without writing an error entry,
+  and a turn after a run whose end the plugin didn't see (the host doesn't report every run's end
+  to plugins, for example some internal tool finalizations). Gap: right after a reload or reset the plugin has no record of earlier run
+  ends, so a message steered in while the agent was writing its final answer isn't detected in that
+  first run. On OpenClaw 2026.11.5 and 2026.11.8 the runtime admits another person's message into a run only when
+  `messages.queue.allowCollaborativeSteering` is set to `true`, although its config help gives the
+  default as true.
 - **Revocation after release.** OpenClaw stops tracking a turn's memory audience once the run has
   released it. A session reset that lands after the run ended, but before the plugin's `agent_end`
   handler runs, can't be detected, so that last turn may still be archived.

@@ -10,6 +10,72 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 
 ## [Unreleased]
 
+Fixes from the pre-public delta review of 2.0.0-alpha.2.
+
+### Security
+
+- **A delegated reply pairs only with the hand-off that started its children.** Pending hand-offs
+  were keyed by session alone. So a settle run for one hand-off could pair with another's human
+  message. Example 1: an older cohort finishing after a newer hand-off archived answer A under
+  question B. Example 2: under the default `dmScope: "main"`, another sender's delegated answer was
+  archived as the owner's private turn. Now the yielding turn records the child session keys from
+  its own accepted `sessions_spawn` results (direct calls and `openclaw.nested-tool.v1` entries,
+  field `childSessionKey`). A settle run pairs only when its wake's host-stamped
+  `provenance.sourceSessionKey` is one of them and its run id carries the host's `yield-<n>`
+  generation (deny-only). Any other settle is skipped as `pair-unbound` and leaves the pending
+  hand-off in place. Only the newest hand-off per session is kept, so an older cohort's settle never
+  pairs with a newer message. A yield with no accepted `sessions_spawn` result records nothing
+  (`yield-unbound`). That includes OpenClaw 2026.11.8's acknowledgment-only yield, where a later turn
+  ends while an earlier turn's children are still running; without the binding, the earlier turn's
+  answer would have paired with the later message.
+- **Treating a settle run's `conversation` audience as owner-private is now opt-in.** New option
+  `trustSettleAudience`, default `false`. The settle markers the 2.0.0-alpha.2 exception relied on
+  (`announce:` run id, `subagent_settle` provenance) don't identify the host. On OpenClaw 2026.11.5,
+  any Gateway client with `operator.write` can start a run with both, and in the owner's DM such a
+  run gets the same conversation audience as a real settle run. Such a client could have planted
+  arbitrary "Assistant:" text as the owner's private memory. Enabling the option trusts every
+  `operator.write` client not to forge settle runs. With it off, delegated turns in owner DMs on
+  OpenClaw 2026.11.5 are not paired (`pair-audience`). The 2.0.0-alpha.2 notes and README described
+  these markers as identifying the host's settle run; they don't, and the docs now say so.
+- **Steered runs are no longer archived as the owner's turn.** With collaborative steering, another
+  participant's message can join a run under the first requester's audience, and the plugin
+  archived the last human message as `User:`. A human run that took in more than one human message
+  is now skipped as `steered`, on ordinary and delegated turns alike: a second message with no reply
+  in between, or one that follows a reply that wasn't the end of an earlier run. A message steered in
+  while the agent is writing its final answer continues the same run after that answer. To tell it
+  apart, the plugin remembers the timestamp and a hash of the replies each session's recent runs
+  ended on (up to 8 per session, 256 sessions, never text). A steered turn that yields records no
+  hand-off.
+- **Chained settle runs are checked before they change a pending hand-off.** A settle run that
+  yielded again used to bump the hop count and append interim hashes before any audience check.
+  Now it passes the same child-binding, audience and liveness checks first. On failure, the hand-off
+  is dropped. A chained yield rebinds the hand-off to the children its own run spawned; with none,
+  the hand-off is dropped (`yield-unbound`).
+- `calibrate` neutralizes server-supplied drawer ids in its text report, so a palace can't send
+  terminal escape sequences to the operator's terminal.
+- Host automation results are recognized only with the host's own markers: provider `openclaw`,
+  model `automation-result` and an `openclawAutomation` kind (the model check is new).
+
+### Fixed
+
+- Auto-recall's distance probe can no longer push in-range hits out of the server's top results.
+  While probing, each search asks for 8 more results. A search that comes back full with fewer
+  in-range hits than its normal limit is repeated without the probe margin. Auto-recall now returns
+  at least what `memory_recall` returns for the same query.
+- A host automation result is never taken as a run's reply or interim text.
+- Search hits without a finite distance are dropped instead of being bucketed as `NaN`.
+- `calibrate --agent` is normalized like OpenClaw agent ids, so `--agent Main` sees agent `main`'s
+  archive rooms.
+- README: the per-agent skip-reason count was out of date.
+
+### Added
+
+- Config option `trustSettleAudience` (default `false`; see Security).
+- Skip reasons `steered`, `pair-unbound` and `yield-unbound`. Up to 40 distinct reasons are tracked
+  per agent (was 32).
+- Known limitations: settle runs can be imitated by `operator.write` clients on OpenClaw 2026.11.5,
+  `dmScope: "main"` and multi-operator Gateways, one hand-off per session, and steering detection.
+
 ## [2.0.0-alpha.2] - 2026-11-24
 
 First published release (2.0.0-alpha.1 was never published; its changes are listed below it).
