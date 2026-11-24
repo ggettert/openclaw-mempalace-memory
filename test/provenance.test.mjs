@@ -129,6 +129,20 @@ describe("run provenance (claude-cli agent_end, no provenance on the message)", 
     assert.ok(!text.includes(humanCtx.sessionKey));
   });
 
+  // stampsMessageProvenance (src/index.ts) uses `sandboxed` as a runtime fingerprint: the embedded
+  // agent_end ctx always sets it and stamps host-started inputs on the message; the CLI one sets
+  // neither on 2026.11.5 and the 2026.11.10 CLI source. If a CLI runner ever adds `sandboxed`, its
+  // unstamped host wakes would read as human; this test pins the assumption so that change is seen.
+  test("the sandboxed fingerprint alone decides whether an unseen run's messages can be trusted", async () => {
+    const api = setup();
+    await cliTurn(api, "77777777-7777-4777-8777-777777777777", { promptBuild: false });
+    await cliTurn(api, "88888888-8888-4888-8888-888888888888", { promptBuild: false, ctx: { sandboxed: false } });
+    await api.services[0].stop();
+    assert.equal(writes().length, 1, "only the run that reports sandboxed is classified from its messages");
+    assert.match(await status(api), /skipped: provenance-unknown 1$/m);
+    assert.equal("sandboxed" in cliCtx("r"), false, "the CLI agent_end shape this suite models has no sandboxed");
+  });
+
   test("a provenance seen for another session's run is ignored", async () => {
     const api = setup();
     const runId = "55555555-5555-4555-8555-555555555555";

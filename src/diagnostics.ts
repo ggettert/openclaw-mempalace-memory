@@ -3,7 +3,7 @@ import { McpError } from "./mcp-client.js";
 
 /** Bounds: distinct agents tracked, distinct skip reasons per agent, and log-once keys overall. */
 const MAX_AGENTS = 64;
-const MAX_REASONS = 32;
+const MAX_REASONS = 40;
 const MAX_LOGGED = 256;
 const OVERFLOW = "other";
 

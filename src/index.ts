@@ -79,8 +79,19 @@ type AudienceContext = {
  * The embedded runner stamps a host-started input's provenance onto its transcript message and
  * always reports `sandboxed`. The CLI runner does neither (its agent_end user message is the bare
  * prompt), so there a run whose before_prompt_build was never seen can't be classified.
+ * `sandboxed` is only a runtime fingerprint (OpenClaw 2026.11.5 and the 2026.11.10 CLI source: the
+ * CLI and agentsapi hook contexts don't set it; test/provenance.test.mjs pins this). If the CLI
+ * runner ever reports it, CLI host wakes with no observed run provenance would be classified from
+ * unstamped messages; switch to the run's own provenance on agent_end once the host provides it.
  */
 const stampsMessageProvenance = (ctx: { sandboxed?: unknown }) => typeof ctx.sandboxed === "boolean";
+
+/**
+ * A requester settle run for an explicit `sessions_yield` batch: the host builds its run id as
+ * `announce:requester-settle:<agent>:<session>:<child runs>:yield-<n>[:pause][:retry-<n>]` and keeps
+ * that suffix when it hashes a long id. Deny-only: the id is not proof the host started the run.
+ */
+const YIELD_SETTLE_RUN = /^announce:requester-settle:.*:yield-\d+(?::pause)?(?::retry-\d+)?$/;
 
 /** Live config; `invalid` holds the ConfigError message when the live config fails to parse. */
 type LiveConfig = PalaceConfig & { invalid?: string };
@@ -576,11 +587,14 @@ function registerPlugin(api: OpenClawPluginApi): void {
 
   // Delegated turns: a human turn that hands off with sessions_yield has no reply of its own; the
   // host answers later in a settle run (`announce:requester-settle:…`) on the same session, whose
-  // input is the host's wake, not the human message. The host links the two runs only by session,
-  // so remember the yielding turn per session (a hash of the human message, never its text) and
-  // pair it with that settle run's reply. Interim text a yielding run wrote is never archived; its
-  // hashes let pairing tell it from unrelated assistant text. Embedded runtime only: pairing needs
-  // the host's message-level provenance. Each run is checked against its own host-minted audience.
+  // input is the host's wake, not the human message. Remember the yielding turn per session (a hash
+  // of the human message, never its text) with the child sessions its own sessions_spawn calls
+  // started, and pair it only with a settle run whose wake names one of those children
+  // (`provenance.sourceSessionKey`). Only the newest hand-off per session is kept: a newer human turn
+  // supersedes it, so an older cohort's settle never pairs with a newer message. Interim text a
+  // yielding run wrote is never archived; its hashes let pairing tell it from unrelated assistant
+  // text. Embedded runtime only: pairing needs the host's message-level provenance. Each run is
+  // checked against its own host-minted audience.
   type PendingYield = {
     sessionId?: string;
     agentId: string;
@@ -588,6 +602,8 @@ function registerPlugin(api: OpenClawPluginApi): void {
     ruleMatch?: string;
     yieldRunId?: string;
     human: HumanRef;
+    /** Child session keys the latest yielding run of the chain spawned, at most MAX_CHILDREN. */
+    children: string[];
     /** Hashes of the chain's interim assistant text (textHash), at most MAX_INTERIM. */
     interim: string[];
     createdAt: number;
@@ -649,20 +665,21 @@ function registerPlugin(api: OpenClawPluginApi): void {
         const drop = (reason: string) => (pendingYields.delete(sessionKey), diag.skip("capture", agentId, reason));
         if (Date.now() - pending.createdAt > PENDING_YIELD_TTL_MS) return drop("pair-expired");
         if (!ctx.sessionId || pending.sessionId !== ctx.sessionId || pending.agentId !== agentId) return drop("pair-stale");
-        if (shape.outcome === "yielded") {
-          // Chained hand-off: the settle run yielded again; its own settle carries the reply.
-          if (++pending.hops > MAX_YIELD_HOPS) return drop("pair-hops");
-          pending.interim = [...pending.interim, ...(shape.interim ?? [])].slice(0, MAX_INTERIM);
-          return diag.skip("capture", agentId, "yielded");
+        // The settle must be for this hand-off's own children: another hand-off's settle (an older
+        // cohort, another sender's under dmScope "main") is skipped and leaves this one pending.
+        if (!shape.source || !pending.children.includes(shape.source) || !YIELD_SETTLE_RUN.test(runId ?? "")) {
+          return diag.skip("capture", agentId, "pair-unbound");
         }
-        if (shape.outcome !== "reply") return drop(shape.outcome);
+        // Every settle run, chained or final, passes the audience check before it changes the record.
         let access = memoryAccess(ctx, agentId, current, { acceptReleased: seenLive });
-        // The host dispatches the settle wake from a synthetic client without owner scope, so in the
-        // owner's direct chat it mints a conversation audience rooted at this session. When that
-        // audience was seen current in this run and is rooted at the exact incarnation the owner's
-        // yielding turn was verified in, the reply answers that turn: archive it as owner-private.
+        // Opt-in (trustSettleAudience): the host dispatches the settle wake from a synthetic client
+        // without owner scope, so in the owner's direct chat it mints a conversation audience rooted
+        // at this session. When that audience was seen current in this run and is rooted at the exact
+        // incarnation the owner's yielding turn was verified in, archive the reply as owner-private.
+        // Any operator.write client can start a run with the same markers, hence off by default.
         const audience = ctx.memoryAudience;
         if (
+          current.trustSettleAudience &&
           pending.audience === "owner-private" &&
           access.audience === "conversation" &&
           seenLive &&
@@ -672,8 +689,19 @@ function registerPlugin(api: OpenClawPluginApi): void {
         ) {
           access = { recall: true, capture: true, store: true, audience: "owner-private" };
         }
-        if (!access.capture) return drop(audienceReason(access.audience));
+        const kindMismatch = access.audience === "conversation" && pending.audience === "owner-private";
+        if (!access.capture) return drop(kindMismatch ? "pair-audience" : audienceReason(access.audience));
         if (access.audience !== pending.audience || access.rule?.match !== pending.ruleMatch) return drop("pair-audience");
+        if (shape.outcome === "yielded") {
+          // Chained hand-off: the settle run yielded again; its own settle carries the reply and must
+          // come from the children this run spawned.
+          if (++pending.hops > MAX_YIELD_HOPS) return drop("pair-hops");
+          if (shape.children.length === 0) return drop("yield-unbound");
+          pending.children = shape.children;
+          pending.interim = [...pending.interim, ...(shape.interim ?? [])].slice(0, MAX_INTERIM);
+          return diag.skip("capture", agentId, "yielded");
+        }
+        if (shape.outcome !== "reply") return drop(shape.outcome);
         const human = pairedHuman(event.messages, shape.input, pending.human, pending.interim);
         if ("reason" in human) return drop(human.reason);
         pendingYields.delete(sessionKey);
@@ -706,6 +734,8 @@ function registerPlugin(api: OpenClawPluginApi): void {
       if (shape.kind === "yielded") {
         // Pairing needs the settle input's message-level provenance (embedded runtime only).
         if (!stampsMessageProvenance(ctx)) return diag.skip("capture", agentId, "no-reply");
+        // Without a child to bind to (spawned some other way), no settle could be told apart.
+        if (shape.children.length === 0) return diag.skip("capture", agentId, "yield-unbound");
         pendingYields.set(sessionKey, {
           sessionId: ctx.sessionId,
           agentId,
@@ -713,6 +743,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
           ruleMatch: access.rule?.match,
           yieldRunId: runId,
           human: shape.human,
+          children: shape.children,
           interim: shape.interim ?? [],
           createdAt: Date.now(),
           hops: 0,

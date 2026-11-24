@@ -632,11 +632,11 @@ describe("visible skips", () => {
     const lines = [];
     const diag = new Diagnostics((m) => lines.push(m));
     for (let a = 0; a < 100; a++) for (let r = 0; r < 5; r++) diag.skip("capture", `agent${a}`, `reason${r}`);
-    for (let r = 0; r < 40; r++) diag.skip("recall", "agent0", `r${r}`);
+    for (let r = 0; r < 48; r++) diag.skip("recall", "agent0", `r${r}`);
     const agents = diag.snapshot();
     assert.equal(Object.keys(agents).length, 65, "64 agents plus one overflow bucket");
     assert.equal(agents.other.capture.skipped.reason0, 36);
-    assert.equal(Object.keys(agents.agent0.recall.skipped).length, 33, "32 reasons plus other");
+    assert.equal(Object.keys(agents.agent0.recall.skipped).length, 41, "40 reasons plus other");
     assert.equal(agents.agent0.recall.skipped.other, 8);
     assert.equal(lines.length, 257, "256 log-once lines plus one cap notice");
     assert.match(lines.at(-1), /further new ones are counted only/);
