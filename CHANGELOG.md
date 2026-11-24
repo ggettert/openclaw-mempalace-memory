@@ -97,6 +97,12 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 
 ### Added
 
+- **Recall calibration script** (`scripts/calibrate.mjs`, bin `openclaw-mempalace-calibrate`),
+  shipped in the package. It runs auto-recall's own search for a JSONL set of questions with the
+  drawer ids or `wing/room` names each should recall (or none), sweeps `maxDistance` cut-offs and
+  reports precision@k, recall@k, hit rate and noise, with a recommended cut-off. Read-only (only
+  `mempalace_search`); reads `MEMPALACE_URL` / `MEMPALACE_API_KEY` from the environment; prints
+  drawer text and questions only with `--show`. See "Calibrating maxDistance" in the README.
 - **Distance telemetry.** `/mempalace_status` shows a `recall distance` line per agent, and
   `memory.status` counters carry `recall.distance`: fixed-bucket histograms of the best injected
   distance and the closest distance the cut-off dropped. Distances only, no content or ids. To

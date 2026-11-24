@@ -61,7 +61,9 @@ export async function startMockPalace(opts = {}) {
       case "mempalace_status":
         return tool({ total_drawers: 42, wings: { a: 1 } });
       case "mempalace_search": {
-        const results = state.searchResults
+        // searchResults may be a function of the search arguments (for query-dependent results).
+        const pool = typeof state.searchResults === "function" ? state.searchResults(args) : state.searchResults;
+        const results = pool
           .filter((r) => !args.wing || r.wing === args.wing)
           .filter((r) => !args.room || r.room === args.room)
           .filter((r) => !args.max_distance || r.distance <= args.max_distance)

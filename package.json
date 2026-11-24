@@ -4,6 +4,9 @@
   "description": "OpenClaw memory-slot plugin backed by a remote MemPalace server over HTTPS MCP: wing-scoped auto-recall and human-turn auto-capture.",
   "type": "module",
   "main": "./dist/index.js",
+  "bin": {
+    "openclaw-mempalace-calibrate": "scripts/calibrate.mjs"
+  },
   "exports": {
     ".": "./dist/index.js"
   },
@@ -36,6 +39,7 @@
     "dist",
     "openclaw.plugin.json",
     "skills",
+    "scripts/calibrate.mjs",
     "README.md",
     "LICENSE"
   ],
@@ -45,7 +49,8 @@
     "prepack": "npm run build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "npm run build && node --test test/*.test.mjs",
-    "smoke:live": "npm run build && node scripts/live-smoke.mjs"
+    "smoke:live": "npm run build && node scripts/live-smoke.mjs",
+    "calibrate": "npm run build && node scripts/calibrate.mjs"
   },
   "peerDependencies": {
     "openclaw": ">=2026.11.5"

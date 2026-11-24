@@ -200,8 +200,8 @@ tight hides relevant ones.
   distance among injected memories and of the closest hit the cut-off dropped (see
   [Status and diagnostics](#status-and-diagnostics)). If most injected recalls sit just under the
   cut-off and the memories don't help, lower it. If dropped hits cluster just above it and you
-  miss memories you expected, raise it in steps of 0.05. `memory_recall` with a few known
-  questions is a quick manual check.
+  miss memories you expected, raise it in steps of 0.05. For a data-driven value, run the
+  [calibration script](#calibrating-maxdistance).
 - **Exclude raw code mirrors.** Wings that mirror source code chunk by chunk match short or vague
   messages at moderate distance and crowd out real memories. Keep them in `excludeWings` (the
   default `source-*` covers the usual naming); agents can still search them on purpose through the
@@ -211,6 +211,72 @@ tight hides relevant ones.
   (Chinese, Japanese, Thai, Lao, Khmer, Myanmar), every two characters count as one word, so a
   question needs about 5 characters. Words are runs of letters and digits; emoji and punctuation
   don't count. The `memory_recall` tool has no minimum.
+
+### Calibrating maxDistance
+
+The package ships a read-only calibration script. It runs auto-recall's own search (same wing
+filters, agent isolation, over-fetch and short-message rule) for a set of questions you know the
+answers to, at several cut-offs, and recommends one.
+
+1. **Write a question set** (JSONL, one question per line). Use about 30 real messages: roughly
+   20 that should recall something and 10 that shouldn't (small talk, general knowledge, things
+   the palace doesn't hold). For each, list what auto-recall should inject: drawer ids
+   (`drawer_…`, from `memory_recall` or the MemPalace tools) or `wing/room` names (`wing/*` for
+   any room, `wing/room*` for a room prefix). Any one match counts as a hit.
+
+   ```json
+   {"query": "what did we decide about the deploy window?", "expect": ["drawer_decisions_deploy_7f3a"]}
+   {"query": "who looks after the billing service?", "expect": ["people/billing", "decisions/*"]}
+   {"query": "what's the capital of France?", "expect": []}
+   ```
+
+2. **Run it** with the palace URL and key in the environment (never on the command line):
+
+   ```bash
+   export MEMPALACE_URL=https://palace.example.com/mcp MEMPALACE_API_KEY=…
+   # From the installed plugin's package directory (OpenClaw links its own openclaw package there):
+   node scripts/calibrate.mjs questions.jsonl --config plugin-config.json --agent main
+   # From a checkout of this repository:
+   npm ci && npm run calibrate -- questions.jsonl --config plugin-config.json
+   # Or with npx (also downloads the openclaw peer dependency):
+   npx -p @ggettert/openclaw-mempalace-memory openclaw-mempalace-calibrate questions.jsonl
+   ```
+
+   `--config` takes a JSON file with your `plugins.entries.mempalace-memory.config` object, so the
+   script uses your `recallLimit`, wings, archive and isolation settings (`url` and `apiKey` in it
+   are ignored). `--agent` picks whose archive rooms are visible (default `main`). `--cutoffs
+   0.4,0.5,0.6` overrides the default sweep (0.30 to 0.90 in steps of 0.05). `--json` prints
+   machine-readable results.
+
+3. **Read the report.** For example:
+
+   ```text
+   mempalace calibration: 30 questions (20 expect a memory, 10 expect none), agent main, k=3
+
+   cutoff  precision@3  recall@3  hit-rate  noise  avg-injected  f1
+   0.40    0.92         0.48      0.55      0.00   0.80          0.63
+   0.50    0.83         0.75      0.85      0.10   1.40          0.79
+   0.55    0.79         0.83      0.90      0.10   1.70          0.81
+   0.60    0.70         0.85      0.90      0.30   2.10          0.77
+   0.70    0.49         0.88      0.95      0.80   2.80          0.63
+
+   recommended maxDistance: 0.55 (f1 0.81: precision 0.79, recall 0.83, noise 0.10)
+   configured maxDistance: 0.6
+   ```
+
+   `k` is `recallLimit`. **precision@k** is the share of injected memories that were expected,
+   over all questions (noise on should-recall-nothing questions lowers it). **recall@k** is the
+   share of each question's expectations that were met, averaged over questions that expect
+   something; **hit-rate** is the share of those with at least one expected memory. **noise** is
+   the share of should-recall-nothing questions that got anything injected. The recommendation is
+   the cut-off with the best F1 (of precision@k and recall@k); among ties, the middle one. A
+   per-question list follows, with drawer ids, wings, rooms and distances.
+
+The script only calls `mempalace_search`; it never writes, deletes or reads whole drawers. It
+prints drawer ids and distances but no drawer text and no questions, unless you pass `--show`.
+Each question is searched once, at the widest cut-off plus auto-recall's 0.2 probe margin, and
+every cut-off is then applied exactly as the plugin does. Messages under 3 words are reported as
+not searched, as in auto-recall.
 
 ### Archive rooms
 

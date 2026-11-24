@@ -15,7 +15,8 @@ over new ones.
 - `src/capture-queue.ts`: bounded per-session write queue.
 - `src/diagnostics.ts`: counters, log-once skip lines, status text.
 - `skills/mempalace-memory/SKILL.md`: agent skill shipped in the package.
-- `test/`: `node:test` suite (mock palace). `scripts/`: live smoke and isolated-turn checks against a real palace.
+- `test/`: `node:test` suite (mock palace). `scripts/`: live smoke and isolated-turn checks against a real palace,
+  and `calibrate.mjs`, the read-only calibration CLI (shipped in the package; search only, no content without `--show`).
 
 ## Rules
 
