@@ -128,6 +128,9 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 
 ### Fixed
 
+- Delegated turns pair when a scheduled job's result lands in the session between the hand-off and the
+  settle reply. Host-written automation results (`openclawAutomation`, provider `openclaw`) no longer make
+  the pairing `pair-ambiguous`; any other assistant text in the gap still does.
 - Delegated turns now pair on OpenClaw 2026.11.5. The host sends the settle wake from an
   internal client without owner scope. So in the owner's direct chat, the settle run gets a
   `conversation` audience rooted at that chat, not `owner-private`. The plugin skipped every live
