@@ -225,7 +225,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
     if (!entry || entry.enabled === false) return { ...cfg, autoRecall: false, autoCapture: false };
     const live = entry.config ?? api.pluginConfig;
     try {
-      return { ...parseConfig(live), url: cfg.url, apiKey: cfg.apiKey };
+      return { ...parseConfig(live), url: cfg.url, apiKey: cfg.apiKey, authScheme: cfg.authScheme };
     } catch (error) {
       const message = describeError(error);
       diag.configInvalid();
@@ -256,7 +256,13 @@ function registerPlugin(api: OpenClawPluginApi): void {
   let stopped = false;
   const getClient = (): McpHttpClient => {
     if (stopped) throw new Error("plugin stopped");
-    client ??= new McpHttpClient({ url: cfg.url, apiKey: resolveApiKey, onAuthFailure: () => (cachedKey = undefined) });
+    client ??= new McpHttpClient({
+      url: cfg.url,
+      // No key (loopback only, enforced by parseConfig): no auth header.
+      apiKey: cfg.apiKey === undefined ? undefined : resolveApiKey,
+      authScheme: cfg.authScheme,
+      onAuthFailure: () => (cachedKey = undefined),
+    });
     return client;
   };
 

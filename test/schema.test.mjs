@@ -59,6 +59,11 @@ test("the manifest schema accepts exactly what parseConfig accepts", () => {
     { apiKey: "line1\nline2" },
     { apiKey: "  padded-key  " },
     { apiKey: { source: "store", provider: "default", id: "MEMPALACE_API_KEY" } },
+    { authScheme: "bearer" },
+    { authScheme: "x-api-key" },
+    { authScheme: "Bearer" },
+    { authScheme: "basic" },
+    { authScheme: 1 },
     { recallLimit: 2.5 },
     { recallLimit: 0 },
     { recallLimit: 10 },
@@ -95,6 +100,16 @@ test("the manifest schema accepts exactly what parseConfig accepts", () => {
     const config = { ...base, ...extra };
     assert.equal(valid(manifest.configSchema, config), parses(config), JSON.stringify(extra));
   }
+  // apiKey may be omitted for a loopback url. The schema can't tie that to the url host (like url
+  // itself, it isn't `required`), so parseConfig alone rejects a non-loopback url without a key.
+  for (const url of ["http://127.0.0.1:8765/mcp", "http://localhost:8765/mcp", "http://[::1]:8765/mcp"]) {
+    for (const extra of [{}, { authScheme: "x-api-key" }]) {
+      const config = { url, ...extra };
+      assert.ok(valid(manifest.configSchema, config) && parses(config), JSON.stringify(config));
+    }
+  }
+  assert.ok(valid(manifest.configSchema, { url: "https://p.example/mcp" }));
+  assert.ok(!parses({ url: "https://p.example/mcp" }));
 });
 
 test("every config key has a schema entry, and uiHints name only real keys", () => {
@@ -105,4 +120,5 @@ test("every config key has a schema entry, and uiHints name only real keys", () 
   assert.equal(parseConfig({ url: "https://p.example/mcp", apiKey: "k" }).shareArchiveAcrossAgents, false);
   assert.ok(props.includes("recallSharedInPrivate"));
   assert.equal(parseConfig({ url: "https://p.example/mcp", apiKey: "k" }).recallSharedInPrivate, false);
+  assert.equal(manifest.configSchema.properties.authScheme.default, parseConfig({ url: "https://p.example/mcp", apiKey: "k" }).authScheme);
 });

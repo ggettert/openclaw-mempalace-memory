@@ -1,5 +1,6 @@
 // Live smoke against a real MemPalace. Read-only unless --write; writes go only to the scratch wing
 // and are deleted afterwards. Usage: MEMPALACE_URL=... MEMPALACE_API_KEY=... node scripts/live-smoke.mjs [--write]
+// MEMPALACE_AUTH_SCHEME=x-api-key for a server that reads X-Api-Key (default bearer, like `mempalace serve`).
 // `--check` needs no palace and no network: it only registers the plugin against this script's host
 // stub and checks that everything the live run drives is there (CI runs it to keep the stub current).
 import entry from "../dist/index.js";
@@ -11,7 +12,10 @@ const check = process.argv.includes("--check");
 const url = check ? "https://palace.invalid/mcp" : process.env.MEMPALACE_URL;
 if (!url) throw new Error("set MEMPALACE_URL (https://…/mcp) and MEMPALACE_API_KEY");
 const write = process.argv.includes("--write");
-const apiKey = { source: "env", provider: "default", id: "MEMPALACE_API_KEY" };
+// Unset MEMPALACE_API_KEY: no auth header (allowed only for a loopback url, like a tokenless `mempalace serve`).
+const keyless = !check && process.env.MEMPALACE_API_KEY === undefined;
+const apiKey = keyless ? undefined : { source: "env", provider: "default", id: "MEMPALACE_API_KEY" };
+const authScheme = process.env.MEMPALACE_AUTH_SCHEME || "bearer";
 const t0 = () => performance.now();
 const ms = (start) => `${Math.round(performance.now() - start)}ms`;
 
@@ -44,7 +48,7 @@ function pluginApi(config) {
 const owner = { agentId: "main", memoryAudience: { kind: "owner-private", agentId: "main" } };
 
 if (check) {
-  const api = pluginApi({ url, apiKey });
+  const api = pluginApi({ url, apiKey, authScheme });
   const missing = [
     ...["before_prompt_build", "agent_end", "llm_input"].filter((h) => !api.hooks.has(h)).map((h) => `hook ${h}`),
     ...["memory_recall", "memory_store"].filter((t) => !api.tools.get(t)?.({ ...owner, sessionKey: "agent:main:main" })).map((t) => `tool ${t}`),
@@ -57,7 +61,7 @@ if (check) {
   process.exit(0);
 }
 
-const client = new McpHttpClient({ url, apiKey: async () => process.env.MEMPALACE_API_KEY ?? "" });
+const client = new McpHttpClient({ url, apiKey: keyless ? undefined : async () => process.env.MEMPALACE_API_KEY ?? "", authScheme });
 const scope = { excludeWings: ["source-*"], maxDistance: 1.0, archiveWing: "openclaw_conversations" };
 
 let start = t0();
@@ -82,7 +86,7 @@ if (first) {
 }
 
 // Plugin path (read-only): auto-recall hook and provider runtime through the SecretRef-resolved key.
-const reader = pluginApi({ url, apiKey, autoCapture: false });
+const reader = pluginApi({ url, apiKey, authScheme, autoCapture: false });
 const authority = { fingerprint: "smoke", allows: () => true, assertActive() {} };
 start = t0();
 const prepend = await reader.hooks.get("before_prompt_build")(
@@ -98,7 +102,7 @@ await reader.services[0].stop();
 
 if (write) {
   const created = new Set();
-  const writer = pluginApi({ url, apiKey, archiveWing: SCRATCH, archiveRoom: "smoke", autoRecall: false });
+  const writer = pluginApi({ url, apiKey, authScheme, archiveWing: SCRATCH, archiveRoom: "smoke", autoRecall: false });
   const ctx = { ...owner, sessionKey: "agent:main:discord:direct:smoke", runId: `smoke-${Date.now()}`, trigger: "user", channel: "discord" };
   const messages = [
     { role: "user", content: "v2 live smoke: remember the scratch-wing test ran", timestamp: Date.now() },

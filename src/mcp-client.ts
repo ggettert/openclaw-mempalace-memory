@@ -1,3 +1,5 @@
+import type { AuthScheme } from "./config.js";
+
 const PROTOCOL_VERSION = "2025-06-18";
 /** Response body cap. A search or a get_drawer answer is a few hundred kB at most. */
 export const MAX_BODY_BYTES = 4 * 1024 * 1024;
@@ -16,8 +18,10 @@ export class McpError extends Error {
 
 export type McpClientOptions = {
   url: string;
-  /** Resolves the API key on demand; never logged. */
-  apiKey: () => Promise<string>;
+  /** Resolves the API key on demand; never logged. Omitted: no auth header (loopback servers only). */
+  apiKey?: () => Promise<string>;
+  /** Header the key travels in; default `bearer` (`Authorization: Bearer <key>`). */
+  authScheme?: AuthScheme;
   /** Called after a 401/403 so a rotated secret is re-resolved. */
   onAuthFailure?: () => void;
   fetch?: typeof fetch;
@@ -106,12 +110,16 @@ export class McpHttpClient {
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
       "mcp-protocol-version": PROTOCOL_VERSION,
-      "x-api-key": await this.opts.apiKey(),
     };
+    if (this.opts.apiKey) {
+      const key = await this.opts.apiKey();
+      if (this.opts.authScheme === "x-api-key") headers["x-api-key"] = key;
+      else headers.authorization = `Bearer ${key}`;
+    }
     if (this.sessionId) headers["mcp-session-id"] = this.sessionId;
     let res: Response;
     try {
-      // Never follow redirects: fetch would replay the X-Api-Key header and the body to the new origin.
+      // Never follow redirects: fetch would replay the auth header and the body to the new origin.
       res = await this.doFetch(this.opts.url, { method: "POST", headers, body: JSON.stringify(payload), signal, redirect: "manual" });
     } catch (error) {
       if (signal.aborted) {

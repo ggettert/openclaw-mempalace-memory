@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One real embedded agent turn against a throwaway OpenClaw state dir, with this plugin in the memory
 # slot, a loopback mock LLM, and capture into the scratch wing. Never touches ~/.openclaw.
-# Usage: MEMPALACE_URL=https://.../mcp MEMPALACE_API_KEY=... scripts/isolated-turn.sh "prompt"
+# Usage: MEMPALACE_URL=https://.../mcp MEMPALACE_API_KEY=... [MEMPALACE_AUTH_SCHEME=x-api-key] scripts/isolated-turn.sh "prompt"
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 dir=$(mktemp -d /tmp/mempalace-isolated-XXXX)
@@ -41,6 +41,7 @@ cat > "$config" <<JSON
       "hooks": { "allowConversationAccess": true, "allowPromptInjection": true },
       "config": { "url": "$MEMPALACE_URL",
                   "apiKey": { "source": "env", "provider": "default", "id": "MEMPALACE_API_KEY" },
+                  "authScheme": "${MEMPALACE_AUTH_SCHEME:-bearer}",
                   "archiveWing": "openclaw_plugin_test", "archiveRoom": "isolated-turn", "logLevel": "debug" } } }
   }
 }
