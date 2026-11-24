@@ -58,7 +58,7 @@ export function redactSecrets(text: string): string {
 }
 
 /** Host input provenance (`inputProvenance` on hook contexts, `provenance` on transcript messages). */
-export type Provenance = { kind?: string; sourceTool?: string };
+export type Provenance = { kind?: string; sourceTool?: string; sourceSessionKey?: string };
 
 /** No provenance, or `external_user`: the host's own test for "a person sent this". Anything else is host-started. */
 export const isExternal = (provenance: Provenance | undefined) =>
@@ -112,17 +112,36 @@ type Message = {
   details?: unknown;
   customType?: unknown;
   provider?: unknown;
+  model?: unknown;
+  stopReason?: unknown;
+  isError?: unknown;
   openclawAutomation?: unknown;
 };
 
 /**
  * A result the host wrote into the transcript on an automation's behalf (a scheduled job delivering
  * into this session). It's host metadata the model can't produce, and it isn't the agent's answer to
- * the human, so it may sit between a hand-off and its settle input.
+ * the human, so it may sit between a hand-off and its settle input, and is never a run's reply.
+ * Same test as the host's own (provider `openclaw`, model `automation-result`, an automation kind).
  */
 function isHostAutomationResult(message: Message): boolean {
   const automation = message.openclawAutomation as { kind?: unknown } | undefined;
-  return message.role === "assistant" && message.provider === "openclaw" && typeof automation?.kind === "string";
+  return (
+    message.role === "assistant" &&
+    message.provider === "openclaw" &&
+    message.model === "automation-result" &&
+    typeof automation?.kind === "string"
+  );
+}
+
+/** True for an assistant message that calls a tool: the run continues after it. */
+function callsTool(message: Message): boolean {
+  if (message.stopReason === "toolUse") return true;
+  const { content } = message;
+  return Array.isArray(content) && content.some((part) => {
+    const type = part && typeof part === "object" ? (part as { type?: unknown }).type : undefined;
+    return type === "toolCall" || type === "tool_use";
+  });
 }
 
 /** Anthropic-shaped tool results arrive as user-role messages with only tool_result parts. */
@@ -232,6 +251,39 @@ function resultStatus(details: unknown, content: unknown): string | undefined {
   }
 }
 
+/** Child session keys remembered per hand-off; a hand-off that spawns more pairs only with these. */
+export const MAX_CHILDREN = 64;
+
+/** Host `details` of a tool result, or its JSON text (jsonResult writes both). */
+function resultDetails(details: unknown, content: unknown): Record<string, unknown> | undefined {
+  if (details && typeof details === "object") return details as Record<string, unknown>;
+  const text = messageText({ content }).trim();
+  if (!text || text.length > MAX_RESULT_JSON) return undefined;
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The child session a `sessions_spawn` call started: `childSessionKey` of an accepted result
+ * (`{ status: "accepted", childSessionKey, runId }`), called directly or through `dispatch_action`
+ * (nested-tool entry). The host's settle wake names one of these as its `sourceSessionKey`.
+ */
+function spawnedChild(message: Message): string | undefined {
+  let details: Record<string, unknown> | undefined;
+  if (message.role === "toolResult" && message.toolName === "sessions_spawn" && message.isError !== true) {
+    details = resultDetails(message.details, message.content);
+  } else if (message.role === "custom" && message.customType === NESTED_TOOL && message.details && typeof message.details === "object") {
+    const nested = message.details as { toolName?: unknown; isError?: unknown; result?: { details?: unknown; content?: unknown } };
+    if (nested.toolName === "sessions_spawn" && nested.isError !== true) details = resultDetails(nested.result?.details, nested.result?.content);
+  }
+  const key = details?.status === "accepted" ? details.childSessionKey : undefined;
+  return typeof key === "string" && key.trim() ? key : undefined;
+}
+
 /**
  * True for a `sessions_yield` result that paused the turn (`status: "yielded"`; `nothing_pending`,
  * `already_pending`, `deferred` and `error` don't). Called directly it is a `toolResult` message;
@@ -252,48 +304,116 @@ export type TurnShape =
   /**
    * A human turn that ended paused by sessions_yield, with or without interim text. `interim` holds
    * hashes of the assistant text it wrote (oldest first, at most MAX_INTERIM); that text is never archived.
+   * `children`: session keys of the children its own `sessions_spawn` calls started (at most MAX_CHILDREN).
    */
-  | { kind: "yielded"; human: HumanRef; interim?: string[] }
-  /** A run whose input is the host's subagent_settle wake, at message index `input`. */
-  | { kind: "settle"; input: number; outcome: "reply"; reply: string }
-  | { kind: "settle"; input: number; outcome: "yielded"; interim?: string[] }
-  | { kind: "settle"; input: number; outcome: "no-reply" | "silent-reply" }
-  | { kind: "skip"; reason: "not-human" | "no-reply" | "silent-reply" | "no-user-text" };
+  | { kind: "yielded"; human: HumanRef; interim?: string[]; children: string[] }
+  /**
+   * A run whose input is the host's subagent_settle wake, at message index `input`. `source` is the
+   * wake's host-stamped `provenance.sourceSessionKey`: one child of the batch it settles.
+   */
+  | { kind: "settle"; input: number; source?: string; outcome: "reply"; reply: string }
+  | { kind: "settle"; input: number; source?: string; outcome: "yielded"; interim?: string[]; children: string[] }
+  | { kind: "settle"; input: number; source?: string; outcome: "no-reply" | "silent-reply" }
+  | { kind: "skip"; reason: "not-human" | "no-reply" | "silent-reply" | "no-user-text" | "steered" };
+
+/** An assistant row the host wrote (delivery mirror, automation result, notice), never the model. */
+const isHostRow = (message: Message) => message.role === "assistant" && message.provider === "openclaw";
+/**
+ * Identity of a reply: its timestamp and a hash of its text. Either one matching is enough, so a
+ * host that rewrites one of them in the stored transcript doesn't make every run look steered.
+ */
+const endIds = (message: Message): string[] => {
+  const at = messageTimestamp(message);
+  return [`h:${textHash(messageText(message).trim())}`, ...(at ? [`t:${at}`] : [])];
+};
+
+/** Run ends remembered per session for steering detection (see steered). */
+export const MAX_RUN_ENDS = 8;
+
+/**
+ * Identity (endIds) of the reply a run ended on, its last model-written assistant message, or
+ * undefined when that message calls a tool (a paused `sessions_yield`) or there is none.
+ */
+export function runEnd(messages: unknown[]): string[] | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i] as Message;
+    if (!message || typeof message !== "object" || message.role !== "assistant" || isHostRow(message)) continue;
+    return callsTool(message) ? undefined : endIds(message);
+  }
+  return undefined;
+}
+
+/**
+ * True when another external input joined the run that `input` started: walking back from it, an
+ * external user message comes before the previous run's end (an assistant message that calls no
+ * tool, or a paused `sessions_yield`). Collaborative steering admits such a message into the active
+ * run under the first requester's audience; the host doesn't say who sent each one.
+ *
+ * A message steered in while the final answer is being written continues the same run after that
+ * answer, so the reply before it looks like a run end. `runEnds` (the replies this session's
+ * earlier runs ended on, see runEnd) tells them apart: a reply that isn't one was written inside
+ * this run. Deny-only; with no record (plugin reload, new session) only the walk applies.
+ */
+function steered(messages: unknown[], input: number, runEnds?: ReadonlySet<string>): boolean {
+  for (let i = input - 1; i >= 0; i--) {
+    const message = messages[i] as Message;
+    if (!message || typeof message !== "object") continue;
+    if (message.role === "assistant") {
+      if (isHostRow(message) || callsTool(message)) continue;
+      return runEnds !== undefined && runEnds.size > 0 && !endIds(message).some((id) => runEnds.has(id));
+    }
+    if (isYielded(message)) return false;
+    if (isInput(message) && isExternal(message.provenance)) return true;
+  }
+  return false;
+}
 
 /**
  * Classifies a run from its agent_end messages. The run's input is the last user-role message that
- * isn't a tool result; the run's reply is the last assistant text after it. A run yielded when a
- * `sessions_yield` paused it, whether or not it wrote interim text first: the answer comes from the
- * settle run. Linear; user text is clipped before anything scans it.
+ * isn't a tool result; the run's reply is the last assistant text after it (host automation results
+ * excluded). A run yielded when a `sessions_yield` paused it, whether or not it wrote interim text
+ * first: the answer comes from the settle run. A human run that another external input steered
+ * into is `steered`; `runEnds` sharpens that test (see steered). Linear; user text is clipped before
+ * anything scans it.
  */
-export function inspectTurn(messages: unknown[]): TurnShape {
+export function inspectTurn(messages: unknown[], { runEnds }: { runEnds?: ReadonlySet<string> } = {}): TurnShape {
   let reply = "";
   let yielded = false;
   const texts: string[] = [];
+  const children: string[] = [];
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i] as Message;
     if (!message || typeof message !== "object") continue;
     if (message.role === "assistant") {
+      if (isHostAutomationResult(message)) continue;
       const text = messageText(message).trim();
       if (text && !reply) reply = text;
       if (text) texts.push(text);
       continue;
     }
     if (!yielded && isYielded(message)) yielded = true;
+    const child = spawnedChild(message);
+    if (child && !children.includes(child) && children.length < MAX_CHILDREN) children.push(child);
     if (!isInput(message)) continue;
     const silent = SILENT_REPLY.test(reply);
     const interim = yielded && texts.length ? { interim: texts.slice(-MAX_INTERIM).reverse().map(textHash) } : {};
     if (isSettleInput(message.provenance)) {
-      if (yielded) return { kind: "settle", input: i, outcome: "yielded", ...interim };
-      if (!reply) return { kind: "settle", input: i, outcome: "no-reply" };
-      return silent ? { kind: "settle", input: i, outcome: "silent-reply" } : { kind: "settle", input: i, outcome: "reply", reply };
+      const source = typeof message.provenance?.sourceSessionKey === "string" ? { source: message.provenance.sourceSessionKey } : {};
+      if (yielded) return { kind: "settle", input: i, ...source, outcome: "yielded", ...interim, children: children.reverse() };
+      if (!reply) return { kind: "settle", input: i, ...source, outcome: "no-reply" };
+      return silent ? { kind: "settle", input: i, ...source, outcome: "silent-reply" } : { kind: "settle", input: i, ...source, outcome: "reply", reply };
     }
     // A user-role entry injected by another session or the system is not human input.
     if (!isExternal(message.provenance)) return { kind: "skip", reason: "not-human" };
+    // Another participant's message may have been steered into this run: its text is not
+    // necessarily the requester's, and the reply may answer either message.
+    if (steered(messages, i, runEnds)) return { kind: "skip", reason: "steered" };
     const user = cleanUserText(messageText(message));
     if (!user) return { kind: "skip", reason: "no-user-text" };
     const timestamp = messageTimestamp(message);
-    if (yielded) return { kind: "yielded", human: { hash: userHash(user), ...(timestamp ? { at: timestamp } : {}) }, ...interim };
+    if (yielded) {
+      return { kind: "yielded", human: { hash: userHash(user), ...(timestamp ? { at: timestamp } : {}) }, ...interim, children: children.reverse() };
+    }
     if (!reply) return { kind: "skip", reason: "no-reply" };
     if (silent) return { kind: "skip", reason: "silent-reply" };
     return { kind: "reply", exchange: { user, assistant: reply, ...(timestamp ? { timestamp } : {}) } };

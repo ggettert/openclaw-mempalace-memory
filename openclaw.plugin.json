@@ -77,6 +77,11 @@
       "help": "Default off: each agent recalls only its own rooms in the archive wing (its captured turns, notes and its shared-conversation rooms). Turn on only if every agent on this Gateway may read every other agent's archived conversations. With it off, each recall runs up to 2 extra room-filtered searches.",
       "advanced": true
     },
+    "trustSettleAudience": {
+      "label": "Trust settle runs in owner chats (delegated turns)",
+      "help": "Default off. Enabling it trusts every Gateway client with operator.write not to forge settle runs: any such client can start a run that looks like a settle run in your chat, and its reply would be archived as your private memory. With it off, delegated turns (sessions_yield) in owner DMs on OpenClaw 2026.11.5 are not paired (pair-audience), because the host gives the settle run a conversation audience, not owner-private. Turn on only if no one but you holds operator.write on this Gateway.",
+      "advanced": true
+    },
     "recallSharedInPrivate": {
       "label": "Recall shared chats in private chats",
       "help": "Default off: the owner's private chats (auto-recall, memory_recall, memory.search / memory.get) never see turns captured in shared conversations. Turn on to recall them there, labeled as coming from a shared conversation. Shared conversations whose rule grants recall see them either way.",
@@ -212,6 +217,11 @@
       "recallSharedInPrivate": {
         "type": "boolean",
         "default": false
+      },
+      "trustSettleAudience": {
+        "type": "boolean",
+        "default": false,
+        "description": "Treat a settle run's conversation audience in the owner's own chat as owner-private, to pair delegated turns there. Enabling it trusts every Gateway client with operator.write not to forge settle runs. With it off, delegated turns in owner DMs on OpenClaw 2026.11.5 aren't paired (pair-audience)."
       },
       "logLevel": {
         "type": "string",

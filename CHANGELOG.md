@@ -10,6 +10,72 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 
 ## [Unreleased]
 
+Fixes from the pre-public delta review of 2.0.0-alpha.2.
+
+### Security
+
+- **A delegated reply pairs only with the hand-off that started its children.** Pending hand-offs
+  were keyed by session alone. So a settle run for one hand-off could pair with another's human
+  message. Example 1: an older cohort finishing after a newer hand-off archived answer A under
+  question B. Example 2: under the default `dmScope: "main"`, another sender's delegated answer was
+  archived as the owner's private turn. Now the yielding turn records the child session keys from
+  its own accepted `sessions_spawn` results (direct calls and `openclaw.nested-tool.v1` entries,
+  field `childSessionKey`). A settle run pairs only when its wake's host-stamped
+  `provenance.sourceSessionKey` is one of them and its run id carries the host's `yield-<n>`
+  generation (deny-only). Any other settle is skipped as `pair-unbound` and leaves the pending
+  hand-off in place. Only the newest hand-off per session is kept, so an older cohort's settle never
+  pairs with a newer message. A yield with no accepted `sessions_spawn` result records nothing
+  (`yield-unbound`). That includes OpenClaw 2026.11.8's acknowledgment-only yield, where a later turn
+  ends while an earlier turn's children are still running; without the binding, the earlier turn's
+  answer would have paired with the later message.
+- **Treating a settle run's `conversation` audience as owner-private is now opt-in.** New option
+  `trustSettleAudience`, default `false`. The settle markers the 2.0.0-alpha.2 exception relied on
+  (`announce:` run id, `subagent_settle` provenance) don't identify the host. On OpenClaw 2026.11.5,
+  any Gateway client with `operator.write` can start a run with both, and in the owner's DM such a
+  run gets the same conversation audience as a real settle run. Such a client could have planted
+  arbitrary "Assistant:" text as the owner's private memory. Enabling the option trusts every
+  `operator.write` client not to forge settle runs. With it off, delegated turns in owner DMs on
+  OpenClaw 2026.11.5 are not paired (`pair-audience`). The 2.0.0-alpha.2 notes and README described
+  these markers as identifying the host's settle run; they don't, and the docs now say so.
+- **Steered runs are no longer archived as the owner's turn.** With collaborative steering, another
+  participant's message can join a run under the first requester's audience, and the plugin
+  archived the last human message as `User:`. A human run that took in more than one human message
+  is now skipped as `steered`, on ordinary and delegated turns alike: a second message with no reply
+  in between, or one that follows a reply that wasn't the end of an earlier run. A message steered in
+  while the agent is writing its final answer continues the same run after that answer. To tell it
+  apart, the plugin remembers the timestamp and a hash of the replies each session's recent runs
+  ended on (up to 8 per session, 256 sessions, never text). A steered turn that yields records no
+  hand-off.
+- **Chained settle runs are checked before they change a pending hand-off.** A settle run that
+  yielded again used to bump the hop count and append interim hashes before any audience check.
+  Now it passes the same child-binding, audience and liveness checks first. On failure, the hand-off
+  is dropped. A chained yield rebinds the hand-off to the children its own run spawned; with none,
+  the hand-off is dropped (`yield-unbound`).
+- `calibrate` neutralizes server-supplied drawer ids in its text report, so a palace can't send
+  terminal escape sequences to the operator's terminal.
+- Host automation results are recognized only with the host's own markers: provider `openclaw`,
+  model `automation-result` and an `openclawAutomation` kind (the model check is new).
+
+### Fixed
+
+- Auto-recall's distance probe can no longer push in-range hits out of the server's top results.
+  While probing, each search asks for 8 more results. A search that comes back full with fewer
+  in-range hits than its normal limit is repeated without the probe margin. Auto-recall now returns
+  at least what `memory_recall` returns for the same query.
+- A host automation result is never taken as a run's reply or interim text.
+- Search hits without a finite distance are dropped instead of being bucketed as `NaN`.
+- `calibrate --agent` is normalized like OpenClaw agent ids, so `--agent Main` sees agent `main`'s
+  archive rooms.
+- README: the per-agent skip-reason count was out of date.
+
+### Added
+
+- Config option `trustSettleAudience` (default `false`; see Security).
+- Skip reasons `steered`, `pair-unbound` and `yield-unbound`. Up to 40 distinct reasons are tracked
+  per agent (was 32).
+- Known limitations: settle runs can be imitated by `operator.write` clients on OpenClaw 2026.11.5,
+  `dmScope: "main"` and multi-operator Gateways, one hand-off per session, and steering detection.
+
 ## [2.0.0-alpha.2] - 2026-11-24
 
 First published release (2.0.0-alpha.1 was never published; its changes are listed below it).
@@ -36,6 +102,34 @@ Claude CLI-backed agents (need OpenClaw 2026.11.10), shared-conversation rules, 
 - Skip reasons: `no-exchange` is split into `no-reply`, `silent-reply`, `no-user-text` and
   `not-human`. New `yielded` and `pair-missing` / `pair-stale` / `pair-expired` /
   `pair-ambiguous` / `pair-audience` / `pair-hops`. Up to 32 distinct reasons are now tracked per agent (was 24).
+
+- **Recall calibration script** (`scripts/calibrate.mjs`, bin `openclaw-mempalace-calibrate`),
+  shipped in the package. It runs auto-recall's own search for a JSONL set of questions with the
+  drawer ids or `wing/room` names each should recall (or none), sweeps `maxDistance` cut-offs and
+  reports precision@k, recall@k, hit rate and noise, with a recommended cut-off. Read-only (only
+  `mempalace_search`); reads `MEMPALACE_URL` / `MEMPALACE_API_KEY` from the environment; prints
+  drawer text and questions only with `--show`. See "Calibrating maxDistance" in the README.
+- **Distance telemetry.** `/mempalace_status` shows a `recall distance` line per agent, and
+  `memory.status` counters carry `recall.distance`: fixed-bucket histograms of the best injected
+  distance and the closest distance the cut-off dropped. Distances only, no content or ids. To
+  observe dropped hits, auto-recall asks the server for hits up to 0.2 past `maxDistance` and
+  discards them.
+- Agent skill `mempalace-memory` (`skills/mempalace-memory/SKILL.md`), declared in the manifest and
+  shipped in the package. It explains how the palace is organized and when to use `memory_recall`
+  versus `memory_search`. It notes that auto-recall already adds a few memories, says when
+  `memory_store` is worth it and how to write a good drawer, and treats recalled text as untrusted
+  data. It also covers never storing secrets, memory in shared chats, and what to do when memory
+  seems missing.
+- Skipped recall and capture are now visible. The first time an agent skips for a given reason,
+  the plugin logs one `info` line naming the agent and reason. Later skips for that reason are only
+  counted. Logged pairs are capped at 256.
+- Per-agent in-memory counters. Recall: injected, no hits, and skips by reason. Capture: queued,
+  written, already present, dropped, failed, and skips by reason. Also the last recall and capture
+  times and the last palace connect, success, and error class. All are bounded and reset on reload.
+- `/mempalace_status`: a read-only, owner/operator-only command (`requireAuth` and
+  `operator.read`) that prints the plugin version, palace reachability, and each agent's memory
+  state and counters. It shows no content, session keys, URL or key. Gateway `memory.status`
+  health details carry the same per-agent counters.
 
 ### Security
 
@@ -103,36 +197,6 @@ Claude CLI-backed agents (need OpenClaw 2026.11.10), shared-conversation rules, 
 - Release: tests, packing and the tarball smoke test run in a job without `id-token: write`. The
   publish job only uploads that tarball, with a pinned npm (11.21.3). The smoke test uses the
   `openclaw` version the package is tested against.
-
-### Added
-
-- **Recall calibration script** (`scripts/calibrate.mjs`, bin `openclaw-mempalace-calibrate`),
-  shipped in the package. It runs auto-recall's own search for a JSONL set of questions with the
-  drawer ids or `wing/room` names each should recall (or none), sweeps `maxDistance` cut-offs and
-  reports precision@k, recall@k, hit rate and noise, with a recommended cut-off. Read-only (only
-  `mempalace_search`); reads `MEMPALACE_URL` / `MEMPALACE_API_KEY` from the environment; prints
-  drawer text and questions only with `--show`. See "Calibrating maxDistance" in the README.
-- **Distance telemetry.** `/mempalace_status` shows a `recall distance` line per agent, and
-  `memory.status` counters carry `recall.distance`: fixed-bucket histograms of the best injected
-  distance and the closest distance the cut-off dropped. Distances only, no content or ids. To
-  observe dropped hits, auto-recall asks the server for hits up to 0.2 past `maxDistance` and
-  discards them.
-- Agent skill `mempalace-memory` (`skills/mempalace-memory/SKILL.md`), declared in the manifest and
-  shipped in the package. It explains how the palace is organized and when to use `memory_recall`
-  versus `memory_search`. It notes that auto-recall already adds a few memories, says when
-  `memory_store` is worth it and how to write a good drawer, and treats recalled text as untrusted
-  data. It also covers never storing secrets, memory in shared chats, and what to do when memory
-  seems missing.
-- Skipped recall and capture are now visible. The first time an agent skips for a given reason,
-  the plugin logs one `info` line naming the agent and reason. Later skips for that reason are only
-  counted. Logged pairs are capped at 256.
-- Per-agent in-memory counters. Recall: injected, no hits, and skips by reason. Capture: queued,
-  written, already present, dropped, failed, and skips by reason. Also the last recall and capture
-  times and the last palace connect, success, and error class. All are bounded and reset on reload.
-- `/mempalace_status`: a read-only, owner/operator-only command (`requireAuth` and
-  `operator.read`) that prints the plugin version, palace reachability, and each agent's memory
-  state and counters. It shows no content, session keys, URL or key. Gateway `memory.status`
-  health details carry the same per-agent counters.
 
 ### Fixed
 

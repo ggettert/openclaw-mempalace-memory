@@ -632,11 +632,11 @@ describe("visible skips", () => {
     const lines = [];
     const diag = new Diagnostics((m) => lines.push(m));
     for (let a = 0; a < 100; a++) for (let r = 0; r < 5; r++) diag.skip("capture", `agent${a}`, `reason${r}`);
-    for (let r = 0; r < 40; r++) diag.skip("recall", "agent0", `r${r}`);
+    for (let r = 0; r < 48; r++) diag.skip("recall", "agent0", `r${r}`);
     const agents = diag.snapshot();
     assert.equal(Object.keys(agents).length, 65, "64 agents plus one overflow bucket");
     assert.equal(agents.other.capture.skipped.reason0, 36);
-    assert.equal(Object.keys(agents.agent0.recall.skipped).length, 33, "32 reasons plus other");
+    assert.equal(Object.keys(agents.agent0.recall.skipped).length, 41, "40 reasons plus other");
     assert.equal(agents.agent0.recall.skipped.other, 8);
     assert.equal(lines.length, 257, "256 log-once lines plus one cap notice");
     assert.match(lines.at(-1), /further new ones are counted only/);
@@ -669,6 +669,42 @@ describe("visible skips", () => {
     assert.ok(health.details.counters.lastRecallAt);
     assert.equal(health.details.counters.recall.distance.bestInjected["0.4-0.5"], 1);
     assert.equal(health.details.counters.recall.distance.closestDropped.none, 1);
+  });
+
+  test("the probe never pushes in-range hits out of the server's top-k (server ranks by boosted effective_distance)", async () => {
+    // The mock applies max_distance on `distance` and returns results in rank order: far but boosted
+    // hits rank first. Probing widens max_distance, so they could take every slot.
+    const far = (n) => Array.from({ length: n }, (_, i) => ({ ...hit(`drawer_w_r_far${i}`, "w", 0.65 + (i % 10) * 0.01, "far"), effective_distance: 0.1 }));
+    const near = { ...hit("drawer_w_r_near", "w", 0.3, "the in-range memory"), effective_distance: 0.3 };
+    const api = setup({ recallWings: ["w"] });
+    const searches = () => palace.toolCalls("mempalace_search").map((c) => [c.args.max_distance, c.args.limit]);
+    // Eight far hits: the probed call's 8 extra slots absorb them; one call.
+    palace.state.searchResults = [...far(8), near];
+    assert.match((await recall(api)).prependContext, /the in-range memory/);
+    assert.deepEqual(searches(), [[0.8, 14]]);
+    // Twenty: the probed call comes back full with fewer in-range hits than its unprobed limit, so it
+    // is re-run without the probe, exactly as memory_recall searches.
+    palace.state.requests.length = 0;
+    palace.state.searchResults = [...far(20), near];
+    const text = (await recall(api)).prependContext;
+    assert.match(text, /the in-range memory/, "auto-recall returns what memory_recall returns");
+    assert.doesNotMatch(text, /far/);
+    assert.deepEqual(searches(), [[0.8, 14], [0.6, 6]]);
+    const res = await tool(api, "memory_recall").execute("t", { query: "deploy window decision" });
+    assert.equal(res.details.count, 1);
+    assert.match((await status(api)).text, /closest dropped 0\.6-0\.7 2$/m, "telemetry still sees the far hits");
+  });
+
+  test("a hit without a numeric distance is dropped, never bucketed as NaN", async () => {
+    palace.state.searchResults = [
+      { drawer_id: "drawer_grace_r_1", wing: "grace", room: "r", text: "no distance at all", effective_distance: "close" },
+      hit("drawer_grace_r_2", "grace", 0.3, "a real hit"),
+    ];
+    const api = setup();
+    const text = (await recall(api)).prependContext;
+    assert.match(text, /a real hit/);
+    assert.doesNotMatch(text, /no distance/);
+    assert.match((await status(api)).text, /closest dropped none 1$/m);
   });
 
   test("distance buckets are fixed and half-open", () => {

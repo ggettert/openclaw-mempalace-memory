@@ -36,6 +36,12 @@ export type PalaceConfig = {
   shareArchiveAcrossAgents: boolean;
   /** When false (default), owner-private reads never see turns captured in shared conversations. */
   recallSharedInPrivate: boolean;
+  /**
+   * When true, a settle run's `conversation` audience rooted at the owner's own session counts as
+   * owner-private for pairing a delegated turn (README, "Delegated turns"). Off by default: it
+   * trusts every Gateway client with `operator.write` not to forge settle runs.
+   */
+  trustSettleAudience: boolean;
   logLevel: LogLevel;
 };
 
@@ -52,13 +58,14 @@ export const DEFAULTS = {
   archiveWing: "openclaw_conversations",
   shareArchiveAcrossAgents: false,
   recallSharedInPrivate: false,
+  trustSettleAudience: false,
   logLevel: "info" as LogLevel,
 };
 
 const KEYS = new Set([
   "url", "apiKey", "autoRecall", "autoCapture", "recallLimit", "recallTimeoutMs", "getTimeoutMs", "maxDistance",
   "recallWings", "excludeWings", "archiveWing", "archiveRoom", "agentRooms", "conversations", "shareArchiveAcrossAgents",
-  "recallSharedInPrivate", "logLevel",
+  "recallSharedInPrivate", "trustSettleAudience", "logLevel",
 ]);
 // Mirrored as `pattern` in openclaw.plugin.json; test/schema.test.mjs keeps them in sync.
 export const NAME = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$/;
@@ -328,6 +335,7 @@ export function parseConfig(input: unknown): PalaceConfig {
     conversations: conversations(input),
     shareArchiveAcrossAgents: bool(input, "shareArchiveAcrossAgents", DEFAULTS.shareArchiveAcrossAgents),
     recallSharedInPrivate: bool(input, "recallSharedInPrivate", DEFAULTS.recallSharedInPrivate),
+    trustSettleAudience: bool(input, "trustSettleAudience", DEFAULTS.trustSettleAudience),
     logLevel: logLevel as LogLevel,
   };
 }

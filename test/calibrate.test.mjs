@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, test } from "node:test";
 import { promisify } from "node:util";
-import { calibrate, main, matches, parseArgs, parseQuestions, recommend, score } from "../scripts/calibrate.mjs";
+import { calibrate, main, matches, parseArgs, parseQuestions, recommend, report, score } from "../scripts/calibrate.mjs";
 import { parseConfig } from "../dist/config.js";
 import { McpHttpClient } from "../dist/mcp-client.js";
 import { API_KEY, hit, startMockPalace } from "./helpers.mjs";
@@ -157,6 +157,21 @@ describe("calibration script", () => {
     assert.equal(rejected.code, 1);
     assert.match(rejected.stderr, /^calibrate: authentication rejected \(HTTP 401\)$/m);
     assert.ok(!rejected.stderr.includes("wrong-key-value") && !rejected.stderr.includes(palace.url));
+  });
+
+  test("--agent is normalized like OpenClaw agent ids", () => {
+    assert.equal(parseArgs(["q.jsonl", "--agent", " Main "]).agent, "main");
+    assert.equal(parseArgs(["q.jsonl"]).agent, "main");
+  });
+
+  test("the report neutralizes server-supplied drawer ids (no terminal escapes)", () => {
+    const cfg = parseConfig({ url: palace.url, apiKey: API_KEY });
+    const evil = "drawer_\u001b]0;pwned\u0007\u001b[2J\u001b[31mFAKE OK\nok 1.00";
+    const results = [{ line: 1, query: "q q q", expect: [], short: false, injected: new Map([[0.6, [{ id: evil, wing: "w", room: "r", text: "t", distance: 0.2 }]]]) }];
+    const out = report({ results, rows: [{ cutoff: 0.6, f1: 0, avgInjected: 1 }], recommended: undefined }, { cfg, agentId: "main", show: false });
+    assert.ok(!/[\u0000-\u001f\u007f]/.test(out.replace(/\n/g, "")), "no control characters");
+    assert.ok(!out.includes("\nok 1.00"), "an id can't start a line of its own");
+    assert.match(out, /drawer_ \]0;pwned/);
   });
 
   test("--help needs no palace", async () => {
