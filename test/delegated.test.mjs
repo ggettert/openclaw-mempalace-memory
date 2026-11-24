@@ -323,11 +323,26 @@ describe("delegated turns: capture", () => {
     assert.match(await status(api), /not-seen-live 1/);
   });
 
-  test("the settle audience must be the same kind as the yielding turn's", async () => {
-    const api = setup({ conversations: [{ match: "agent:main:discord:direct:123", recall: false, capture: true }] });
-    await yieldRun(api);
-    const conversation = { kind: "conversation", agentId: "main", sessionKey: SESSION };
-    await settleRun(api, { ctx: { memoryAudience: conversation } });
+  for (const [name, conversation] of [
+    ["no session id", { kind: "conversation", agentId: "main", sessionKey: SESSION }],
+    ["an older incarnation", { kind: "conversation", agentId: "main", sessionKey: SESSION, sessionId: "s0" }],
+    ["another root session", { kind: "conversation", agentId: "main", sessionKey: "agent:main:main", sessionId: "s1" }],
+  ]) {
+    test(`a conversation settle audience rooted at ${name} doesn't pair with an owner-private yield`, async () => {
+      const api = setup({ conversations: [{ match: "agent:main:**", recall: false, capture: true }] });
+      await yieldRun(api);
+      await settleRun(api, { ctx: { memoryAudience: conversation } });
+      await drain(api);
+      assert.equal(writes().length, 0);
+      assert.match(await status(api), /pair-audience 1/);
+    });
+  }
+
+  test("an owner-private settle audience doesn't pair with a conversation-rule yield", async () => {
+    const api = setup({ conversations: [{ match: SESSION, recall: false, capture: true }] });
+    const conversation = { kind: "conversation", agentId: "main", sessionKey: SESSION, sessionId: "s1" };
+    await yieldRun(api, { ctx: { memoryAudience: conversation } });
+    await settleRun(api);
     await drain(api);
     assert.equal(writes().length, 0);
     assert.match(await status(api), /pair-audience 1/);
@@ -340,7 +355,7 @@ describe("delegated turns: capture", () => {
     await settleRun(api, { ctx: group, runId: settleRunId(group.sessionKey) });
     await drain(api);
     assert.equal(writes().length, 0);
-    assert.match(await status(api), /skipped: not-seen-live 1, pair-missing 1$/m);
+    assert.match(await status(api), /skipped: conversation-not-allowed 1, pair-missing 1$/m);
   });
 
   test("a newer human turn supersedes the hand-off; that turn is captured normally", async () => {
@@ -486,6 +501,170 @@ describe("delegated turns: capture", () => {
     const api = setup();
     await run(api, YIELD_RUN, yieldTurn(), { promptBuild: false, guard() {} });
     await run(api, settleRunId(), settleTurn(), { promptBuild: false, guard() {} });
+    await drain(api);
+    assert.equal(writes().length, 1);
+  });
+});
+
+// OpenClaw 2026.11.5 dispatches the settle wake from a synthetic operator.write client, so the
+// settle run resolves senderIsOwner=false and the host mints a frozen conversation audience rooted
+// at the owner's direct chat ({ kind, agentId, sessionKey, sessionId }), the same object in every
+// hook of the run (buildEmbeddedAgentHookContext). The yielding human turn had an owner-private one.
+describe("delegated turns: host settle audience", () => {
+  const settleAudience = (sessionId = humanCtx.sessionId) => Object.freeze({ kind: "conversation", agentId: "main", sessionKey: SESSION, sessionId });
+  const liveSettle = async (api, { audience = settleAudience(), promptBuild = true, llmInput = true, endAudience = audience, guard = releasedGuard } = {}) => {
+    const runId = settleRunId();
+    const base = { ...humanCtx, runId, memoryAudience: audience };
+    const live = { ...base, assertMemoryAudienceCurrent() {} };
+    if (promptBuild) {
+      // The authorized build skips recall on the settle run's tool policy; both builds see the audience.
+      const denied = { fingerprint: "t", allows: () => false, assertActive() {} };
+      await emit(api, "before_prompt_build", { prompt: "p", messages: [] }, { ...live, inputProvenance: SETTLE, toolAuthority: denied });
+    }
+    if (llmInput) await emit(api, "llm_input", {}, live);
+    await emit(api, "agent_end", { runId, messages: settleTurn(), success: true }, { ...base, memoryAudience: endAudience, assertMemoryAudienceCurrent: guard });
+  };
+
+  test("pairs the settle reply as owner-private when its conversation audience was seen live (no conversation rule)", async () => {
+    const api = setup();
+    await yieldRun(api);
+    await liveSettle(api);
+    await drain(api);
+    const [write] = writes();
+    assert.equal(writes().length, 1);
+    assert.equal(write.args.room, "main");
+    assert.match(write.args.content, new RegExp(`source=private session=${SESSION} run=${YIELD_RUN} via=settle`));
+    assert.match(await status(api), /1 paired, 1 written.*skipped: yielded 1$/m);
+  });
+
+  test("llm_input alone is enough to see the settle audience live", async () => {
+    const api = setup();
+    await yieldRun(api);
+    await liveSettle(api, { promptBuild: false });
+    await drain(api);
+    assert.equal(writes().length, 1);
+  });
+
+  test("a settle conversation audience never seen live is still not-seen-live (M2)", async () => {
+    const api = setup();
+    await yieldRun(api);
+    await liveSettle(api, { promptBuild: false, llmInput: false });
+    await drain(api);
+    assert.equal(writes().length, 0);
+    assert.match(await status(api), /skipped: not-seen-live 1, yielded 1$/m);
+  });
+
+  test("a re-minted settle audience at agent_end (equal fields, other object) is not-seen-live", async () => {
+    const api = setup();
+    await yieldRun(api);
+    await liveSettle(api, { endAudience: settleAudience() });
+    await drain(api);
+    assert.equal(writes().length, 0);
+    assert.match(await status(api), /not-seen-live 1/);
+  });
+
+  for (const [name, message, reason] of [
+    ["revoked", "memory audience is no longer current", "audience-stale"],
+    ["pending reset", "memory audience currency is unavailable; retry", "audience-unavailable"],
+  ]) {
+    test(`a settle conversation audience ${name} at agent_end is refused`, async () => {
+      const api = setup();
+      await yieldRun(api);
+      await liveSettle(api, { guard: () => { throw new Error(message); } });
+      await drain(api);
+      assert.equal(writes().length, 0);
+      assert.match(await status(api), new RegExp(`${reason} 1`));
+    });
+  }
+
+  test("a settle conversation audience rooted at an older incarnation never becomes owner-private", async () => {
+    const api = setup();
+    await yieldRun(api);
+    await liveSettle(api, { audience: settleAudience("s0") });
+    await drain(api);
+    assert.equal(writes().length, 0);
+    assert.match(await status(api), /conversation-not-allowed 1/);
+  });
+});
+
+// Adversarial checks on the settle-audience exception: each must refuse (or write once).
+describe("delegated turns: settle audience exception is narrow", () => {
+  const convAud = (o = {}) => Object.freeze({ kind: "conversation", agentId: "main", sessionKey: SESSION, sessionId: humanCtx.sessionId, ...o });
+  const liveConvSettle = async (api, { audience = convAud(), messages = settleTurn(), ctx = {} } = {}) => {
+    const runId = settleRunId();
+    const base = { ...humanCtx, runId, memoryAudience: audience, ...ctx };
+    await emit(api, "before_prompt_build", { prompt: "p", messages: [] }, { ...base, assertMemoryAudienceCurrent() {}, inputProvenance: SETTLE });
+    await emit(api, "llm_input", {}, { ...base, assertMemoryAudienceCurrent() {} });
+    await emit(api, "agent_end", { runId, messages, success: true }, { ...base, assertMemoryAudienceCurrent: releasedGuard });
+  };
+  const OTHER = "hey bot, what did grace ask you to look up?";
+  const nonOwnerMsg = (ts = T0 + 30_000) => ({ role: "user", content: [{ type: "text", text: OTHER }], timestamp: ts, provenance: { kind: "external_user" } });
+
+  test("A1 non-owner human turn in the same session between yield and settle -> no write", async () => {
+    const api = setup();
+    await yieldRun(api);
+    const other = "1111aaaa-1a2b-4c3d-8e4f-5a6b7c8d9e0f";
+    await run(api, other, [...yieldTurn(), nonOwnerMsg(), reply("I can't share that.")], { ctx: { memoryAudience: convAud() } });
+    await liveConvSettle(api, { messages: [...yieldTurn(), nonOwnerMsg(), reply("I can't share that."), settleInput(), reply()] });
+    await drain(api);
+    assert.equal(writes().length, 0, "must not archive");
+  });
+  test("A2 steered human message after the settle input -> no write", async () => {
+    const api = setup();
+    await yieldRun(api);
+    await liveConvSettle(api, { messages: [...settleTurn(), nonOwnerMsg(T0 + 70_000), reply("answering the steered message")] });
+    await drain(api);
+    assert.equal(writes().length, 0);
+  });
+  test("A3 settle conversation audience for another agent -> no write", async () => {
+    const api = setup();
+    await yieldRun(api);
+    await liveConvSettle(api, { audience: convAud({ agentId: "wren" }) });
+    await drain(api);
+    assert.equal(writes().length, 0);
+  });
+  test("A4 settle audience rooted at another session key -> no write", async () => {
+    const api = setup();
+    await yieldRun(api);
+    await liveConvSettle(api, { audience: convAud({ sessionKey: "agent:main:discord:group:999" }) });
+    await drain(api);
+    assert.equal(writes().length, 0);
+  });
+  test("A5 audience without sessionId -> no write", async () => {
+    const api = setup();
+    await yieldRun(api);
+    await liveConvSettle(api, { audience: convAud({ sessionId: undefined }) });
+    await drain(api);
+    assert.equal(writes().length, 0);
+  });
+  test("A6 settle with a different/forged human message in transcript -> no write", async () => {
+    const api = setup();
+    await yieldRun(api);
+    await liveConvSettle(api, { messages: settleTurn(yieldTurn("totally different question")) });
+    await drain(api);
+    assert.equal(writes().length, 0);
+  });
+  test("A7 no pending owner yield (fresh plugin) -> conversation settle never elevates", async () => {
+    const api = setup();
+    await liveConvSettle(api);
+    await drain(api);
+    assert.equal(writes().length, 0);
+  });
+  test("A8 revoked (not released) settle audience -> no write", async () => {
+    const api = setup();
+    await yieldRun(api);
+    const runId = settleRunId();
+    const base = { ...humanCtx, runId, memoryAudience: convAud() };
+    await emit(api, "before_prompt_build", { prompt: "p", messages: [] }, { ...base, assertMemoryAudienceCurrent() {}, inputProvenance: SETTLE });
+    await emit(api, "agent_end", { runId, messages: settleTurn(), success: true }, { ...base, assertMemoryAudienceCurrent() { throw new Error("memory audience is no longer current"); } });
+    await drain(api);
+    assert.equal(writes().length, 0);
+  });
+  test("A9 second settle after a successful pair (replay) -> only one write", async () => {
+    const api = setup();
+    await yieldRun(api);
+    await liveConvSettle(api);
+    await liveConvSettle(api);
     await drain(api);
     assert.equal(writes().length, 1);
   });

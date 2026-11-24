@@ -627,7 +627,7 @@ not the human's. The plugin pairs the two:
    settle reply* as one drawer marked `via=settle`, with the yielding turn's run id. All of these
    must hold first:
    - the settle run's own audience is host-minted, was seen live during the run and was released
-     normally, and is the same kind as the yielding turn's;
+     normally, and is the same kind as the yielding turn's, with one exception (below);
    - the session incarnation (`sessionId`) is the same;
    - the human message is still in the transcript with the same hash and timestamp;
    - only tool activity, host wakes and the hand-off's own interim text lie between that message
@@ -635,6 +635,15 @@ not the human's. The plugin pairs the two:
 3. A newer human message in the session, a reset, the session ending, 6 h passing, or a silent
    settle reply drops the pending hand-off. Chained hand-offs (a settle run that yields again, with
    or without interim text) pair the final reply, up to 8 hops. Subagent, cron and ACP sessions never pair.
+
+**The one inferred audience.** OpenClaw 2026.11.5 sends the settle wake from an internal client
+without owner scope, so in the owner's direct chat the settle run gets a `conversation` audience
+rooted at that chat, not `owner-private`. The plugin treats that audience as owner-private for one
+purpose only, archiving the reply paired with an owner-private hand-off, and only when the audience
+was seen current in the same run, was released rather than revoked, belongs to this agent, and is
+rooted at the same session key and session id as the hand-off. Any other human message in the
+session first cancels the hand-off. This is the only place the plugin infers an audience instead of
+taking the host's; it will be removed once OpenClaw passes the requester's audience to settle runs.
 
 Pairing needs the provenance the embedded runtime stamps on the settle wake. CLI-backed agents
 (`claude-cli`) don't pair: their delegated turns count `no-reply` and their settle runs `not-human`.

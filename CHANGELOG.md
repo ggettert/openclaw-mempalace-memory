@@ -17,8 +17,9 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
   host's settle run that answers it has the host's wake as input. The plugin now keeps a bounded
   in-memory record per session: a hash of the human message (never the text), the session
   incarnation and the audience kind (256 sessions, 6 h). It pairs that record with the settle
-  run's reply. The settle run's own host-minted audience must allow capture, have been seen live,
-  and match the yielding turn's kind. The pair is captured as one drawer whose header carries the
+  run's reply. The settle run's own host-minted audience must have been seen live and either allow
+  capture with the yielding turn's kind, or be the conversation audience of the owner's own
+  session incarnation (see Fixed). The pair is captured as one drawer whose header carries the
   yielding run id and `via=settle`. A newer human message, a reset, session end, expiry or a silent
   settle drops the pending record. A turn that ends paused by `sessions_yield` is always a
   hand-off, even if it wrote interim text first: the interim text is not archived as the answer
@@ -127,6 +128,18 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 
 ### Fixed
 
+- Delegated turns now pair on OpenClaw 2026.11.5. The host sends the settle wake from an
+  internal client without owner scope. So in the owner's direct chat, the settle run gets a
+  `conversation` audience rooted at that chat, not `owner-private`. The plugin skipped every live
+  settle reply as `not-seen-live`. A current conversation audience is now noted live even without a
+  conversation rule. A settle reply pairs with an owner-private yield, and is archived as private,
+  only when three conditions hold:
+  - its own audience was seen current in that same run and is released, not revoked, at agent_end;
+  - that audience is rooted at the same session key and session id as the yielding turn;
+  - the run is the host's settle run (`announce:` run id, `subagent_settle` provenance).
+
+  Any other audience mismatch is still `pair-audience`. A shared conversation without a rule now
+  reports `conversation-not-allowed` instead of `not-seen-live`.
 - Auto-capture no longer depends on `before_prompt_build`. The plugin also notes the live memory
   audience in `llm_input`, so capture keeps working with `allowPromptInjection: false` (which only
   turns off auto-recall) and on turns where the host skips the authorized prompt build. A released
