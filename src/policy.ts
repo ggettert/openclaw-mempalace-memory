@@ -111,7 +111,19 @@ type Message = {
   toolName?: unknown;
   details?: unknown;
   customType?: unknown;
+  provider?: unknown;
+  openclawAutomation?: unknown;
 };
+
+/**
+ * A result the host wrote into the transcript on an automation's behalf (a scheduled job delivering
+ * into this session). It's host metadata the model can't produce, and it isn't the agent's answer to
+ * the human, so it may sit between a hand-off and its settle input.
+ */
+function isHostAutomationResult(message: Message): boolean {
+  const automation = message.openclawAutomation as { kind?: unknown } | undefined;
+  return message.role === "assistant" && message.provider === "openclaw" && typeof automation?.kind === "string";
+}
 
 /** Anthropic-shaped tool results arrive as user-role messages with only tool_result parts. */
 function isToolResult(message: Message): boolean {
@@ -310,6 +322,7 @@ export function pairedHuman(
     const message = messages[i] as Message;
     if (!message || typeof message !== "object") continue;
     if (message.role === "assistant") {
+      if (isHostAutomationResult(message)) continue;
       const text = messageText(message).trim();
       if (text && !known.has(textHash(text))) return { reason: "pair-ambiguous" };
       continue;
