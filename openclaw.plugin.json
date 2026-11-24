@@ -1,7 +1,7 @@
 {
   "id": "mempalace-memory",
   "name": "MemPalace Memory",
-  "version": "2.0.0-alpha.2",
+  "version": "2.0.0-alpha.3",
   "description": "MemPalace-backed long-term memory over HTTPS with wing-scoped auto-recall and human-turn auto-capture.",
   "kind": "memory",
   "categories": [
