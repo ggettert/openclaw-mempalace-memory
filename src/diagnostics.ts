@@ -3,7 +3,7 @@ import { McpError } from "./mcp-client.js";
 
 /** Bounds: distinct agents tracked, distinct skip reasons per agent, and log-once keys overall. */
 const MAX_AGENTS = 64;
-const MAX_REASONS = 24;
+const MAX_REASONS = 32;
 const MAX_LOGGED = 256;
 const OVERFLOW = "other";
 
@@ -32,7 +32,8 @@ const histogram = (extra: string[] = []): Histogram => Object.fromEntries([...DI
 export type DistanceTelemetry = { bestInjected: Histogram; closestDropped: Histogram };
 export type AgentCounters = {
   recall: { injected: number; noHits: number; skipped: Reasons; distance: DistanceTelemetry };
-  capture: { queued: number; written: number; alreadyPresent: number; dropped: number; failed: number; skipped: Reasons };
+  /** `paired`: queued captures that joined a yielded human turn with its settle reply. */
+  capture: { queued: number; paired: number; written: number; alreadyPresent: number; dropped: number; failed: number; skipped: Reasons };
   lastRecallAt?: string;
   lastCaptureAt?: string;
 };
@@ -78,7 +79,7 @@ export class Diagnostics {
           skipped: {},
           distance: { bestInjected: histogram(), closestDropped: histogram([NONE_DROPPED]) },
         },
-        capture: { queued: 0, written: 0, alreadyPresent: 0, dropped: 0, failed: 0, skipped: {} },
+        capture: { queued: 0, paired: 0, written: 0, alreadyPresent: 0, dropped: 0, failed: 0, skipped: {} },
       };
       this.agents.set(key, counters);
     }
@@ -184,7 +185,7 @@ export function formatStatus(params: {
       `agent ${id}: memory ${id === OVERFLOW ? "n/a (other agents)" : params.enabled(id) ? "enabled" : "disabled"}`,
       `  recall: ${recall.injected} injected, ${recall.noHits} no hits, last ${lastRecallAt ?? "never"}; skipped: ${reasons(recall.skipped)}`,
       `  recall distance: best injected ${buckets(recall.distance.bestInjected)}; closest dropped ${buckets(recall.distance.closestDropped)}`,
-      `  capture: ${capture.queued} queued, ${capture.written} written, ${capture.alreadyPresent} already present, ` +
+      `  capture: ${capture.queued} queued, ${capture.paired} paired, ${capture.written} written, ${capture.alreadyPresent} already present, ` +
         `${capture.dropped} dropped, ${capture.failed} failed, last ${lastCaptureAt ?? "never"}; skipped: ${reasons(capture.skipped)}`,
     );
   }
