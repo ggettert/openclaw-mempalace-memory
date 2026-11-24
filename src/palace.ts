@@ -16,6 +16,12 @@ const MAX_HIT_CHARS = 20_000;
  * the nearest dropped hit was. Those hits are never returned or injected.
  */
 export const PROBE_MARGIN = 0.2;
+/**
+ * Extra results asked of each search call while probing, so far hits the server ranks first (closet
+ * and hybrid boosts) don't take the slots of in-range ones. A call that still comes back full with
+ * fewer in-range hits than it would have returned unprobed is re-run without the probe.
+ */
+const PROBE_EXTRA = 8;
 
 /** Content-free facts about one search, for distance telemetry. */
 export type SearchStats = {
@@ -57,8 +63,10 @@ function toHits(payload: any): RecallHit[] {
       room: String(r.room ?? "").slice(0, 200),
       text: r.text.slice(0, MAX_HIT_CHARS),
       distance: typeof r.distance === "number" ? r.distance : Number(r.effective_distance ?? 2),
-      ...(typeof r.effective_distance === "number" ? { rank: r.effective_distance } : {}),
-    }));
+      ...(Number.isFinite(r.effective_distance) ? { rank: r.effective_distance } : {}),
+    }))
+    // A hit without a usable distance can't be cut or bucketed.
+    .filter((hit: RecallHit) => Number.isFinite(hit.distance));
 }
 
 export function normalizeQuery(query: string): string {
@@ -69,7 +77,8 @@ export function normalizeQuery(query: string): string {
  * In-scope candidates for a search, best rank first, before the maxDistance cut and the limit
  * (see selectHits). MemPalace filters one wing per call, so exact allow lists fan out per wing;
  * otherwise one over-fetched search is filtered client-side. `serverMaxDistance` is sent to the
- * server and enforced again here.
+ * server and enforced again here. With `probe` (auto-recall telemetry), hits past maxDistance never
+ * cost an in-range hit its place (see PROBE_EXTRA).
  *
  * With an archive scope, the archive wing is searched with a room filter for the agent's own
  * rooms (server-side, so other agents' archives can't crowd them out), and every hit in the archive
@@ -81,11 +90,11 @@ export async function searchCandidates(
   rawQuery: string,
   limit: number,
   timeoutMs: number,
-  { wing, serverMaxDistance = scope.maxDistance }: { wing?: string; serverMaxDistance?: number } = {},
+  { wing, serverMaxDistance = scope.maxDistance, probe = false }: { wing?: string; serverMaxDistance?: number; probe?: boolean } = {},
 ): Promise<RecallHit[]> {
   const query = normalizeQuery(rawQuery);
   if (!query) return [];
-  const base = { query, max_distance: serverMaxDistance };
+  const probing = probe && serverMaxDistance > scope.maxDistance;
   const wide = Math.min(100, Math.max(OVERFETCH, limit * 8));
   const { archive } = scope;
   const isArchive = (w: string) => archive !== undefined && canon(w) === canon(archive.wing);
@@ -103,9 +112,26 @@ export async function searchCandidates(
   const calls: Record<string, unknown>[] = exactWings
     ? exactWings.flatMap((w) => (isArchive(w) ? archiveCalls() : [{ wing: w, limit: scope.exclude && inArchiveWing(w) ? wide : limit }]))
     : [{ limit: wide }, ...ownRooms];
-  const payloads = await Promise.all(calls.map((args) => client.callTool("mempalace_search", { ...base, ...args }, timeoutMs)));
+  const search = (args: Record<string, unknown>, maxDistance: number, extra = 0) =>
+    client.callTool("mempalace_search", { query, max_distance: maxDistance, ...args, limit: Math.min(100, (args.limit as number) + extra) }, timeoutMs);
+  // While probing, each call asks for PROBE_EXTRA more. The server returns its top results by rank,
+  // so the in-range ones among them are the best-ranked in-range hits; when there are fewer of them
+  // than the unprobed call's limit and the call came back full, far hits may have crowded some
+  // out, and that call is re-run without the probe (its far hits still count for telemetry).
+  const run = async (args: Record<string, unknown>): Promise<RecallHit[]> => {
+    if (!probing) return toHits(await search(args, serverMaxDistance));
+    const payload = await search(args, serverMaxDistance, PROBE_EXTRA);
+    const probed = toHits(payload);
+    const returned = Array.isArray(payload?.results) ? payload.results.length : 0;
+    const full = returned >= Math.min(100, (args.limit as number) + PROBE_EXTRA);
+    const inRange = probed.filter((hit) => hit.distance <= scope.maxDistance);
+    if (!full || inRange.length >= (args.limit as number)) return probed;
+    const plain = toHits(await search(args, scope.maxDistance));
+    return [...plain, ...probed.filter((hit) => hit.distance > scope.maxDistance)];
+  };
+  const payloads = await Promise.all(calls.map(run));
   return payloads
-    .flatMap(toHits)
+    .flat()
     .filter((hit) => hit.distance <= serverMaxDistance && wingAllowed(scope, hit.wing) && archiveAllowed(archive, hit.wing, hit.room))
     .filter((hit) => !(scope.exclude && inArchiveWing(hit.wing) && scope.exclude(hit)))
     .sort((a, b) => (a.rank ?? a.distance) - (b.rank ?? b.distance));
@@ -142,7 +168,7 @@ export async function searchPalace(
   stats?: SearchStats,
 ): Promise<RecallHit[]> {
   const serverMaxDistance = stats ? Math.min(2, Math.round((scope.maxDistance + PROBE_MARGIN) * 1000) / 1000) : scope.maxDistance;
-  const candidates = await searchCandidates(client, scope, rawQuery, limit, timeoutMs, { wing, serverMaxDistance });
+  const candidates = await searchCandidates(client, scope, rawQuery, limit, timeoutMs, { wing, serverMaxDistance, probe: Boolean(stats) });
   const { hits, closestDropped } = selectHits(candidates, scope.maxDistance, limit);
   if (stats) stats.closestDropped = closestDropped;
   return hits;

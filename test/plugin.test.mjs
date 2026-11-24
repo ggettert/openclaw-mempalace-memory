@@ -671,6 +671,42 @@ describe("visible skips", () => {
     assert.equal(health.details.counters.recall.distance.closestDropped.none, 1);
   });
 
+  test("the probe never pushes in-range hits out of the server's top-k (server ranks by boosted effective_distance)", async () => {
+    // The mock applies max_distance on `distance` and returns results in rank order: far but boosted
+    // hits rank first. Probing widens max_distance, so they could take every slot.
+    const far = (n) => Array.from({ length: n }, (_, i) => ({ ...hit(`drawer_w_r_far${i}`, "w", 0.65 + (i % 10) * 0.01, "far"), effective_distance: 0.1 }));
+    const near = { ...hit("drawer_w_r_near", "w", 0.3, "the in-range memory"), effective_distance: 0.3 };
+    const api = setup({ recallWings: ["w"] });
+    const searches = () => palace.toolCalls("mempalace_search").map((c) => [c.args.max_distance, c.args.limit]);
+    // Eight far hits: the probed call's 8 extra slots absorb them; one call.
+    palace.state.searchResults = [...far(8), near];
+    assert.match((await recall(api)).prependContext, /the in-range memory/);
+    assert.deepEqual(searches(), [[0.8, 14]]);
+    // Twenty: the probed call comes back full with fewer in-range hits than its unprobed limit, so it
+    // is re-run without the probe, exactly as memory_recall searches.
+    palace.state.requests.length = 0;
+    palace.state.searchResults = [...far(20), near];
+    const text = (await recall(api)).prependContext;
+    assert.match(text, /the in-range memory/, "auto-recall returns what memory_recall returns");
+    assert.doesNotMatch(text, /far/);
+    assert.deepEqual(searches(), [[0.8, 14], [0.6, 6]]);
+    const res = await tool(api, "memory_recall").execute("t", { query: "deploy window decision" });
+    assert.equal(res.details.count, 1);
+    assert.match((await status(api)).text, /closest dropped 0\.6-0\.7 2$/m, "telemetry still sees the far hits");
+  });
+
+  test("a hit without a numeric distance is dropped, never bucketed as NaN", async () => {
+    palace.state.searchResults = [
+      { drawer_id: "drawer_grace_r_1", wing: "grace", room: "r", text: "no distance at all", effective_distance: "close" },
+      hit("drawer_grace_r_2", "grace", 0.3, "a real hit"),
+    ];
+    const api = setup();
+    const text = (await recall(api)).prependContext;
+    assert.match(text, /a real hit/);
+    assert.doesNotMatch(text, /no distance/);
+    assert.match((await status(api)).text, /closest dropped none 1$/m);
+  });
+
   test("distance buckets are fixed and half-open", () => {
     assert.deepEqual(DISTANCE_BUCKETS, ["<0.2", "0.2-0.3", "0.3-0.4", "0.4-0.5", "0.5-0.6", "0.6-0.7", "0.7-0.8", "0.8-1.0", ">=1.0"]);
     for (const [d, bucket] of [[0, "<0.2"], [0.19, "<0.2"], [0.2, "0.2-0.3"], [0.58, "0.5-0.6"], [0.6, "0.6-0.7"], [0.95, "0.8-1.0"], [1, ">=1.0"], [1.9, ">=1.0"]]) {
