@@ -91,6 +91,23 @@ type AudienceContext = {
 const stampsMessageProvenance = (ctx: { sandboxed?: unknown }) => typeof ctx.sandboxed === "boolean";
 
 /**
+ * A claude-cli-style run, recognized by what its agent_end positively carries, not by a missing
+ * field: the CLI runner ends the messages with the hook prompt it builds (`{ role, content,
+ * timestamp }`, nothing else) and the hook's own reply, the only host message with `api:
+ * "responses"` (OpenClaw 2026.11.5 dist/cli-runner-0BZgEm6-.mjs:133-157; the CLI's stored replies
+ * use `api: "cli"`, :260). Other runtimes without `sandboxed` (agentsapi, which takes steered input
+ * mid-run) get the full steering walk, which fails closed.
+ */
+function isCliRun(ctx: { sandboxed?: unknown }, messages: unknown[]): boolean {
+  if (stampsMessageProvenance(ctx) || messages.length < 2) return false;
+  const reply = messages.at(-1) as Record<string, unknown> | undefined;
+  const prompt = messages.at(-2) as Record<string, unknown> | undefined;
+  if (!reply || typeof reply !== "object" || reply.role !== "assistant" || reply.api !== "responses") return false;
+  if (!prompt || typeof prompt !== "object" || prompt.role !== "user" || typeof prompt.content !== "string") return false;
+  return Object.keys(prompt).every((key) => key === "role" || key === "content" || key === "timestamp");
+}
+
+/**
  * A requester settle run for an explicit `sessions_yield` batch: the host builds its run id as
  * `announce:requester-settle:<agent>:<session>:<child runs>:yield-<n>[:pause][:retry-<n>]` and keeps
  * that suffix when it hashes a long id. Deny-only: the id is not proof the host started the run.
@@ -601,7 +618,8 @@ function registerPlugin(api: OpenClawPluginApi): void {
   // of the human message, never its text) with the child sessions its own sessions_spawn calls
   // started and the tasks its own sessions_send calls queued, and pair it only with a settle run
   // whose wake names one of those children (`provenance.sourceSessionKey`), or a sent-to session
-  // when the settle's run id lists that task's run (one session can take several hand-offs' tasks).
+  // when the settle's run id is for a batch with that task's run (settlesRun; one session can take
+  // several hand-offs' tasks).
   // Only the newest hand-off per session is kept: a newer human turn supersedes it, so an older
   // cohort's settle never pairs with a newer message. Interim text a
   // yielding run wrote is never archived; its hashes let pairing tell it from unrelated assistant
@@ -618,6 +636,8 @@ function registerPlugin(api: OpenClawPluginApi): void {
     children: string[];
     /** Tasks the latest yielding run of the chain sent to existing sessions (sessions_send). */
     sent: SentTask[];
+    /** Run ids of everything that run spawned or sent (with `sent` only): the batch a settle id is built from. */
+    runs: string[];
     /** Hashes of the chain's interim assistant text (textHash), at most MAX_INTERIM. */
     interim: string[];
     createdAt: number;
@@ -686,7 +706,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       const sessionKey = ctx.sessionKey!;
       const seen = input?.sessionKey === ctx.sessionKey ? input : undefined;
       const seenLive = live !== undefined && live.audience === ctx.memoryAudience && live.sessionKey === ctx.sessionKey;
-      const shape = inspectTurn(event.messages, { runEnds: priorEnds, cli: !stampsMessageProvenance(ctx) });
+      const shape = inspectTurn(event.messages, { runEnds: priorEnds, cli: isCliRun(ctx, event.messages) });
 
       if (shape.kind === "settle") {
         // The wake's provenance and the run id only select this path; nothing here grants access.
@@ -704,7 +724,9 @@ function registerPlugin(api: OpenClawPluginApi): void {
         // The settle must be for this hand-off's own children: another hand-off's settle (an older
         // cohort, another sender's under dmScope "main") is skipped and leaves this one pending.
         const source = shape.source;
-        const bound = source !== undefined && (pending.children.includes(source) || pending.sent.some((task) => task.key === source && settlesRun(runId, task.run)));
+        const batch = { sessionKey, runs: pending.runs };
+        const bound =
+          source !== undefined && (pending.children.includes(source) || pending.sent.some((task) => task.key === source && settlesRun(runId, task.run, batch)));
         if (!bound || !YIELD_SETTLE_RUN.test(runId ?? "")) {
           return diag.skip("capture", agentId, "pair-unbound");
         }
@@ -737,6 +759,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
           if (shape.children.length === 0 && !shape.sent?.length) return drop("yield-unbound");
           pending.children = shape.children;
           pending.sent = shape.sent ?? [];
+          pending.runs = shape.runs ?? [];
           pending.interim = [...pending.interim, ...(shape.interim ?? [])].slice(0, MAX_INTERIM);
           return diag.skip("capture", agentId, "yielded");
         }
@@ -784,6 +807,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
           human: shape.human,
           children: shape.children,
           sent: shape.sent ?? [],
+          runs: shape.runs ?? [],
           interim: shape.interim ?? [],
           createdAt: Date.now(),
           hops: 0,
