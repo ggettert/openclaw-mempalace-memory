@@ -103,6 +103,34 @@ Claude CLI-backed agents (need OpenClaw 2026.11.10), shared-conversation rules, 
   `not-human`. New `yielded` and `pair-missing` / `pair-stale` / `pair-expired` /
   `pair-ambiguous` / `pair-audience` / `pair-hops`. Up to 32 distinct reasons are now tracked per agent (was 24).
 
+- **Recall calibration script** (`scripts/calibrate.mjs`, bin `openclaw-mempalace-calibrate`),
+  shipped in the package. It runs auto-recall's own search for a JSONL set of questions with the
+  drawer ids or `wing/room` names each should recall (or none), sweeps `maxDistance` cut-offs and
+  reports precision@k, recall@k, hit rate and noise, with a recommended cut-off. Read-only (only
+  `mempalace_search`); reads `MEMPALACE_URL` / `MEMPALACE_API_KEY` from the environment; prints
+  drawer text and questions only with `--show`. See "Calibrating maxDistance" in the README.
+- **Distance telemetry.** `/mempalace_status` shows a `recall distance` line per agent, and
+  `memory.status` counters carry `recall.distance`: fixed-bucket histograms of the best injected
+  distance and the closest distance the cut-off dropped. Distances only, no content or ids. To
+  observe dropped hits, auto-recall asks the server for hits up to 0.2 past `maxDistance` and
+  discards them.
+- Agent skill `mempalace-memory` (`skills/mempalace-memory/SKILL.md`), declared in the manifest and
+  shipped in the package. It explains how the palace is organized and when to use `memory_recall`
+  versus `memory_search`. It notes that auto-recall already adds a few memories, says when
+  `memory_store` is worth it and how to write a good drawer, and treats recalled text as untrusted
+  data. It also covers never storing secrets, memory in shared chats, and what to do when memory
+  seems missing.
+- Skipped recall and capture are now visible. The first time an agent skips for a given reason,
+  the plugin logs one `info` line naming the agent and reason. Later skips for that reason are only
+  counted. Logged pairs are capped at 256.
+- Per-agent in-memory counters. Recall: injected, no hits, and skips by reason. Capture: queued,
+  written, already present, dropped, failed, and skips by reason. Also the last recall and capture
+  times and the last palace connect, success, and error class. All are bounded and reset on reload.
+- `/mempalace_status`: a read-only, owner/operator-only command (`requireAuth` and
+  `operator.read`) that prints the plugin version, palace reachability, and each agent's memory
+  state and counters. It shows no content, session keys, URL or key. Gateway `memory.status`
+  health details carry the same per-agent counters.
+
 ### Security
 
 - **Host-started runs on CLI-backed agents are no longer archived as human turns.** From OpenClaw
@@ -169,36 +197,6 @@ Claude CLI-backed agents (need OpenClaw 2026.11.10), shared-conversation rules, 
 - Release: tests, packing and the tarball smoke test run in a job without `id-token: write`. The
   publish job only uploads that tarball, with a pinned npm (11.21.3). The smoke test uses the
   `openclaw` version the package is tested against.
-
-### Added
-
-- **Recall calibration script** (`scripts/calibrate.mjs`, bin `openclaw-mempalace-calibrate`),
-  shipped in the package. It runs auto-recall's own search for a JSONL set of questions with the
-  drawer ids or `wing/room` names each should recall (or none), sweeps `maxDistance` cut-offs and
-  reports precision@k, recall@k, hit rate and noise, with a recommended cut-off. Read-only (only
-  `mempalace_search`); reads `MEMPALACE_URL` / `MEMPALACE_API_KEY` from the environment; prints
-  drawer text and questions only with `--show`. See "Calibrating maxDistance" in the README.
-- **Distance telemetry.** `/mempalace_status` shows a `recall distance` line per agent, and
-  `memory.status` counters carry `recall.distance`: fixed-bucket histograms of the best injected
-  distance and the closest distance the cut-off dropped. Distances only, no content or ids. To
-  observe dropped hits, auto-recall asks the server for hits up to 0.2 past `maxDistance` and
-  discards them.
-- Agent skill `mempalace-memory` (`skills/mempalace-memory/SKILL.md`), declared in the manifest and
-  shipped in the package. It explains how the palace is organized and when to use `memory_recall`
-  versus `memory_search`. It notes that auto-recall already adds a few memories, says when
-  `memory_store` is worth it and how to write a good drawer, and treats recalled text as untrusted
-  data. It also covers never storing secrets, memory in shared chats, and what to do when memory
-  seems missing.
-- Skipped recall and capture are now visible. The first time an agent skips for a given reason,
-  the plugin logs one `info` line naming the agent and reason. Later skips for that reason are only
-  counted. Logged pairs are capped at 256.
-- Per-agent in-memory counters. Recall: injected, no hits, and skips by reason. Capture: queued,
-  written, already present, dropped, failed, and skips by reason. Also the last recall and capture
-  times and the last palace connect, success, and error class. All are bounded and reset on reload.
-- `/mempalace_status`: a read-only, owner/operator-only command (`requireAuth` and
-  `operator.read`) that prints the plugin version, palace reachability, and each agent's memory
-  state and counters. It shows no content, session keys, URL or key. Gateway `memory.status`
-  health details carry the same per-agent counters.
 
 ### Fixed
 
