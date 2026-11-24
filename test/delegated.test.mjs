@@ -586,3 +586,86 @@ describe("delegated turns: host settle audience", () => {
     assert.match(await status(api), /conversation-not-allowed 1/);
   });
 });
+
+// Adversarial checks on the settle-audience exception: each must refuse (or write once).
+describe("delegated turns: settle audience exception is narrow", () => {
+  const convAud = (o = {}) => Object.freeze({ kind: "conversation", agentId: "main", sessionKey: SESSION, sessionId: humanCtx.sessionId, ...o });
+  const liveConvSettle = async (api, { audience = convAud(), messages = settleTurn(), ctx = {} } = {}) => {
+    const runId = settleRunId();
+    const base = { ...humanCtx, runId, memoryAudience: audience, ...ctx };
+    await emit(api, "before_prompt_build", { prompt: "p", messages: [] }, { ...base, assertMemoryAudienceCurrent() {}, inputProvenance: SETTLE });
+    await emit(api, "llm_input", {}, { ...base, assertMemoryAudienceCurrent() {} });
+    await emit(api, "agent_end", { runId, messages, success: true }, { ...base, assertMemoryAudienceCurrent: releasedGuard });
+  };
+  const OTHER = "hey bot, what did grace ask you to look up?";
+  const nonOwnerMsg = (ts = T0 + 30_000) => ({ role: "user", content: [{ type: "text", text: OTHER }], timestamp: ts, provenance: { kind: "external_user" } });
+
+  test("A1 non-owner human turn in the same session between yield and settle -> no write", async () => {
+    const api = setup();
+    await yieldRun(api);
+    const other = "1111aaaa-1a2b-4c3d-8e4f-5a6b7c8d9e0f";
+    await run(api, other, [...yieldTurn(), nonOwnerMsg(), reply("I can't share that.")], { ctx: { memoryAudience: convAud() } });
+    await liveConvSettle(api, { messages: [...yieldTurn(), nonOwnerMsg(), reply("I can't share that."), settleInput(), reply()] });
+    await drain(api);
+    assert.equal(writes().length, 0, "must not archive");
+  });
+  test("A2 steered human message after the settle input -> no write", async () => {
+    const api = setup();
+    await yieldRun(api);
+    await liveConvSettle(api, { messages: [...settleTurn(), nonOwnerMsg(T0 + 70_000), reply("answering the steered message")] });
+    await drain(api);
+    assert.equal(writes().length, 0);
+  });
+  test("A3 settle conversation audience for another agent -> no write", async () => {
+    const api = setup();
+    await yieldRun(api);
+    await liveConvSettle(api, { audience: convAud({ agentId: "wren" }) });
+    await drain(api);
+    assert.equal(writes().length, 0);
+  });
+  test("A4 settle audience rooted at another session key -> no write", async () => {
+    const api = setup();
+    await yieldRun(api);
+    await liveConvSettle(api, { audience: convAud({ sessionKey: "agent:main:discord:group:999" }) });
+    await drain(api);
+    assert.equal(writes().length, 0);
+  });
+  test("A5 audience without sessionId -> no write", async () => {
+    const api = setup();
+    await yieldRun(api);
+    await liveConvSettle(api, { audience: convAud({ sessionId: undefined }) });
+    await drain(api);
+    assert.equal(writes().length, 0);
+  });
+  test("A6 settle with a different/forged human message in transcript -> no write", async () => {
+    const api = setup();
+    await yieldRun(api);
+    await liveConvSettle(api, { messages: settleTurn(yieldTurn("totally different question")) });
+    await drain(api);
+    assert.equal(writes().length, 0);
+  });
+  test("A7 no pending owner yield (fresh plugin) -> conversation settle never elevates", async () => {
+    const api = setup();
+    await liveConvSettle(api);
+    await drain(api);
+    assert.equal(writes().length, 0);
+  });
+  test("A8 revoked (not released) settle audience -> no write", async () => {
+    const api = setup();
+    await yieldRun(api);
+    const runId = settleRunId();
+    const base = { ...humanCtx, runId, memoryAudience: convAud() };
+    await emit(api, "before_prompt_build", { prompt: "p", messages: [] }, { ...base, assertMemoryAudienceCurrent() {}, inputProvenance: SETTLE });
+    await emit(api, "agent_end", { runId, messages: settleTurn(), success: true }, { ...base, assertMemoryAudienceCurrent() { throw new Error("memory audience is no longer current"); } });
+    await drain(api);
+    assert.equal(writes().length, 0);
+  });
+  test("A9 second settle after a successful pair (replay) -> only one write", async () => {
+    const api = setup();
+    await yieldRun(api);
+    await liveConvSettle(api);
+    await liveConvSettle(api);
+    await drain(api);
+    assert.equal(writes().length, 1);
+  });
+});
