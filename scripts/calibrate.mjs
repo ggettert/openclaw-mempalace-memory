@@ -5,6 +5,7 @@
 // the questions only with --show. Usage: see USAGE below or the README ("Calibrating maxDistance").
 import { readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
 import { ConfigError, canon, parseConfig, validApiKey } from "../dist/config.js";
 import { describeError } from "../dist/diagnostics.js";
 import { McpHttpClient } from "../dist/mcp-client.js";
@@ -52,7 +53,7 @@ export function parseArgs(argv) {
     else if (arg === "--json") opts.json = true;
     else if (arg === "--show") opts.show = true;
     else if (arg === "--config") opts.config = value(++i, arg);
-    else if (arg === "--agent") opts.agent = value(++i, arg);
+    else if (arg === "--agent") opts.agent = normalizeAgentId(value(++i, arg));
     else if (arg === "--timeout") opts.timeoutMs = Number(value(++i, arg));
     else if (arg === "--cutoffs") {
       opts.cutoffs = value(++i, arg).split(",").map(Number);
@@ -232,7 +233,7 @@ export function report({ results, rows, recommended }, { cfg, agentId, show }) {
     if (show) lines.push(`    query: ${neutralize(r.query).slice(0, SHOW_CHARS)}`);
     for (const hit of hits) {
       const mark = r.expect.some((e) => matches(e, hit)) ? "+" : "-";
-      lines.push(`    ${mark} ${hit.distance.toFixed(3)} ${neutralize(hit.wing)}/${neutralize(hit.room)} ${hit.id}`);
+      lines.push(`    ${mark} ${hit.distance.toFixed(3)} ${neutralize(hit.wing)}/${neutralize(hit.room)} ${neutralize(hit.id)}`);
       if (show) lines.push(`      ${neutralize(hit.text).slice(0, SHOW_CHARS)}`);
     }
   }
