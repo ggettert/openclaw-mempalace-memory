@@ -10,13 +10,26 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 
 ## [Unreleased]
 
+## [2.0.0-alpha.4] - 2026-11-24
+
+First published release (2.0.0-alpha.1 to 2.0.0-alpha.3 were never published; their changes are
+listed below). This release adds support for the official MemPalace server (`mempalace serve`,
+local or remote), fixes from an independent review of the delegated-turn parsing, and a docs
+restructure.
+
+Verified live on OpenClaw 2026.11.5 with embedded-runtime agents: auto-recall, auto-capture and
+`/mempalace_status`, against a palace server that reads `X-Api-Key` (`authScheme: "x-api-key"`).
+Verified end to end against MemPalace 3.12.0 `mempalace serve` on 127.0.0.1, with and without a
+token. Not yet verified live: Claude CLI-backed agents (need OpenClaw 2026.11.10),
+shared-conversation rules, install from npm/ClawHub.
+
 ### Changed
 
 - **Breaking: the API key is now sent as `Authorization: Bearer <key>` by default**, which is what
   official `mempalace serve` expects. 2.0.0-alpha.3 and earlier always sent `X-Api-Key`, which
   official serve rejects with 401. If your server or proxy reads `X-Api-Key` (for example a palace
-  daemon behind Caddy), set `authScheme: "x-api-key"` before upgrading, or every palace call fails
-  as `auth`.
+  daemon behind Caddy), set `authScheme: "x-api-key"` right after upgrading (older versions reject the
+  key), or every palace call fails as `auth`.
 
 ### Added
 
@@ -67,8 +80,7 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 
 ## [2.0.0-alpha.3] - 2026-11-24
 
-First published release (2.0.0-alpha.1 and 2.0.0-alpha.2 were never published; their changes are
-listed below). This release adds the fixes from the pre-public delta review of 2.0.0-alpha.2 and
+Not published. Its changes first ship in 2.0.0-alpha.4. This release adds the fixes from the pre-public delta review of 2.0.0-alpha.2 and
 live-shape fixes for delegated turns.
 
 Verified live on OpenClaw 2026.11.5 with embedded-runtime agents: auto-recall, auto-capture,
@@ -405,7 +417,8 @@ Not published. Its changes first ship in 2.0.0-alpha.2.
 - Public release setup: MIT license, `package-lock.json`, CI with version-sync and
   package-contents checks, and release, npm (trusted publishing) and ClawHub workflows.
 
-[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0-alpha.3...HEAD
-[2.0.0-alpha.3]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-alpha.3
+[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0-alpha.4...HEAD
+[2.0.0-alpha.4]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-alpha.4
+[2.0.0-alpha.3]: https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md#200-alpha3---2026-11-24
 [2.0.0-alpha.2]: https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md#200-alpha2---2026-11-24
 [2.0.0-alpha.1]: https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md#200-alpha1---2026-11-23
