@@ -101,9 +101,13 @@ answer).
 
 - Rows the host writes never count as human messages: host-started inputs (settle and announce
   wakes, exec completions; anything whose provenance isn't `external_user`), runtime-context rows,
-  and slash commands the command system answered.
+  and slash commands the command system answered. A command row has a `command-input:` key and no
+  provenance. A chat.send message never counts as one, whatever key its client picked.
 - On CLI-backed agents, a run's message appears twice in what the host reports, once as stored and
-  once as the prompt. The plugin uses the stored copy and counts it once.
+  once as the prompt. The plugin uses the stored copy and counts it once. A run counts as a CLI run
+  only when it ends with the prompt and reply the CLI runner adds (`api: "responses"`). Any other
+  runtime gets the full steering check, so a runtime the plugin doesn't recognize skips such turns
+  as `steered` instead of guessing.
 - Your own follow-ups that land in a still-running turn are skipped the same way.
 - Another sender's messages in a shared session also cancel a pending delegated turn of yours (see
   [Known limitations](#known-limitations)).
@@ -210,8 +214,10 @@ run id. All of these must hold first:
   `provenance.sourceSessionKey`, the first of the settled batch's helper session keys in sorted
   order), and the run id carries the host's `yield-<n>` batch generation. A helper session the turn
   sent a task to counts only together with that task's run: the settle run id must list it. (One
-  session can take tasks from several hand-offs. A run id the host hashed past 256 characters lists
-  none, so that settle is skipped.) Otherwise the run settles some other hand-off: it's skipped
+  session can take tasks from several hand-offs.) The host hashes run ids longer than 256
+  characters. With long agent ids that happens from about 3 tasks in a DM or 2 in a thread. A hashed
+  id must equal the id the host builds from exactly the runs the yielding turn spawned or sent.
+  Otherwise the run settles some other hand-off: it's skipped
   (`pair-unbound`) and the pending hand-off is kept.
 - The settle run's own audience was minted by the host, seen current during the run, released
   normally, and is the same kind as the yielding turn's (see the next section for owner DMs).
