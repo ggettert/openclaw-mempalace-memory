@@ -71,7 +71,7 @@ const MAX_WRITTEN_PER_SESSION = 64;
 const registeredApis = new WeakSet<object>();
 
 type AudienceContext = {
-  memoryAudience?: { kind: string; agentId: string; sessionKey?: string };
+  memoryAudience?: { kind: string; agentId: string; sessionKey?: string; sessionId?: string };
   assertMemoryAudienceCurrent?: () => void;
 };
 
@@ -446,12 +446,15 @@ function registerPlugin(api: OpenClawPluginApi): void {
   // The host starts agent_end without waiting and releases the turn's memory audience when the
   // attempt returns, so the audience is normally released inside agent_end. Remember, per run, that
   // it was current while the turn was live; agent_end accepts only that same audience object, and
-  // only when the host reports it released (not reset, deleted or otherwise revoked).
+  // only when the host reports it released (not reset, deleted or otherwise revoked). A current
+  // conversation audience is remembered even without a capture rule: a settle run in the owner's
+  // direct chat gets one (see the settle path in agent_end), and agent_end still checks access.
   const liveAudiences = new Map<string, { audience: object; sessionKey?: string }>();
   const MAX_LIVE_AUDIENCES = 256;
   const rememberLiveAudience = (ctx: AudienceContext & { runId?: string; agentId?: string; sessionKey?: string }) => {
     const agentId = ctx.runId && ctx.memoryAudience ? resolveEnabledAgentId(ctx.agentId) : undefined;
-    if (!agentId || !memoryAccess(ctx, agentId, currentConfig()).capture) return;
+    const access = agentId ? memoryAccess(ctx, agentId, currentConfig()) : undefined;
+    if (!access || !(access.capture || access.audience === "conversation")) return;
     liveAudiences.delete(ctx.runId!);
     liveAudiences.set(ctx.runId!, { audience: ctx.memoryAudience!, sessionKey: ctx.sessionKey });
     if (liveAudiences.size > MAX_LIVE_AUDIENCES) liveAudiences.delete(liveAudiences.keys().next().value!);
@@ -653,7 +656,22 @@ function registerPlugin(api: OpenClawPluginApi): void {
           return diag.skip("capture", agentId, "yielded");
         }
         if (shape.outcome !== "reply") return drop(shape.outcome);
-        const access = memoryAccess(ctx, agentId, current, { acceptReleased: seenLive });
+        let access = memoryAccess(ctx, agentId, current, { acceptReleased: seenLive });
+        // The host dispatches the settle wake from a synthetic client without owner scope, so in the
+        // owner's direct chat it mints a conversation audience rooted at this session. When that
+        // audience was seen current in this run and is rooted at the exact incarnation the owner's
+        // yielding turn was verified in, the reply answers that turn: archive it as owner-private.
+        const audience = ctx.memoryAudience;
+        if (
+          pending.audience === "owner-private" &&
+          access.audience === "conversation" &&
+          seenLive &&
+          audience?.kind === "conversation" &&
+          audience.sessionKey === sessionKey &&
+          audience.sessionId === ctx.sessionId
+        ) {
+          access = { recall: true, capture: true, store: true, audience: "owner-private" };
+        }
         if (!access.capture) return drop(audienceReason(access.audience));
         if (access.audience !== pending.audience || access.rule?.match !== pending.ruleMatch) return drop("pair-audience");
         const human = pairedHuman(event.messages, shape.input, pending.human, pending.interim);
