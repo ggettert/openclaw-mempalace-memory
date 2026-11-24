@@ -3,14 +3,15 @@ import { McpError } from "./mcp-client.js";
 
 /** Bounds: distinct agents tracked, distinct skip reasons per agent, and log-once keys overall. */
 const MAX_AGENTS = 64;
-const MAX_REASONS = 24;
+const MAX_REASONS = 32;
 const MAX_LOGGED = 256;
 const OVERFLOW = "other";
 
 type Reasons = Record<string, number>;
 export type AgentCounters = {
   recall: { injected: number; noHits: number; skipped: Reasons };
-  capture: { queued: number; written: number; alreadyPresent: number; dropped: number; failed: number; skipped: Reasons };
+  /** `paired`: queued captures that joined a yielded human turn with its settle reply. */
+  capture: { queued: number; paired: number; written: number; alreadyPresent: number; dropped: number; failed: number; skipped: Reasons };
   lastRecallAt?: string;
   lastCaptureAt?: string;
 };
@@ -51,7 +52,7 @@ export class Diagnostics {
       const key = this.agents.size < MAX_AGENTS ? agentId : OVERFLOW;
       counters = this.agents.get(key) ?? {
         recall: { injected: 0, noHits: 0, skipped: {} },
-        capture: { queued: 0, written: 0, alreadyPresent: 0, dropped: 0, failed: 0, skipped: {} },
+        capture: { queued: 0, paired: 0, written: 0, alreadyPresent: 0, dropped: 0, failed: 0, skipped: {} },
       };
       this.agents.set(key, counters);
     }
@@ -144,7 +145,7 @@ export function formatStatus(params: {
     lines.push(
       `agent ${id}: memory ${id === OVERFLOW ? "n/a (other agents)" : params.enabled(id) ? "enabled" : "disabled"}`,
       `  recall: ${recall.injected} injected, ${recall.noHits} no hits, last ${lastRecallAt ?? "never"}; skipped: ${reasons(recall.skipped)}`,
-      `  capture: ${capture.queued} queued, ${capture.written} written, ${capture.alreadyPresent} already present, ` +
+      `  capture: ${capture.queued} queued, ${capture.paired} paired, ${capture.written} written, ${capture.alreadyPresent} already present, ` +
         `${capture.dropped} dropped, ${capture.failed} failed, last ${lastCaptureAt ?? "never"}; skipped: ${reasons(capture.skipped)}`,
     );
   }
