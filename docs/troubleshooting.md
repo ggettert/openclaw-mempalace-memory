@@ -1,0 +1,254 @@
+# Troubleshooting
+
+When memory stops working, recall and capture are skipped quietly, so a chat never stalls. These
+tools show you why.
+
+- [`/mempalace_status`](#mempalace_status)
+- [Skip reasons](#skip-reasons)
+- [Log lines](#log-lines)
+- [Common problems](#common-problems)
+- [Slow or partial results](#slow-or-partial-results)
+
+## `/mempalace_status`
+
+A read-only chat command for owners. Gateway clients need `operator.read`. It doesn't contact the
+palace; it reports what the plugin has seen since it loaded.
+
+```text
+mempalace-memory 2.0.0-alpha.3 (auto-recall on, auto-capture on)
+palace: last connect ok at 2026-11-23T18:00:01.112Z; last ok 2026-11-23T18:20:44.090Z; last error timeout at 2026-11-23T18:05:12.400Z
+agent main: memory enabled
+  recall: 41 injected, 9 no hits, last 2026-11-23T18:20:43.871Z; skipped: back-off 2, conversation-not-allowed 5, short-query 14, timeout 1
+  recall distance: best injected <0.2 6, 0.2-0.3 11, 0.3-0.4 15, 0.4-0.5 7, 0.5-0.6 2; closest dropped 0.6-0.7 21, 0.7-0.8 12, none 17
+  capture: 38 queued, 6 paired, 37 written, 1 already present, 0 dropped, 0 failed, last 2026-11-23T18:20:44.090Z; skipped: subagent 12, trigger:heartbeat 30, yielded 6
+Counters reset when the plugin reloads.
+```
+
+**Header.** Version, and whether `autoRecall` / `autoCapture` are on. Turning either off isn't
+counted per turn; the header shows it. If the live config is invalid, a
+`config: INVALID, memory is off until fixed: …` line follows, with the reason.
+
+**`palace:`** The last connect, the last successful call and the last error. Errors show their
+class only: `timeout`, `auth`, `http`, `protocol`, `tool`, `closed`, `config` or `error`.
+
+**`recall:`** Auto-recall only. `injected` counts turns that got memories, `no hits` turns where
+nothing was close enough, then skips by [reason](#skip-reasons).
+
+**`recall distance:`** Two histograms of cosine distance, for tuning `maxDistance`.
+
+- Buckets: `<0.2`, `0.2-0.3`, `0.3-0.4`, `0.4-0.5`, `0.5-0.6`, `0.6-0.7`, `0.7-0.8`, `0.8-1.0`
+  and `>=1.0` (lower bound included). Empty buckets are left out.
+- `best injected`: per recall that added memories, the distance of the closest one.
+- `closest dropped`: per completed recall, the closest in-scope hit that `maxDistance` cut. `none`
+  means nothing in scope was within 0.2 past the cut-off.
+- To see dropped hits, auto-recall asks the server for hits up to 0.2 past `maxDistance`, with 8
+  more results per search, and throws them away unread. If a search comes back full with fewer
+  in-range hits than it would otherwise return, the plugin repeats it without the margin, so this
+  never changes what is recalled.
+- Distances only, never queries, drawer ids or content.
+
+**`capture:`** Auto-capture only. `queued` writes accepted, `paired` delegated turns paired with
+their settle reply, `written` new drawers, `already present` drawers the palace already had,
+`dropped` writes refused because the queue was full or stopping, `failed` writes that gave up
+(after 3 attempts, or while stopping) and capture errors, then skips by reason.
+
+**Limits.** Counters live in memory, per agent: up to 64 agents and 40 reasons each. Anything
+beyond that is grouped as `other`. They reset when the plugin reloads (any config edit). Gateway
+`memory.status` carries the same counters in its health details, for operators and the agent's
+owner-private sessions.
+
+The command is named `mempalace_status`, not `mempalace`, so it doesn't shadow the official
+MemPalace skill's `/mempalace` command. If the config is invalid when the plugin loads, the
+command doesn't exist (see [Common problems](#common-problems)).
+
+## Skip reasons
+
+The first time an agent skips recall or capture for a reason, the plugin logs one `info` line.
+Later skips for the same reason are only counted:
+
+```text
+mempalace-memory: capture skipped for agent main: audience-missing (further skips of this kind are counted, not logged)
+```
+
+Lines name the agent id and the reason only, never message content, session keys, URLs or keys.
+At most 256 agent-and-reason pairs are logged; after that, new ones are only counted.
+`logLevel: "warn"` or `"error"` hides these lines. Past 40 reasons for one agent, new ones are
+counted under `other`.
+
+### Who may use memory
+
+| Reason | Where | Meaning |
+| --- | --- | --- |
+| `conversation-not-allowed` | both | A shared conversation that no `conversations` rule opts in for this kind of access. |
+| `audience-missing` | both | The turn had no memory audience (for example, missing or stale session lineage). |
+| `audience-other-agent` | both | The turn's memory audience belongs to another agent. |
+| `audience-stale` | both | The audience is no longer current. For capture, this covers a session that was reset, deleted or reassigned while the turn ran; such turns are not archived. |
+| `audience-unavailable` | both | The host couldn't confirm the audience right now (a reset was pending). |
+| `audience-<kind>` | both | The host gave the turn an audience kind the plugin doesn't grant memory to (anything other than owner-private or conversation). |
+| `not-seen-live` | both | The run's memory audience was already released. For capture: the plugin never saw it current during the run, so it can't tell a normal end from a revocation. |
+| `config-invalid` | both | The live config doesn't parse. Memory is off until it's fixed; the status header says why. |
+| `memory-disabled` | both | `memory.search.enabled` is `false` for the agent. |
+| `incognito` | both | An incognito session. Never recalled into, never captured. |
+| `stopped` | both | The plugin instance was stopping (for example, during a config reload). |
+| `no-tool-authority`, `tool-policy` | recall | The turn's tool policy doesn't allow `memory_recall`. |
+
+### Recall
+
+| Reason | Meaning |
+| --- | --- |
+| `no-text` | The message has no text (for example, image only). |
+| `short-query` | Fewer than 3 words (see [tune the recall cut-off](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-tune-the-recall-cut-off)). |
+| `timeout`, `error` | This search failed. A timeout or a connection, auth or protocol error also starts a 60 s back-off for the agent. Errors the palace returns for one request (for example, a rejected wing name) don't. |
+| `back-off` | A recent palace failure; recall is paused for this agent for up to 60 s. |
+
+### Capture: not a human turn
+
+These are expected. Only turns a person sent are archived.
+
+| Reason | Meaning |
+| --- | --- |
+| `subagent`, `automation`, `acp`, `heartbeat` | A subagent, cron or scheduled job, ACP or heartbeat session. |
+| `trigger:<name>` | The run wasn't started by a user message, for example `trigger:heartbeat`. `trigger:missing` means the host didn't say. |
+| `no-session-key` | The run has no session key. |
+| `not-human` | The host started the run, not a person: a subagent settle or announce run (`announce:…` run id), a `sessions_send` message, an exec completion or other system input. The host says so in the run's input provenance. |
+| `provenance-unknown` | CLI-backed agents only. The plugin never saw who started this run (its prompt-build hook didn't run, for example with `allowPromptInjection: false`), and the CLI runtime doesn't record it on the message. The turn is skipped rather than guessed. |
+| `no-agent-id` | The run had no agent id. Counted under `agent unknown`. |
+
+### Capture: nothing to archive
+
+| Reason | Meaning |
+| --- | --- |
+| `failed-turn` | The run failed. |
+| `no-messages` | The run reported no messages. |
+| `no-user-text` | The human message has no text (for example, image only). |
+| `no-reply` | The run wrote no assistant text: it only called tools, or a `sessions_yield` didn't pause it. Also delegated turns on CLI-backed agents, which can't pair. |
+| `silent-reply` | The reply was a silent marker (`NO_REPLY`, `HEARTBEAT_OK`). |
+| `steered` | The run took in more than one human message (a second one with no reply in between, or one after a reply that didn't end an earlier run), so someone else may have steered into it. See [Shared sessions and steering](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#shared-sessions-and-steering). A steered turn that yields records no hand-off. |
+
+### Capture: delegated turns
+
+See [Delegated turns](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#delegated-turns-beta).
+
+| Reason | Meaning |
+| --- | --- |
+| `yielded` | Not a loss. The turn handed off with `sessions_yield`; its answer will come from the settle run. `paired` counts the captures that followed. |
+| `yield-unbound` | A turn (or chained settle run) paused by `sessions_yield` without an accepted `sessions_spawn` or `sessions_send` result to bind its settle to, for example workers started some other way. Nothing is recorded; the hand-off is lost. |
+| `pair-missing` | A settle reply with no pending hand-off (plugin reload, or a newer human message replaced it), or whose human message is no longer in the transcript. |
+| `pair-stale` | A different session incarnation (the session was reset in between). |
+| `pair-expired` | More than 6 h since the hand-off. |
+| `pair-ambiguous` | Other input or assistant text lies between the human message and the settle reply. |
+| `pair-audience` | The settle run's audience is a different kind from the hand-off's. Includes an owner DM on OpenClaw 2026.11.5 with `trustSettleAudience` off. |
+| `pair-hops` | More than 8 chained hand-offs. |
+| `pair-unbound` | A settle run for some other hand-off. Its wake doesn't name a helper that the pending hand-off's own `sessions_spawn` calls started (or a session its own `sessions_send` calls sent a task to, with that task's run listed in the settle run id), or its run id lacks the host's `yield-<n>` generation. Examples: an older hand-off's helpers finishing after a newer one, or another sender's under `dmScope: "main"`. The pending hand-off is kept. |
+
+## Log lines
+
+All lines start with `mempalace-memory:`. None carry message content, session keys, the URL or
+keys.
+
+| Line | Level | Meaning |
+| --- | --- | --- |
+| `registered (provider mempalace-memory, lazy connect)` | info | The plugin loaded with a valid config. |
+| `connected` | info | The background warm-up reached the palace. |
+| `warm-up failed, will retry lazily: …` | warn | The palace didn't answer at start. The first real call tries again. |
+| `disabled until configured (…)` | warn | The config is missing or invalid at load. The plugin does nothing else. |
+| `live config is invalid; recall, capture and memory tools are off until it is fixed: …` | warn | A running instance read an invalid config. Repeats at most every 10 minutes per error. |
+| `recall failed for agent <id>, backing off 60s: …` | warn | Recall failed and the agent's recall is paused for 60 s. Without "backing off", the palace rejected only that request. |
+| `capture <job> dropped: …` | warn | A write gave up after 3 attempts, or while the plugin was stopping. |
+| `capture queue full or stopped; dropped <job>` | warn | 32 writes were already pending, or the plugin was stopping. |
+| `memory_store failed for agent <id>: …` | warn | A `memory_store` write failed. |
+| `stopped with <n> capture writes unfinished` | warn | Writes still pending after the 4 s drain on shutdown. |
+
+With `logLevel: "debug"`, debug lines appear at `info`, prefixed `[debug]`, including the server's
+error details cut to one line.
+
+## Common problems
+
+**No `registered` line, or `disabled until configured (…)`.**
+The config is missing or invalid. The text in brackets says which key. Common causes: `hooks` put
+inside `config`, a wing name with a character outside letters, digits, space, `_ . -`, or an
+`http://` URL to a host that isn't loopback. Check `plugins.slots.memory` is `"mempalace-memory"`,
+and if you use `plugins.allow`, that it lists `"mempalace-memory"`.
+
+**`/mempalace_status` doesn't exist.** The plugin loaded with an invalid config and registered
+only a placeholder. Fix the config; the plugin reloads on save.
+
+**`config: INVALID` in the status.** An edit broke the config while the plugin ran. Memory is off
+(it never falls back to the old config) until you fix the key named in the line.
+
+**401 right after upgrading from 2.0.0-alpha.3 or earlier.** The key is now sent as
+`Authorization: Bearer` by default. Older versions always sent `X-Api-Key`. If your server or
+proxy reads `X-Api-Key`, set `authScheme: "x-api-key"`. The status shows `last error auth`, and
+`memory_recall` returns `error: auth`.
+
+**`last error auth`, or a 401 / 403.** See
+[fix a 401 or 403](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-fix-a-401-or-403).
+
+**`warm-up failed`, or `last error http` / `timeout`, with a local hub.** A refused connection
+shows as `http` (`network error` in the log). Check the hub runs:
+`curl http://127.0.0.1:8765/healthz` should answer `ok`. Use `127.0.0.1` or `localhost` in `url`;
+`mempalace serve --host ::1` doesn't start on MemPalace 3.12.0.
+
+**Recall never adds anything.**
+
+- `skipped: tool-policy` or `no-tool-authority`: allow `memory_recall` in the tool policy (for
+  example with `tools.alsoAllow`).
+- Lots of `short-query`: expected for short messages.
+- `no hits` high and `closest dropped` buckets just above your cut-off: raise `maxDistance` in
+  steps of 0.05.
+- No recall line at all for the agent: check `hooks.allowPromptInjection` isn't `false`, and that
+  `autoRecall` is on.
+
+**Recall adds unrelated memories.** Lower `maxDistance`, and keep raw code mirrors in
+`excludeWings`. See [tune the recall cut-off](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-tune-the-recall-cut-off).
+
+**`memory_recall` or `memory_store` is missing.** Both are offered only where the turn's audience
+allows them. `memory_store` exists only in the owner's private chats. In a shared chat,
+`memory_recall` needs a rule with `recall: true`. Also check the tool policy and
+`memory.search.enabled` for the agent.
+
+**`memory_recall` says "Memory recall is unavailable right now."** The tool result names why:
+`not-allowed` (access changed since the tool was offered), `wing-out-of-scope` (the `wing`
+argument is invalid or outside `recallWings` / `excludeWings`), `back-off` (a recent palace
+failure), or an error class.
+
+**Nothing in a group chat.** Expected. Shared conversations need a `conversations` rule. Look for
+`conversation-not-allowed` in the status.
+
+**Claude CLI agents don't capture.** You need OpenClaw 2026.11.10 or newer (before that, the
+status shows `audience-missing`). `provenance-unknown` means `hooks.allowPromptInjection` is off;
+turn it back on.
+
+**A delegated turn wasn't archived.** Look for a `pair-*` reason in the status and the
+[delegated-turn table](#capture-delegated-turns). In your own DMs on OpenClaw 2026.11.5,
+`pair-audience` is expected unless you turned on `trustSettleAudience` (read
+[what it trusts](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#owner-dms-on-openclaw-2026115-trustsettleaudience)
+first).
+
+**Captures fail against a local `mempalace serve`.** A hub started with `--read-only` hides the
+tools that write. Restart it without the flag.
+
+## Slow or partial results
+
+- **Slow `get_drawer` on MemPalace 3.9.0.** An upstream bug (#2619) makes `mempalace_get_drawer`
+  take 7–10 s for any drawer id. It's fixed in 3.11.0 (PR #2650); on 3.12.0 a get takes about
+  10–20 ms. For older servers, `memory.get` has its own `getTimeoutMs` (default 15 s). When it
+  times out, the get fails with a "memory get unavailable" error (never "not found"), and recall
+  doesn't back off. Auto-recall and `memory_recall` use search results only and never call
+  `get_drawer`.
+- **Slow writes.** `mempalace_add_drawer` takes about 10 s on 3.9.0 and about 8.5 s on 3.12.0 (the
+  server checks for duplicates), and concurrent adds wait for each other on the server. So writes
+  use a 30 s timeout. At shutdown the capture queue drains for 4 s (the host gives plugin services
+  5 s on reload). A write still running then is abandoned by the plugin, but may still complete on
+  the server.
+- **Search latency.** A warm `mempalace_search` takes 0.3–0.8 s. The first request after start
+  includes the MCP `initialize` handshake. A background warm-up runs when the plugin starts.
+- **Fewer memories than `recallLimit`.** With `prefix*` patterns or more than 8 exact
+  `recallWings`, the plugin runs one search over all wings (up to 100 candidates) and filters the
+  results itself. If most close matches are out of scope, fewer come back.
+- **Extra searches with agent isolation.** With `shareArchiveAcrossAgents: false` (the default),
+  each recall runs up to 2 extra room-filtered searches in parallel: little added wait, up to 3×
+  the search load on the palace.
+- **Wing names with `-` became `_`.** MemPalace 3.12 stores new wing names with hyphens turned into
+  underscores (`my-wing` becomes `my_wing`), and drawer ids follow. Wing matching in
+  `recallWings` / `excludeWings` accepts either spelling.
