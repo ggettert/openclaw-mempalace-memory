@@ -43,8 +43,8 @@ openclaw plugins install --link "$PWD"
 
 ## Design rules
 
-The plugin is deliberately small (about 1,200 source lines) and modeled on OpenClaw's bundled
-`memory-lancedb`. Please keep it that way:
+The plugin is deliberately small (about 2,100 lines of TypeScript, not counting comments and blank
+lines) and modeled on OpenClaw's bundled `memory-lancedb`. Please keep it that way:
 
 - `register()` must never throw and must make no network calls. Bad config registers a
   placeholder service that logs a warning.
@@ -110,6 +110,7 @@ Squash noisy WIP commits before opening a PR.
 - **Body:** Describe *what* changed and *why*. If the PR addresses an issue, link it: `Closes #7`.
 - **CI:** All checks must pass before merge.
 - Small, focused PRs preferred. Update `CHANGELOG.md` under `[Unreleased]`.
+- User-visible changes update the docs: `README.md` for the quick start, `docs/` for details.
 - At least one maintainer approval is required to merge to `main`.
 
 ## Where to File Things

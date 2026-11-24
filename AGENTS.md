@@ -15,6 +15,7 @@ over new ones.
 - `src/capture-queue.ts`: bounded per-session write queue.
 - `src/diagnostics.ts`: counters, log-once skip lines, status text.
 - `skills/mempalace-memory/SKILL.md`: agent skill shipped in the package.
+- `docs/`: user docs (configuration, FAQ, privacy and security, troubleshooting). Not shipped in the package.
 - `test/`: `node:test` suite (mock palace). `scripts/`: live smoke and isolated-turn checks against a real palace,
   and `calibrate.mjs`, the read-only calibration CLI (shipped in the package; search only, no content without `--show`).
 
@@ -27,10 +28,11 @@ over new ones.
   ids or `senderIsOwner`.
   One documented exception, opt-in and off by default (`trustSettleAudience`): a settle run's
   `conversation` audience rooted at the owner's own session incarnation is treated as owner-private
-  only to pair its reply with an owner-private hand-off bound to that settle's children (README,
-  "Delegated turns"). The settle markers (`announce:` run id, `subagent_settle` provenance) don't
-  prove the host started a run: any `operator.write` client can set them, so enabling the option
-  trusts every such client. Never widen it or turn it on by default; remove it if OpenClaw passes the
+  only to pair its reply with an owner-private hand-off bound to that settle's children
+  (`docs/privacy-and-security.md`, "Delegated turns"). The settle markers (`announce:` run id,
+  `subagent_settle` provenance) don't prove the host started a run: any `operator.write` client can
+  set them, so enabling the option trusts every such client. Never widen it or turn it on by default;
+  remove it if OpenClaw passes the
   requester's audience to settle runs.
 - Delegated pairing binds each hand-off to the child session keys its own `sessions_spawn` results
   name, and a settle pairs only when its wake's `provenance.sourceSessionKey` is one of them. Every
@@ -57,7 +59,11 @@ over new ones.
   `src/config.ts` (`test/schema.test.mjs` checks that the schema accepts exactly what `parseConfig`
   accepts); `version` matches `package.json` (CI checks this).
 - `package.json` `files` and the CI package-contents check list the same shipped files.
-- User-visible changes get a README update and a `CHANGELOG.md` entry under `[Unreleased]`.
+- User-visible changes get a docs update and a `CHANGELOG.md` entry under `[Unreleased]`. `README.md` stays
+  short (what, quick start, links); details go in `docs/`: options in `configuration.md`, recipes in `faq.md`,
+  audience and limitations in `privacy-and-security.md`, status and skip reasons in `troubleshooting.md`.
+  A new skip reason needs a row in the troubleshooting table. Link docs with absolute GitHub URLs so they work
+  on npm and ClawHub; `docs/` isn't shipped in the package.
 
 ## Development
 

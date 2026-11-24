@@ -8,6 +8,9 @@ Please report security vulnerabilities via [GitHub Security Advisories](https://
 conversation's content was recalled into, or captured from, a chat it should not have reached.
 Those are treated as security issues.
 
+What the plugin stores, who gets memory, and its known limitations are described in
+[Privacy and security](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md).
+
 We aim to acknowledge reports within 72 hours. Coordinated disclosure timelines depend on severity.
 
 ## Supported Versions

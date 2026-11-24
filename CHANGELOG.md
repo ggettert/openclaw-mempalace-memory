@@ -50,6 +50,21 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 - A failed `dispatch_action` call (failure `status` in the wrapper's details) no longer binds a
   hand-off through the wrapper's text.
 
+### Documentation
+
+- The README is now short: what the plugin is, status and compatibility, a quick start (local
+  `mempalace serve` hub or remote server, install, config, check with `/mempalace_status`), how it
+  works, and links. The details moved to `docs/`: `configuration.md` (every option, default, limits,
+  when changes apply), `faq.md` (how-to recipes), `privacy-and-security.md` (audience model, what's
+  stored, delegated turns, known limitations) and `troubleshooting.md` (`/mempalace_status`, every
+  skip reason, log lines, common problems). Doc links are absolute, so they work on npm and ClawHub.
+- New: running MemPalace locally with one `mempalace serve` hub (and pointing MemPalace's own MCP
+  registration at it), `authScheme`, and fixing a 401, including after upgrading.
+- Fixed stale facts: the plugin is about 2,100 lines of TypeScript, not 1,200; palace error classes
+  include `config`; `not-seen-live` can count for recall too, not only capture. Newly documented:
+  the calibration script's `--timeout` option, `trigger:missing`, `audience-<kind>`, the plugin's
+  log lines, and the `memory_recall` "unavailable" reasons.
+
 ## [2.0.0-alpha.3] - 2026-11-24
 
 First published release (2.0.0-alpha.1 and 2.0.0-alpha.2 were never published; their changes are

@@ -1,0 +1,213 @@
+# Configuration reference
+
+Every option of `mempalace-memory`, with its default and what it accepts. For task-style examples,
+see the [FAQ](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md).
+
+- [Where the config lives](#where-the-config-lives)
+- [Options](#options)
+- [Names of wings and rooms](#names-of-wings-and-rooms)
+- [Archive rooms](#archive-rooms)
+- [Conversation rules](#conversation-rules)
+- [Settings outside `config`](#settings-outside-config)
+- [When changes apply](#when-changes-apply)
+
+## Where the config lives
+
+Options go under `plugins.entries.mempalace-memory.config` in `~/.openclaw/openclaw.json` (JSON5):
+
+```json5
+{
+  plugins: {
+    slots: { memory: "mempalace-memory" },
+    entries: {
+      "mempalace-memory": {
+        enabled: true,
+        hooks: { allowConversationAccess: true },
+        config: {
+          url: "https://palace.example.com/mcp",
+          apiKey: { source: "store", provider: "default", id: "MEMPALACE_API_KEY" },
+        },
+      },
+    },
+  },
+}
+```
+
+- Unknown keys are rejected.
+- `url` and `apiKey` aren't marked `required` in the manifest schema on purpose. A config without
+  them turns the plugin off (it logs `disabled until configured (…)`) instead of failing Gateway
+  config validation.
+- The manifest schema (`openclaw.plugin.json`) and `src/config.ts` accept exactly the same values.
+  A test checks this.
+
+## Options
+
+### Connection
+
+| Key | Default | Accepts | What it does |
+| --- | --- | --- | --- |
+| `url` | none (required) | An absolute URL | MemPalace MCP endpoint, for example `https://palace.example.com/mcp`. Must be `https`. Plain `http` is allowed only for `localhost`, `127.0.0.1` and `[::1]`. Must not contain a user name or password. |
+| `apiKey` | none | A SecretRef `{ source, provider, id }` with `source` one of `env`, `file`, `exec`, `store`; or a literal string | The server's token. Required unless `url` is loopback (`localhost`, `127.0.0.1`, `[::1]`). Without it, no auth header is sent. Prefer a SecretRef. Must be one line of printable ASCII; surrounding whitespace is trimmed. A key with inner spaces, line breaks or control characters is rejected, and the error never shows the key. |
+| `authScheme` | `"bearer"` | `"bearer"` or `"x-api-key"` | How the key is sent. `bearer` sends `Authorization: Bearer <key>`, which is what the official `mempalace serve` expects. `x-api-key` sends `X-Api-Key: <key>`, for servers or proxies that expect that header. 2.0.0-alpha.3 and earlier always sent `X-Api-Key`. Ignored when there's no `apiKey`. |
+
+The key is resolved on first use, not at load. After a 401 or 403 answer, the plugin resolves the
+SecretRef again, so rotating the secret doesn't need a restart.
+
+The server must offer MCP over streamable HTTP with the `mempalace_search`, `mempalace_get_drawer`,
+`mempalace_add_drawer` and `mempalace_status` tools. The official `mempalace serve` does.
+
+### Recall
+
+| Key | Default | Accepts | What it does |
+| --- | --- | --- | --- |
+| `autoRecall` | `true` | boolean | Add relevant memories to each eligible prompt. |
+| `recallLimit` | `3` | integer 1–10 | Memories auto-recall adds per prompt. The `memory_recall` tool has its own `limit` argument (default 5, max 10). |
+| `maxDistance` | `0.6` | number 0.05–2 | Cosine-distance cut-off. Lower is stricter. Sent to the server and checked again by the plugin. The right value depends on your palace; see [tune the recall cut-off](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-tune-the-recall-cut-off). |
+| `recallTimeoutMs` | `3000` | integer 200–30000 | Search timeout in ms, for auto-recall, `memory_recall` and Gateway `memory.search`. A timeout or connection error skips recall for that turn and starts a 60 s back-off for that agent. |
+| `getTimeoutMs` | `15000` | integer 200–60000 | Timeout in ms for Gateway `memory.get` only (`mempalace_get_drawer`). A timeout fails that one get and doesn't start the back-off. |
+| `recallWings` | unset (all wings) | Up to 50 wing names or `prefix*` | Only recall from these wings. With up to 8 exact names, the plugin runs one search per wing. Otherwise it runs one wider search (up to 100 candidates) and filters the results. |
+| `excludeWings` | `["source-*"]` | Up to 50 wing names or `prefix*` | Never recall from these wings. Wins over `recallWings`. Setting it replaces the default, so keep `"source-*"` if you want it. |
+
+### Capture and archive
+
+| Key | Default | Accepts | What it does |
+| --- | --- | --- | --- |
+| `autoCapture` | `true` | boolean | Archive the last user/assistant exchange after each eligible successful turn. |
+| `archiveWing` | `"openclaw_conversations"` | A wing name | Wing that auto-capture and `memory_store` write to. |
+| `archiveRoom` | the agent id | A room name | Room for the owner's captured turns when `agentRooms` doesn't name one. See [Archive rooms](#archive-rooms). |
+| `agentRooms` | unset | Object of agent id → room name, up to 100 entries | Archive room per agent. Handy when agents have generated ids. Keys are matched like OpenClaw agent ids (trimmed, lower-cased). Two keys that normalize to the same agent must name the same room. |
+
+### Who sees what
+
+| Key | Default | Accepts | What it does |
+| --- | --- | --- | --- |
+| `shareArchiveAcrossAgents` | `false` | boolean | `false`: each agent recalls only its own rooms in `archiveWing`. Curated wings are unaffected. Costs up to 2 extra room-filtered searches per recall. `true`: every agent sees every agent's archived conversations and notes. |
+| `recallSharedInPrivate` | `false` | boolean | `false`: the owner's private chats (auto-recall, `memory_recall`, Gateway `memory.search` / `memory.get`) never see turns captured in shared conversations. `true`: they do, labeled `(from a shared conversation, not the owner)`. |
+| `conversations` | `[]` | Up to 50 rules | Opt group chats, channels, threads and other people's DMs into recall and/or capture. See [Conversation rules](#conversation-rules). |
+| `trustSettleAudience` | `false` | boolean | Pair delegated turns in the owner's DMs on OpenClaw 2026.11.5. **Turning it on trusts every Gateway client with `operator.write` not to forge settle runs.** Turn it on only if no one but you holds `operator.write`. See [Delegated turns](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#delegated-turns-beta). |
+
+The [privacy and security guide](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md)
+explains these in full.
+
+### Logging
+
+| Key | Default | Accepts | What it does |
+| --- | --- | --- | --- |
+| `logLevel` | `"info"` | `debug`, `info`, `warn`, `error` | The plugin drops its own log lines below this level. OpenClaw discards plugin `debug` logs, so with `debug` the plugin writes its debug lines at `info`, prefixed `[debug]`. `warn` and `error` also hide the `registered` and `connected` lines and the one-time skip lines. |
+
+## Names of wings and rooms
+
+- `archiveWing`, `archiveRoom`, `agentRooms` values, rule `archiveRoom` values and the names in
+  `recallWings` / `excludeWings`: 1–80 characters from letters, digits, space, `_`, `.` and `-`,
+  starting with a letter or digit. Wing lists may end a name with `*` to match a prefix.
+- Rooms are written lower-cased. Characters other than letters, digits, `_`, `.` and `-` become
+  `-`. Rooms are cut to 60 characters.
+- `recallWings` and `excludeWings` compare names without case, and treat `-`, `_`, space and `.`
+  as the same character. MemPalace 3.12 stores new wing names with `-` turned into `_`
+  (`my-wing` becomes `my_wing`), so this matches either spelling. For example, `source-*` also
+  excludes `source_docs` and `Source.Docs`. The defaults already use `_`.
+
+## Archive rooms
+
+Everything the plugin writes goes to `archiveWing`, in one of three kinds of room:
+
+- **Owner room.** The owner's own captured turns. It's `agentRooms[<agentId>]`, else
+  `archiveRoom`, else the agent id.
+- **Notes room** `<agentId>-notes`. What the agent saves with `memory_store`. If the agent passes a
+  `room`, it becomes a topic inside its notes: `<agentId>-notes-<topic>`. The agent can't write to
+  any other room.
+- **Shared rooms.** Turns captured in a shared conversation go to the matching rule's
+  `archiveRoom`, else `<owner room>-shared`. They never go to an owner or notes room. A rule room
+  that names one gets `-shared` added, so text from a group can't pass as the owner's own notes or
+  turns.
+
+```json5
+config: {
+  // ...
+  archiveRoom: "shared",            // agents not listed below
+  agentRooms: {
+    "bot-1f2e3d4c-5b6a-4789-9abc-def012345678": "assistant",
+    "research": "research-notes",
+  },
+}
+```
+
+## Conversation rules
+
+`conversations` is a list of rules. The first rule whose `match` fits the conversation's session
+key wins. A shared conversation that matches no rule gets no memory. The owner's private chats
+ignore these rules.
+
+| Rule key | Default | What it does |
+| --- | --- | --- |
+| `match` | none (required) | Pattern over the session key (see below). |
+| `recall` | `false` | Auto-recall in this conversation, and offer the `memory_recall` tool. |
+| `capture` | `false` | Archive this conversation's turns into a shared room. Never offers `memory_store`. |
+| `recallWings` | the global `recallWings` | Replaces the global allow list for this conversation. The global `excludeWings` still applies. |
+| `archiveRoom` | `<owner room>-shared` | Room for this conversation's captured turns. A name that is also an owner or notes room gets `-shared` added. |
+
+**How `match` works.**
+
+- The pattern is split into segments at `:`. Each segment is a literal, `*` (exactly one segment)
+  or `**` (any number of segments, including none).
+- Wildcards can't be part of a segment. `…:channel:123*` is rejected, because it would also match
+  channel `1234`.
+- The whole key must match. Matching ignores case.
+- Literal characters: letters, digits, `_ . @ + -`. Up to 200 characters in total.
+
+**Session keys.** OpenClaw session keys look like `agent:<agentId>:<channel>:<kind>:<id>`:
+
+- `agent:main:discord:channel:1234567890`
+- `agent:main:slack:channel:C0123ABCD`, plus `…:thread:<ts>` for a thread session
+- `agent:main:whatsapp:group:<jid>`, `agent:main:signal:group:<groupId>`
+- `agent:main:slack:direct:<userId>` for another person's DM, when `session.dmScope` gives each
+  sender their own session
+
+Rules match the conversation's **root** session key as OpenClaw records it. End a pattern with
+`:**` to cover a channel and the thread sessions under it (`agent:*:discord:channel:123:**`).
+Leave it off to match the channel only. To find a key, look at the session list in the Control UI,
+or use the `sessions_list` tool. The same rule shape works on every channel.
+
+Under the default `session.dmScope: "main"`, DMs from other people share the agent's main session
+(`agent:<id>:main`). You can't opt in one person's DM without opting in all of them. Use
+`dmScope: "per-channel-peer"` for rules per person.
+
+## Settings outside `config`
+
+These live elsewhere in `openclaw.json` but affect the plugin.
+
+- **`plugins.slots.memory: "mempalace-memory"`** selects this plugin as the memory plugin. If you
+  use a `plugins.allow` list, add `"mempalace-memory"` to it.
+- **`plugins.entries.mempalace-memory.hooks`** sits next to `config`, not inside it.
+  - `allowConversationAccess: true` is required. It lets the plugin read the turn
+    (`before_prompt_build`, `llm_input`, `agent_end`).
+  - `allowPromptInjection` (default `true`). `false` turns off auto-recall. Auto-capture keeps
+    working, except on CLI-backed agents (`claude-cli`): there the plugin needs this hook to tell
+    human turns apart, and skips turns as `provenance-unknown` without it.
+- **Tool policy.** If your tool policy uses a strict profile or allow list, allow `memory_recall`
+  and `memory_store` (for example with `tools.alsoAllow`). Auto-recall runs only when the turn's
+  tool policy allows `memory_recall`.
+- **Per-agent switch.** An agent with `memory.search.enabled: false` (in its agent entry, or
+  inherited from the top-level `memory.search`) gets no recall, capture or memory tools.
+- **Agent skill.** The manifest declares the shipped skill with `"skills": ["./skills"]`.
+  `skills.entries.mempalace-memory.enabled: false` turns it off.
+
+## When changes apply
+
+- **On save, no restart.** Under OpenClaw's default hybrid config reload, editing
+  `plugins.entries.mempalace-memory` (including `config`) re-registers the plugin. The old instance
+  drains its capture queue for up to 4 s and a new one starts with the new settings, connection
+  settings included. The `/mempalace_status` counters start again from zero. A turn that was in
+  flight during the edit may not be captured.
+- **Within one instance**, the plugin re-reads its config on every turn. The connection settings
+  (`url`, `apiKey`, `authScheme`) and `logLevel` are the exception: they are read when the instance
+  loads.
+- **Invalid config fails closed.** An edit that doesn't parse (for example, a typo in a wing name)
+  never falls back to the last good config.
+  - If the edit re-registers the plugin, the new instance logs `disabled until configured (…)` and
+    does nothing.
+  - If a running instance reads an invalid config (for example, with config reload off),
+    auto-recall, auto-capture, both tools and Gateway `memory.search` / `memory.get` stay off until
+    it's valid again. The plugin logs a `warn` naming the problem (at most once per 10 minutes per
+    error, never with secrets), and `/mempalace_status` shows `config: INVALID …`.
+- **Turning the plugin entry off** (`enabled: false`) stops recall and capture right away.

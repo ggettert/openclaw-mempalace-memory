@@ -43,8 +43,8 @@ export type PalaceConfig = {
   recallSharedInPrivate: boolean;
   /**
    * When true, a settle run's `conversation` audience rooted at the owner's own session counts as
-   * owner-private for pairing a delegated turn (README, "Delegated turns"). Off by default: it
-   * trusts every Gateway client with `operator.write` not to forge settle runs.
+   * owner-private for pairing a delegated turn (docs/privacy-and-security.md, "Delegated turns").
+   * Off by default: it trusts every Gateway client with `operator.write` not to forge settle runs.
    */
   trustSettleAudience: boolean;
   logLevel: LogLevel;

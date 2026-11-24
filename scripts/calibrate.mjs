@@ -2,7 +2,8 @@
 // Read-only recall calibration: runs auto-recall's own search for a set of known questions at
 // several maxDistance cut-offs and reports precision@k, recall@k and noise, with a recommended
 // cut-off. Only ever calls mempalace_search. Prints drawer ids and distances; drawer content and
-// the questions only with --show. Usage: see USAGE below or the README ("Calibrating maxDistance").
+// the questions only with --show. Usage: see USAGE below or docs/faq.md ("Calibrate with your own
+// questions").
 import { readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
