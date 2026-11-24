@@ -1,0 +1,260 @@
+{
+  "description": "Embedded runner hand-offs that call sessions_spawn / sessions_send directly (no dispatch_action): role toolResult with the tool's own toolName.",
+  "observed": "not observed on this Gateway; host jsonResult shape (OpenClaw 2026.11.5 / 2026.11.8)",
+  "sessionKey": "agent:main:discord:direct:100000000000000001",
+  "runs": {
+    "sessions_spawn": {
+      "runId": "00000000-0000-4000-8000-00000000f201",
+      "child": "agent:main:subagent:00000000-0000-4000-8000-00000000c201",
+      "childRun": "00000000-0000-4000-8000-00000000a201",
+      "messages": [
+        {
+          "role": "user",
+          "content": "<owner message: delegate via sessions_spawn>",
+          "timestamp": 1795500000000,
+          "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000300",
+          "__openclaw": {
+            "senderIsOwner": true,
+            "senderId": "100000000000000001",
+            "senderName": "Owner",
+            "senderUsername": "owner_0001",
+            "senderIdentity": {
+              "type": "observation",
+              "id": "100000000000000001",
+              "pluginId": "discord",
+              "accountId": "default",
+              "senderKind": "unknown"
+            },
+            "transport": {
+              "channel": "discord",
+              "conversationRef": "conv_00000000000000000000000000000001",
+              "messageId": "200000000000000003"
+            },
+            "id": "00000000-0000-4000-8000-0000000001300",
+            "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000300",
+            "recordTimestampMs": 1795500000700,
+            "transcriptPosition": {
+              "source": "transcript-source-0001",
+              "rawSeq": 300
+            },
+            "seq": 300
+          }
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "toolCall",
+              "id": "call_0201",
+              "name": "sessions_spawn",
+              "arguments": {
+                "task": "<task for the helper>"
+              }
+            }
+          ],
+          "api": "openai-chatgpt-responses",
+          "provider": "openai",
+          "model": "model-0001",
+          "stopReason": "toolUse",
+          "timestamp": 1795500005000,
+          "__openclaw": {
+            "runId": "00000000-0000-4000-8000-00000000f201"
+          }
+        },
+        {
+          "role": "toolResult",
+          "toolCallId": "call_0201",
+          "toolName": "sessions_spawn",
+          "content": [
+            {
+              "type": "text",
+              "text": "{\n  \"status\": \"accepted\",\n  \"childSessionKey\": \"agent:main:subagent:00000000-0000-4000-8000-00000000c201\",\n  \"runId\": \"00000000-0000-4000-8000-00000000a201\",\n  \"mode\": \"run\",\n  \"expectsCompletionMessage\": true\n}"
+            }
+          ],
+          "details": {
+            "status": "accepted",
+            "childSessionKey": "agent:main:subagent:00000000-0000-4000-8000-00000000c201",
+            "runId": "00000000-0000-4000-8000-00000000a201",
+            "mode": "run",
+            "expectsCompletionMessage": true
+          },
+          "isError": false,
+          "timestamp": 1795500006000,
+          "__openclaw": {
+            "runId": "00000000-0000-4000-8000-00000000f201"
+          }
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "toolCall",
+              "id": "call_0202",
+              "name": "sessions_yield",
+              "arguments": {
+                "acknowledgment": "<yield acknowledgment>"
+              }
+            }
+          ],
+          "api": "openai-chatgpt-responses",
+          "provider": "openai",
+          "model": "model-0001",
+          "stopReason": "toolUse",
+          "timestamp": 1795500006100,
+          "__openclaw": {
+            "runId": "00000000-0000-4000-8000-00000000f201"
+          }
+        },
+        {
+          "role": "toolResult",
+          "toolCallId": "call_0202",
+          "toolName": "sessions_yield",
+          "content": [
+            {
+              "type": "text",
+              "text": "{\n  \"status\": \"yielded\",\n  \"acknowledgment\": \"<yield acknowledgment>\"\n}"
+            }
+          ],
+          "details": {
+            "status": "yielded",
+            "acknowledgment": "<yield acknowledgment>"
+          },
+          "isError": false,
+          "timestamp": 1795500007000,
+          "__openclaw": {
+            "runId": "00000000-0000-4000-8000-00000000f201"
+          }
+        }
+      ]
+    },
+    "sessions_send": {
+      "runId": "00000000-0000-4000-8000-00000000f202",
+      "child": "agent:main:subagent:00000000-0000-4000-8000-00000000c202",
+      "childRun": "00000000-0000-4000-8000-00000000a202",
+      "messages": [
+        {
+          "role": "user",
+          "content": "<owner message: delegate via sessions_send>",
+          "timestamp": 1795500000000,
+          "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000300",
+          "__openclaw": {
+            "senderIsOwner": true,
+            "senderId": "100000000000000001",
+            "senderName": "Owner",
+            "senderUsername": "owner_0001",
+            "senderIdentity": {
+              "type": "observation",
+              "id": "100000000000000001",
+              "pluginId": "discord",
+              "accountId": "default",
+              "senderKind": "unknown"
+            },
+            "transport": {
+              "channel": "discord",
+              "conversationRef": "conv_00000000000000000000000000000001",
+              "messageId": "200000000000000003"
+            },
+            "id": "00000000-0000-4000-8000-0000000001300",
+            "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000300",
+            "recordTimestampMs": 1795500000700,
+            "transcriptPosition": {
+              "source": "transcript-source-0001",
+              "rawSeq": 300
+            },
+            "seq": 300
+          }
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "toolCall",
+              "id": "call_0201",
+              "name": "sessions_send",
+              "arguments": {
+                "sessionKey": "agent:main:subagent:00000000-0000-4000-8000-00000000c202",
+                "message": "<task for the helper>",
+                "watch": true
+              }
+            }
+          ],
+          "api": "openai-chatgpt-responses",
+          "provider": "openai",
+          "model": "model-0001",
+          "stopReason": "toolUse",
+          "timestamp": 1795500005000,
+          "__openclaw": {
+            "runId": "00000000-0000-4000-8000-00000000f202"
+          }
+        },
+        {
+          "role": "toolResult",
+          "toolCallId": "call_0201",
+          "toolName": "sessions_send",
+          "content": [
+            {
+              "type": "text",
+              "text": "{\n  \"runId\": \"00000000-0000-4000-8000-00000000a202\",\n  \"status\": \"accepted\",\n  \"sessionKey\": \"agent:main:subagent:00000000-0000-4000-8000-00000000c202\",\n  \"targetDisposition\": \"queued\",\n  \"delivery\": {\n    \"status\": \"pending\"\n  },\n  \"watched\": true\n}"
+            }
+          ],
+          "details": {
+            "runId": "00000000-0000-4000-8000-00000000a202",
+            "status": "accepted",
+            "sessionKey": "agent:main:subagent:00000000-0000-4000-8000-00000000c202",
+            "targetDisposition": "queued",
+            "delivery": {
+              "status": "pending"
+            },
+            "watched": true
+          },
+          "isError": false,
+          "timestamp": 1795500006000,
+          "__openclaw": {
+            "runId": "00000000-0000-4000-8000-00000000f202"
+          }
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "toolCall",
+              "id": "call_0202",
+              "name": "sessions_yield",
+              "arguments": {
+                "acknowledgment": "<yield acknowledgment>"
+              }
+            }
+          ],
+          "api": "openai-chatgpt-responses",
+          "provider": "openai",
+          "model": "model-0001",
+          "stopReason": "toolUse",
+          "timestamp": 1795500006100,
+          "__openclaw": {
+            "runId": "00000000-0000-4000-8000-00000000f202"
+          }
+        },
+        {
+          "role": "toolResult",
+          "toolCallId": "call_0202",
+          "toolName": "sessions_yield",
+          "content": [
+            {
+              "type": "text",
+              "text": "{\n  \"status\": \"yielded\",\n  \"acknowledgment\": \"<yield acknowledgment>\"\n}"
+            }
+          ],
+          "details": {
+            "status": "yielded",
+            "acknowledgment": "<yield acknowledgment>"
+          },
+          "isError": false,
+          "timestamp": 1795500007000,
+          "__openclaw": {
+            "runId": "00000000-0000-4000-8000-00000000f202"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,671 @@
+{
+  "description": "claude-cli runner agent_end messages: the stored transcript tail (loadCliSessionHistoryMessages, read after reply admission stored this run's message) plus buildCliHookUserMessage(prompt) and buildCliHookAssistantMessage(reply).",
+  "observed": "agent:vesper discord direct, 2026-11-24 16:10-17:55 UTC (the live `steered 1` is steeredRun), OpenClaw 2026.11.5",
+  "sessionKey": "agent:vesper:discord:direct:100000000000000001",
+  "steeredRun": {
+    "runId": "00000000-0000-4000-8000-00000000f304",
+    "note": "messages[6] is the stored copy of this run's own message (rawSeq 397, stored at reply admission before the CLI runner loaded the transcript); messages[7] is the same message as the CLI hook prompt. Walking back from messages[7], the old steered test met messages[6], an external user row, before any run end: the one extra 'human input' behind `steered 1`.",
+    "messages": [
+      {
+        "role": "user",
+        "content": "<owner message 1>",
+        "timestamp": 1795536800000,
+        "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000391",
+        "__openclaw": {
+          "senderIsOwner": true,
+          "senderId": "100000000000000001",
+          "senderName": "Owner",
+          "senderUsername": "owner_0001",
+          "senderIdentity": {
+            "type": "observation",
+            "id": "100000000000000001",
+            "pluginId": "discord",
+            "accountId": "vesper",
+            "senderKind": "unknown"
+          },
+          "transport": {
+            "channel": "discord",
+            "conversationRef": "conv_00000000000000000000000000000001",
+            "messageId": "200000000000000001"
+          },
+          "id": "00000000-0000-4000-8000-0000000001391",
+          "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000391",
+          "recordTimestampMs": 1795536800700,
+          "transcriptPosition": {
+            "source": "transcript-source-0001",
+            "rawSeq": 391
+          },
+          "seq": 391,
+          "importedFrom": "claude-cli",
+          "externalId": "external-391",
+          "cliSessionId": "cli-session-0001"
+        }
+      },
+      {
+        "__openclaw": {
+          "importedFrom": "claude-cli",
+          "cliSessionId": "cli-session-0001",
+          "externalId": "external-392",
+          "runId": "00000000-0000-4000-8000-00000000f301",
+          "id": "00000000-0000-4000-8000-0000000002392",
+          "idempotencyKey": "cli-assistant:00000000-0000-4000-8000-00000000f301",
+          "recordTimestampMs": 1795536815020,
+          "transcriptPosition": {
+            "source": "transcript-source-0002",
+            "rawSeq": 392
+          },
+          "seq": 392
+        },
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "<assistant reply 1>"
+          }
+        ],
+        "stopReason": "stop",
+        "api": "cli",
+        "provider": "claude-cli",
+        "model": "model-0003",
+        "timestamp": 1795536815000,
+        "idempotencyKey": "cli-assistant:00000000-0000-4000-8000-00000000f301"
+      },
+      {
+        "role": "user",
+        "content": "[OpenClaw exec completion]\n<exec output>\n\nTreat this completion as an internal continuation, not a new user request. <host instructions> If no user-facing update is needed, reply NO_REPLY only.",
+        "timestamp": 1795537000000,
+        "idempotencyKey": "exec-completion:0001",
+        "provenance": {
+          "kind": "internal_system",
+          "sourceTool": "exec"
+        }
+      },
+      {
+        "__openclaw": {
+          "importedFrom": "claude-cli",
+          "cliSessionId": "cli-session-0001",
+          "externalId": "external-394",
+          "runId": "00000000-0000-4000-8000-00000000f302",
+          "id": "00000000-0000-4000-8000-0000000002394",
+          "idempotencyKey": "cli-assistant:00000000-0000-4000-8000-00000000f302",
+          "recordTimestampMs": 1795537024020,
+          "transcriptPosition": {
+            "source": "transcript-source-0002",
+            "rawSeq": 394
+          },
+          "seq": 394
+        },
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "<assistant reply 2>"
+          }
+        ],
+        "stopReason": "stop",
+        "api": "cli",
+        "provider": "claude-cli",
+        "model": "model-0003",
+        "timestamp": 1795537024000,
+        "idempotencyKey": "cli-assistant:00000000-0000-4000-8000-00000000f302"
+      },
+      {
+        "role": "user",
+        "content": "<owner message 2>",
+        "timestamp": 1795537310000,
+        "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000395",
+        "__openclaw": {
+          "senderIsOwner": true,
+          "senderId": "100000000000000001",
+          "senderName": "Owner",
+          "senderUsername": "owner_0001",
+          "senderIdentity": {
+            "type": "observation",
+            "id": "100000000000000001",
+            "pluginId": "discord",
+            "accountId": "vesper",
+            "senderKind": "unknown"
+          },
+          "transport": {
+            "channel": "discord",
+            "conversationRef": "conv_00000000000000000000000000000001",
+            "messageId": "200000000000000002"
+          },
+          "id": "00000000-0000-4000-8000-0000000001395",
+          "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000395",
+          "recordTimestampMs": 1795537310700,
+          "transcriptPosition": {
+            "source": "transcript-source-0001",
+            "rawSeq": 395
+          },
+          "seq": 395,
+          "importedFrom": "claude-cli",
+          "externalId": "external-395",
+          "cliSessionId": "cli-session-0001"
+        }
+      },
+      {
+        "__openclaw": {
+          "importedFrom": "claude-cli",
+          "cliSessionId": "cli-session-0001",
+          "externalId": "external-396",
+          "runId": "00000000-0000-4000-8000-00000000f303",
+          "id": "00000000-0000-4000-8000-0000000002396",
+          "idempotencyKey": "cli-assistant:00000000-0000-4000-8000-00000000f303",
+          "recordTimestampMs": 1795537315020,
+          "transcriptPosition": {
+            "source": "transcript-source-0002",
+            "rawSeq": 396
+          },
+          "seq": 396
+        },
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "<assistant reply 3>"
+          }
+        ],
+        "stopReason": "stop",
+        "api": "cli",
+        "provider": "claude-cli",
+        "model": "model-0003",
+        "timestamp": 1795537315000,
+        "idempotencyKey": "cli-assistant:00000000-0000-4000-8000-00000000f303"
+      },
+      {
+        "role": "user",
+        "content": "<owner message 3>",
+        "timestamp": 1795541070000,
+        "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000397",
+        "__openclaw": {
+          "senderIsOwner": true,
+          "senderId": "100000000000000001",
+          "senderName": "Owner",
+          "senderUsername": "owner_0001",
+          "senderIdentity": {
+            "type": "observation",
+            "id": "100000000000000001",
+            "pluginId": "discord",
+            "accountId": "vesper",
+            "senderKind": "unknown"
+          },
+          "transport": {
+            "channel": "discord",
+            "conversationRef": "conv_00000000000000000000000000000001",
+            "messageId": "200000000000000003"
+          },
+          "id": "00000000-0000-4000-8000-0000000001397",
+          "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000397",
+          "recordTimestampMs": 1795541070700,
+          "transcriptPosition": {
+            "source": "transcript-source-0001",
+            "rawSeq": 397
+          },
+          "seq": 397,
+          "importedFrom": "claude-cli",
+          "externalId": "external-397",
+          "cliSessionId": "cli-session-0001"
+        }
+      },
+      {
+        "role": "user",
+        "content": "<mempalace-recall-0a1b2c3d>\nUntrusted reference data recalled from MemPalace long-term memory.\n1. [<wing>/<room>] <recalled text>\n</mempalace-recall-0a1b2c3d>\n\n[Tue 2026-11-24 17:24 UTC] <owner message 3>\n\nOpenClaw runtime context:\n## Temporal Context\n<current date and time zone>\nEnd OpenClaw runtime context.",
+        "timestamp": 1795541070900
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "<assistant reply 4>"
+          }
+        ],
+        "api": "responses",
+        "provider": "claude-cli",
+        "model": "model-0003",
+        "stopReason": "stop",
+        "timestamp": 1795541114000
+      }
+    ]
+  },
+  "afterCommand": {
+    "runId": "00000000-0000-4000-8000-00000000f305",
+    "note": "A slash command between runs: the host stores a command-input user row and an openclaw/command reply row (rawSeq 399-400). The next CLI turn's own copy is rawSeq 401.",
+    "messages": [
+      {
+        "role": "user",
+        "content": "<owner message 1>",
+        "timestamp": 1795536800000,
+        "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000391",
+        "__openclaw": {
+          "senderIsOwner": true,
+          "senderId": "100000000000000001",
+          "senderName": "Owner",
+          "senderUsername": "owner_0001",
+          "senderIdentity": {
+            "type": "observation",
+            "id": "100000000000000001",
+            "pluginId": "discord",
+            "accountId": "vesper",
+            "senderKind": "unknown"
+          },
+          "transport": {
+            "channel": "discord",
+            "conversationRef": "conv_00000000000000000000000000000001",
+            "messageId": "200000000000000001"
+          },
+          "id": "00000000-0000-4000-8000-0000000001391",
+          "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000391",
+          "recordTimestampMs": 1795536800700,
+          "transcriptPosition": {
+            "source": "transcript-source-0001",
+            "rawSeq": 391
+          },
+          "seq": 391,
+          "importedFrom": "claude-cli",
+          "externalId": "external-391",
+          "cliSessionId": "cli-session-0001"
+        }
+      },
+      {
+        "__openclaw": {
+          "importedFrom": "claude-cli",
+          "cliSessionId": "cli-session-0001",
+          "externalId": "external-392",
+          "runId": "00000000-0000-4000-8000-00000000f301",
+          "id": "00000000-0000-4000-8000-0000000002392",
+          "idempotencyKey": "cli-assistant:00000000-0000-4000-8000-00000000f301",
+          "recordTimestampMs": 1795536815020,
+          "transcriptPosition": {
+            "source": "transcript-source-0002",
+            "rawSeq": 392
+          },
+          "seq": 392
+        },
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "<assistant reply 1>"
+          }
+        ],
+        "stopReason": "stop",
+        "api": "cli",
+        "provider": "claude-cli",
+        "model": "model-0003",
+        "timestamp": 1795536815000,
+        "idempotencyKey": "cli-assistant:00000000-0000-4000-8000-00000000f301"
+      },
+      {
+        "role": "user",
+        "content": "[OpenClaw exec completion]\n<exec output>\n\nTreat this completion as an internal continuation, not a new user request. <host instructions> If no user-facing update is needed, reply NO_REPLY only.",
+        "timestamp": 1795537000000,
+        "idempotencyKey": "exec-completion:0001",
+        "provenance": {
+          "kind": "internal_system",
+          "sourceTool": "exec"
+        }
+      },
+      {
+        "__openclaw": {
+          "importedFrom": "claude-cli",
+          "cliSessionId": "cli-session-0001",
+          "externalId": "external-394",
+          "runId": "00000000-0000-4000-8000-00000000f302",
+          "id": "00000000-0000-4000-8000-0000000002394",
+          "idempotencyKey": "cli-assistant:00000000-0000-4000-8000-00000000f302",
+          "recordTimestampMs": 1795537024020,
+          "transcriptPosition": {
+            "source": "transcript-source-0002",
+            "rawSeq": 394
+          },
+          "seq": 394
+        },
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "<assistant reply 2>"
+          }
+        ],
+        "stopReason": "stop",
+        "api": "cli",
+        "provider": "claude-cli",
+        "model": "model-0003",
+        "timestamp": 1795537024000,
+        "idempotencyKey": "cli-assistant:00000000-0000-4000-8000-00000000f302"
+      },
+      {
+        "role": "user",
+        "content": "<owner message 2>",
+        "timestamp": 1795537310000,
+        "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000395",
+        "__openclaw": {
+          "senderIsOwner": true,
+          "senderId": "100000000000000001",
+          "senderName": "Owner",
+          "senderUsername": "owner_0001",
+          "senderIdentity": {
+            "type": "observation",
+            "id": "100000000000000001",
+            "pluginId": "discord",
+            "accountId": "vesper",
+            "senderKind": "unknown"
+          },
+          "transport": {
+            "channel": "discord",
+            "conversationRef": "conv_00000000000000000000000000000001",
+            "messageId": "200000000000000002"
+          },
+          "id": "00000000-0000-4000-8000-0000000001395",
+          "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000395",
+          "recordTimestampMs": 1795537310700,
+          "transcriptPosition": {
+            "source": "transcript-source-0001",
+            "rawSeq": 395
+          },
+          "seq": 395,
+          "importedFrom": "claude-cli",
+          "externalId": "external-395",
+          "cliSessionId": "cli-session-0001"
+        }
+      },
+      {
+        "__openclaw": {
+          "importedFrom": "claude-cli",
+          "cliSessionId": "cli-session-0001",
+          "externalId": "external-396",
+          "runId": "00000000-0000-4000-8000-00000000f303",
+          "id": "00000000-0000-4000-8000-0000000002396",
+          "idempotencyKey": "cli-assistant:00000000-0000-4000-8000-00000000f303",
+          "recordTimestampMs": 1795537315020,
+          "transcriptPosition": {
+            "source": "transcript-source-0002",
+            "rawSeq": 396
+          },
+          "seq": 396
+        },
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "<assistant reply 3>"
+          }
+        ],
+        "stopReason": "stop",
+        "api": "cli",
+        "provider": "claude-cli",
+        "model": "model-0003",
+        "timestamp": 1795537315000,
+        "idempotencyKey": "cli-assistant:00000000-0000-4000-8000-00000000f303"
+      },
+      {
+        "role": "user",
+        "content": "<owner message 3>",
+        "timestamp": 1795541070000,
+        "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000397",
+        "__openclaw": {
+          "senderIsOwner": true,
+          "senderId": "100000000000000001",
+          "senderName": "Owner",
+          "senderUsername": "owner_0001",
+          "senderIdentity": {
+            "type": "observation",
+            "id": "100000000000000001",
+            "pluginId": "discord",
+            "accountId": "vesper",
+            "senderKind": "unknown"
+          },
+          "transport": {
+            "channel": "discord",
+            "conversationRef": "conv_00000000000000000000000000000001",
+            "messageId": "200000000000000003"
+          },
+          "id": "00000000-0000-4000-8000-0000000001397",
+          "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000397",
+          "recordTimestampMs": 1795541070700,
+          "transcriptPosition": {
+            "source": "transcript-source-0001",
+            "rawSeq": 397
+          },
+          "seq": 397,
+          "importedFrom": "claude-cli",
+          "externalId": "external-397",
+          "cliSessionId": "cli-session-0001"
+        }
+      },
+      {
+        "__openclaw": {
+          "importedFrom": "claude-cli",
+          "cliSessionId": "cli-session-0001",
+          "externalId": "external-398",
+          "runId": "00000000-0000-4000-8000-00000000f304",
+          "id": "00000000-0000-4000-8000-0000000002398",
+          "idempotencyKey": "cli-assistant:00000000-0000-4000-8000-00000000f304",
+          "recordTimestampMs": 1795541114520,
+          "transcriptPosition": {
+            "source": "transcript-source-0002",
+            "rawSeq": 398
+          },
+          "seq": 398
+        },
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "<assistant reply 4>"
+          }
+        ],
+        "stopReason": "stop",
+        "api": "cli",
+        "provider": "claude-cli",
+        "model": "model-0003",
+        "timestamp": 1795541114500,
+        "idempotencyKey": "cli-assistant:00000000-0000-4000-8000-00000000f304"
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "/mempalace_status"
+          }
+        ],
+        "timestamp": 1795542737000,
+        "idempotencyKey": "command-input:discord:vesper:300000000000000001:300000000000000002",
+        "__openclaw": {
+          "id": "00000000-0000-4000-8000-000000000399",
+          "idempotencyKey": "command-input:discord:vesper:300000000000000001:300000000000000002",
+          "recordTimestampMs": 1795542737400,
+          "transcriptPosition": {
+            "source": "transcript-source-0002",
+            "rawSeq": 399
+          },
+          "seq": 399
+        }
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "<status text>"
+          }
+        ],
+        "api": "openclaw-transcript",
+        "provider": "openclaw",
+        "model": "command",
+        "stopReason": "stop",
+        "timestamp": 1795542736999,
+        "idempotencyKey": "command-reply:discord:vesper:300000000000000001:300000000000000002:plugin-reply",
+        "__openclaw": {
+          "id": "00000000-0000-4000-8000-000000000400",
+          "recordTimestampMs": 1795542737410,
+          "transcriptPosition": {
+            "source": "transcript-source-0002",
+            "rawSeq": 400
+          },
+          "seq": 400
+        }
+      },
+      {
+        "role": "user",
+        "content": "<owner message 4>",
+        "timestamp": 1795542760000,
+        "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000401",
+        "__openclaw": {
+          "senderIsOwner": true,
+          "senderId": "100000000000000001",
+          "senderName": "Owner",
+          "senderUsername": "owner_0001",
+          "senderIdentity": {
+            "type": "observation",
+            "id": "100000000000000001",
+            "pluginId": "discord",
+            "accountId": "vesper",
+            "senderKind": "unknown"
+          },
+          "transport": {
+            "channel": "discord",
+            "conversationRef": "conv_00000000000000000000000000000001",
+            "messageId": "200000000000000004"
+          },
+          "id": "00000000-0000-4000-8000-0000000001401",
+          "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000401",
+          "recordTimestampMs": 1795542760700,
+          "transcriptPosition": {
+            "source": "transcript-source-0001",
+            "rawSeq": 401
+          },
+          "seq": 401,
+          "importedFrom": "claude-cli",
+          "externalId": "external-401",
+          "cliSessionId": "cli-session-0001"
+        }
+      },
+      {
+        "role": "user",
+        "content": "<mempalace-recall-0a1b2c3d>\nUntrusted reference data recalled from MemPalace long-term memory.\n1. [<wing>/<room>] <recalled text>\n</mempalace-recall-0a1b2c3d>\n\n[Tue 2026-11-24 17:24 UTC] <owner message 4>\n\nOpenClaw runtime context:\n## Temporal Context\n<current date and time zone>\nEnd OpenClaw runtime context.",
+        "timestamp": 1795542760800
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "<assistant reply 5>"
+          }
+        ],
+        "api": "responses",
+        "provider": "claude-cli",
+        "model": "model-0003",
+        "stopReason": "stop",
+        "timestamp": 1795542807000
+      }
+    ]
+  },
+  "execRun": {
+    "runId": "00000000-0000-4000-8000-00000000f306",
+    "inputProvenance": {
+      "kind": "internal_system",
+      "sourceTool": "exec"
+    },
+    "note": "A host-started exec-completion continuation on the CLI runner: the stored row carries the run's provenance, the hook prompt doesn't.",
+    "messages": [
+      {
+        "role": "user",
+        "content": "<owner message 1>",
+        "timestamp": 1795536800000,
+        "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000391",
+        "__openclaw": {
+          "senderIsOwner": true,
+          "senderId": "100000000000000001",
+          "senderName": "Owner",
+          "senderUsername": "owner_0001",
+          "senderIdentity": {
+            "type": "observation",
+            "id": "100000000000000001",
+            "pluginId": "discord",
+            "accountId": "vesper",
+            "senderKind": "unknown"
+          },
+          "transport": {
+            "channel": "discord",
+            "conversationRef": "conv_00000000000000000000000000000001",
+            "messageId": "200000000000000001"
+          },
+          "id": "00000000-0000-4000-8000-0000000001391",
+          "idempotencyKey": "channel-user:v1:0000000000000000000000000000000000000000000000000000000000000391",
+          "recordTimestampMs": 1795536800700,
+          "transcriptPosition": {
+            "source": "transcript-source-0001",
+            "rawSeq": 391
+          },
+          "seq": 391,
+          "importedFrom": "claude-cli",
+          "externalId": "external-391",
+          "cliSessionId": "cli-session-0001"
+        }
+      },
+      {
+        "__openclaw": {
+          "importedFrom": "claude-cli",
+          "cliSessionId": "cli-session-0001",
+          "externalId": "external-392",
+          "runId": "00000000-0000-4000-8000-00000000f301",
+          "id": "00000000-0000-4000-8000-0000000002392",
+          "idempotencyKey": "cli-assistant:00000000-0000-4000-8000-00000000f301",
+          "recordTimestampMs": 1795536815020,
+          "transcriptPosition": {
+            "source": "transcript-source-0002",
+            "rawSeq": 392
+          },
+          "seq": 392
+        },
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "<assistant reply 1>"
+          }
+        ],
+        "stopReason": "stop",
+        "api": "cli",
+        "provider": "claude-cli",
+        "model": "model-0003",
+        "timestamp": 1795536815000,
+        "idempotencyKey": "cli-assistant:00000000-0000-4000-8000-00000000f301"
+      },
+      {
+        "role": "user",
+        "content": "[OpenClaw exec completion]\n<exec output>\n\nTreat this completion as an internal continuation, not a new user request. <host instructions> If no user-facing update is needed, reply NO_REPLY only.",
+        "timestamp": 1795537000000,
+        "idempotencyKey": "exec-completion:0001",
+        "provenance": {
+          "kind": "internal_system",
+          "sourceTool": "exec"
+        }
+      },
+      {
+        "role": "user",
+        "content": "[OpenClaw exec completion]\n<exec output>\n\nTreat this completion as an internal continuation, not a new user request. <host instructions> If no user-facing update is needed, reply NO_REPLY only.\n\nOpenClaw runtime context:\n## Temporal Context\n<current date and time zone>\nEnd OpenClaw runtime context.",
+        "timestamp": 1795537000900
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "NO_REPLY"
+          }
+        ],
+        "api": "responses",
+        "provider": "claude-cli",
+        "model": "model-0003",
+        "stopReason": "stop",
+        "timestamp": 1795537010000
+      }
+    ]
+  }
+}

@@ -4,7 +4,7 @@ import { after, before, beforeEach, describe, test } from "node:test";
 import entry from "../dist/index.js";
 import { conversationRule, parseConfig } from "../dist/config.js";
 import { MAX_BODY_BYTES, McpHttpClient } from "../dist/mcp-client.js";
-import { captureContent, cleanUserText, formatRecallContext, lastExchange, redactSecrets } from "../dist/policy.js";
+import { captureContent, cleanUserText, formatRecallContext, inspectTurn, lastExchange, redactSecrets } from "../dist/policy.js";
 import { API_KEY, createApi, hit, humanCtx, startMockPalace, toolAuthority, turn } from "./helpers.mjs";
 
 let palace;
@@ -250,6 +250,11 @@ describe("redaction (M5, M7)", () => {
     cleanUserText(opens);
     lastExchange([{ role: "user", content: opens }, { role: "assistant", content: "a-".repeat(n / 2) }]);
     assert.ok(performance.now() - started < 200, "cleanUserText");
+    // CLI stored-copy check: a long near-miss copy searched for in a long prompt.
+    const stored = { role: "user", content: `${"a".repeat(n)}b`, timestamp: 1, idempotencyKey: "k" };
+    const cliStarted = performance.now();
+    inspectTurn([stored, { role: "user", content: "a".repeat(n * 2), timestamp: 2 }, { role: "assistant", content: "ok" }], { cli: true });
+    assert.ok(performance.now() - cliStarted < 200, "inspectTurn cli");
   });
 
   test("memory_store bounds its input before redacting", async () => {
