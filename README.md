@@ -57,7 +57,8 @@ More in the FAQ:
 **b) Remote or team: MemPalace on another machine.**
 
 - Run `mempalace serve` with a token, over `https`: its own TLS (`--tls-cert`, `--tls-key`) or
-  behind a TLS proxy. See `mempalace serve --help` and MemPalace's
+  behind a TLS proxy. See MemPalace's
+  [remote server guide](https://mempalaceofficial.com/guide/remote-server.html) and
   [CLI reference](https://mempalaceofficial.com/reference/cli.html).
 - The plugin sends the token as `Authorization: Bearer <token>` (`authScheme: "bearer"`, the
   default). If your server expects `X-Api-Key`, set `authScheme: "x-api-key"`.
