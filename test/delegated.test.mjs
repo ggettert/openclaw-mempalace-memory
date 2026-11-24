@@ -960,4 +960,62 @@ describe("steered runs", () => {
     // A user message with no assistant reply before the next one is treated as steered (loss, not a guess).
     assert.deepEqual(inspectTurn([human("first one here"), human(BOB), reply("b")]), { kind: "skip", reason: "steered" });
   });
+
+  // A message steered in while the final answer is being written continues the same run after that
+  // answer (pi's loop checks steering after every model response), so the answer before it looks
+  // like a run end. The plugin remembers which replies this session's runs actually ended on.
+  const said = (text, ts) => ({ role: "assistant", stopReason: "stop", content: [{ type: "text", text }], timestamp: ts });
+  const earlier = [human("What's on the calendar for Friday?", T0), said("Dentist at 9, then the school play at 6.", T0 + 1000)];
+  const ownTurn = [...earlier, human("Remind me what the dentist said last time.", T0 + 10_000), said("To book a cleaning in six months.", T0 + 11_000)];
+
+  test("a message steered in after the run's final answer is skipped (steered)", async () => {
+    const api = setup();
+    await run(api, "run-1", earlier);
+    await run(api, "run-2", [...ownTurn, steer(T0 + 11_500), said("Noted.", T0 + 12_000)]);
+    await drain(api);
+    assert.equal(writes().length, 1, "only the first run is archived");
+    assert.match(await status(api), /skipped: steered 1$/m);
+  });
+
+  test("without a record of the session's earlier runs (reload), only the transcript walk applies", async () => {
+    const api = setup();
+    await run(api, "run-2", [...ownTurn, steer(T0 + 11_500), said("Noted.", T0 + 12_000)]);
+    await drain(api);
+    assert.equal(writes().length, 1);
+    assert.ok(!writes()[0].args.content.includes("Remind me"), "the walk alone can't see this case; documented");
+  });
+
+  test("consecutive runs, a failed run, a host-started run and a pruned heartbeat don't read as steered", async () => {
+    const api = setup();
+    await run(api, "run-1", earlier);
+    await run(api, "run-2", ownTurn);
+    // A heartbeat run ends on HEARTBEAT_OK and the host prunes it from the transcript afterwards.
+    await run(api, "run-hb", [...ownTurn, { ...human("heartbeat poll", T0 + 20_000), provenance: { kind: "inter_session" } }, said("HEARTBEAT_OK", T0 + 20_500)], { ctx: { trigger: "heartbeat" } });
+    const third = [...ownTurn, human("And the school play, which room?", T0 + 30_000), said("The main hall.", T0 + 31_000)];
+    await run(api, "run-3", third);
+    // A delivery mirror (host row) after the final answer is skipped.
+    const mirror = { role: "assistant", provider: "openclaw", model: "delivery-mirror", content: [{ type: "text", text: "The main hall." }], timestamp: T0 + 31_100 };
+    await run(api, "run-4", [...third, mirror, human("Thanks, add it to my notes please.", T0 + 40_000), said("Added.", T0 + 41_000)]);
+    await drain(api);
+    assert.equal(writes().length, 4);
+    assert.doesNotMatch(await status(api), /steered/);
+  });
+
+  test("a run end whose stored text or timestamp was rewritten still matches on the other", async () => {
+    for (const rewrite of [(m) => ({ ...m, content: [{ type: "text", text: "Dentist at 9, school play at 6." }] }), (m) => ({ ...m, timestamp: T0 + 999 })]) {
+      const api = setup();
+      await run(api, "run-1", earlier);
+      await run(api, "run-2", [earlier[0], rewrite(earlier[1]), ...ownTurn.slice(2)]);
+      assert.doesNotMatch(await status(api), /steered/);
+    }
+  });
+
+  test("a reset forgets the session's run ends", async () => {
+    const api = setup();
+    await run(api, "run-1", earlier);
+    await emit(api, "before_reset", {}, { ...humanCtx });
+    await run(api, "run-2", [...ownTurn, steer(T0 + 11_500), said("Noted.", T0 + 12_000)]);
+    await drain(api);
+    assert.doesNotMatch(await status(api), /steered/, "no record after the reset: the walk alone");
+  });
 });

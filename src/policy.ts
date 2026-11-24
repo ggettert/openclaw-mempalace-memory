@@ -316,19 +316,51 @@ export type TurnShape =
   | { kind: "settle"; input: number; source?: string; outcome: "no-reply" | "silent-reply" }
   | { kind: "skip"; reason: "not-human" | "no-reply" | "silent-reply" | "no-user-text" | "steered" };
 
+/** An assistant row the host wrote (delivery mirror, automation result, notice), never the model. */
+const isHostRow = (message: Message) => message.role === "assistant" && message.provider === "openclaw";
+/**
+ * Identity of a reply: its timestamp and a hash of its text. Either one matching is enough, so a
+ * host that rewrites one of them in the stored transcript doesn't make every run look steered.
+ */
+const endIds = (message: Message): string[] => {
+  const at = messageTimestamp(message);
+  return [`h:${textHash(messageText(message).trim())}`, ...(at ? [`t:${at}`] : [])];
+};
+
+/** Run ends remembered per session for steering detection (see steered). */
+export const MAX_RUN_ENDS = 8;
+
+/**
+ * Identity (endIds) of the reply a run ended on, its last model-written assistant message, or
+ * undefined when that message calls a tool (a paused `sessions_yield`) or there is none.
+ */
+export function runEnd(messages: unknown[]): string[] | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i] as Message;
+    if (!message || typeof message !== "object" || message.role !== "assistant" || isHostRow(message)) continue;
+    return callsTool(message) ? undefined : endIds(message);
+  }
+  return undefined;
+}
+
 /**
  * True when another external input joined the run that `input` started: walking back from it, an
  * external user message comes before the previous run's end (an assistant message that calls no
  * tool, or a paused `sessions_yield`). Collaborative steering admits such a message into the active
  * run under the first requester's audience; the host doesn't say who sent each one.
+ *
+ * A message steered in while the final answer is being written continues the same run after that
+ * answer, so the reply before it looks like a run end. `runEnds` (the replies this session's
+ * earlier runs ended on, see runEnd) tells them apart: a reply that isn't one was written inside
+ * this run. Deny-only; with no record (plugin reload, new session) only the walk applies.
  */
-function steered(messages: unknown[], input: number): boolean {
+function steered(messages: unknown[], input: number, runEnds?: ReadonlySet<string>): boolean {
   for (let i = input - 1; i >= 0; i--) {
     const message = messages[i] as Message;
     if (!message || typeof message !== "object") continue;
     if (message.role === "assistant") {
-      if (!isHostAutomationResult(message) && !callsTool(message)) return false;
-      continue;
+      if (isHostRow(message) || callsTool(message)) continue;
+      return runEnds !== undefined && runEnds.size > 0 && !endIds(message).some((id) => runEnds.has(id));
     }
     if (isYielded(message)) return false;
     if (isInput(message) && isExternal(message.provenance)) return true;
@@ -341,9 +373,10 @@ function steered(messages: unknown[], input: number): boolean {
  * isn't a tool result; the run's reply is the last assistant text after it (host automation results
  * excluded). A run yielded when a `sessions_yield` paused it, whether or not it wrote interim text
  * first: the answer comes from the settle run. A human run that another external input steered
- * into is `steered`. Linear; user text is clipped before anything scans it.
+ * into is `steered`; `runEnds` sharpens that test (see steered). Linear; user text is clipped before
+ * anything scans it.
  */
-export function inspectTurn(messages: unknown[]): TurnShape {
+export function inspectTurn(messages: unknown[], { runEnds }: { runEnds?: ReadonlySet<string> } = {}): TurnShape {
   let reply = "";
   let yielded = false;
   const texts: string[] = [];
@@ -374,7 +407,7 @@ export function inspectTurn(messages: unknown[]): TurnShape {
     if (!isExternal(message.provenance)) return { kind: "skip", reason: "not-human" };
     // Another participant's message may have been steered into this run: its text is not
     // necessarily the requester's, and the reply may answer either message.
-    if (steered(messages, i)) return { kind: "skip", reason: "steered" };
+    if (steered(messages, i, runEnds)) return { kind: "skip", reason: "steered" };
     const user = cleanUserText(messageText(message));
     if (!user) return { kind: "skip", reason: "no-user-text" };
     const timestamp = messageTimestamp(message);

@@ -34,6 +34,7 @@ import {
   type RunInput,
   MIN_QUERY_WORDS,
   MAX_INTERIM,
+  MAX_RUN_ENDS,
   captureContent,
   classifyTurn,
   cleanUserText,
@@ -44,6 +45,7 @@ import {
   inspectTurn,
   pairedHuman,
   redactSecrets,
+  runEnd,
   runOrigin,
   sharedOrigin,
 } from "./policy.js";
@@ -613,14 +615,34 @@ function registerPlugin(api: OpenClawPluginApi): void {
   const MAX_PENDING_YIELDS = 256;
   const PENDING_YIELD_TTL_MS = 6 * 60 * 60_000;
   const MAX_YIELD_HOPS = 8;
+  // Steering detection (policy.ts, steered): the replies this session's recent runs ended on, as
+  // timestamps and hashes, never text. At most MAX_RUN_ENDS per session, 256 sessions.
+  const runEnds = new Map<string, string[]>();
+  const MAX_RUN_END_SESSIONS = 256;
+  /** Records this run's end for the session; returns the ends recorded before it. */
+  const noteRunEnd = (sessionKey: string | undefined, messages: unknown[] | undefined): ReadonlySet<string> | undefined => {
+    if (!sessionKey || isIncognitoSessionKey(sessionKey) || !messages?.length) return undefined;
+    const earlier = runEnds.get(sessionKey);
+    const end = runEnd(messages);
+    if (end) {
+      runEnds.delete(sessionKey);
+      runEnds.set(sessionKey, [...(earlier ?? []).filter((id) => !end.includes(id)), ...end].slice(-MAX_RUN_ENDS * 2));
+      if (runEnds.size > MAX_RUN_END_SESSIONS) runEnds.delete(runEnds.keys().next().value!);
+    }
+    return earlier ? new Set(earlier) : undefined;
+  };
   const forgetYield = (sessionKey?: string) => {
     if (sessionKey) pendingYields.delete(sessionKey);
   };
+  const forgetSession = (sessionKey?: string) => {
+    forgetYield(sessionKey);
+    if (sessionKey) runEnds.delete(sessionKey);
+  };
   // A reset or ended session never pairs across its old and new incarnation (sessionId is checked too).
-  api.on("before_reset", (_event, ctx) => forgetYield(ctx.sessionKey));
+  api.on("before_reset", (_event, ctx) => forgetSession(ctx.sessionKey));
   api.on("session_end", (event, ctx) => {
-    forgetYield(event.sessionKey);
-    forgetYield(ctx.sessionKey);
+    forgetSession(event.sessionKey);
+    forgetSession(ctx.sessionKey);
   });
 
   api.on("agent_end", async (event, ctx) => {
@@ -634,6 +656,8 @@ function registerPlugin(api: OpenClawPluginApi): void {
     try {
       const label = ctx.agentId?.trim() ? normalizeAgentId(ctx.agentId) : "unknown";
       if (stopped) return diag.skip("capture", label, "stopped");
+      // Every run in the session counts (failed, heartbeat, host-started): it ends before the next one.
+      const priorEnds = noteRunEnd(ctx.sessionKey, event.messages);
       const current = currentConfig();
       // autoCapture off is shown in the status header, so it isn't counted per turn.
       if (!current.autoCapture) return;
@@ -650,7 +674,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       const sessionKey = ctx.sessionKey!;
       const seen = input?.sessionKey === ctx.sessionKey ? input : undefined;
       const seenLive = live !== undefined && live.audience === ctx.memoryAudience && live.sessionKey === ctx.sessionKey;
-      const shape = inspectTurn(event.messages);
+      const shape = inspectTurn(event.messages, { runEnds: priorEnds });
 
       if (shape.kind === "settle") {
         // The wake's provenance and the run id only select this path; nothing here grants access.
@@ -785,6 +809,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       liveAudiences.clear();
       runInputs.clear();
       pendingYields.clear();
+      runEnds.clear();
       writtenBySession.clear();
     },
   });
