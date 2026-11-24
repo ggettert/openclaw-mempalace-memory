@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, test } from "node:test";
 import entry from "../dist/index.js";
 import { McpHttpClient } from "../dist/mcp-client.js";
-import { lastExchange } from "../dist/policy.js";
+import { MIN_QUERY_WORDS, lastExchange, queryWords } from "../dist/policy.js";
 import { API_KEY, createApi, hit, humanCtx, startMockPalace, toolAuthority, turn, until } from "./helpers.mjs";
 
 let palace;
@@ -142,10 +142,25 @@ describe("recall query (S4)", () => {
     assert.ok(await recall(api, "deploy window decision", {}, {}));
   });
 
-  test("short non-Latin questions are searched", async () => {
+  test("scripts without spaces count two characters per word", async () => {
     const api = setup();
     await recall(api, "部署窗口", {}, { currentUserMessage: "部署窗口" });
-    assert.equal(palace.toolCalls("mempalace_search")[0].args.query, "部署窗口");
+    await recall(api, "はい", {}, { currentUserMessage: "はい" });
+    assert.equal(palace.toolCalls("mempalace_search").length, 0);
+    await recall(api, "部署窗口是哪天", {}, { currentUserMessage: "部署窗口是哪天" });
+    assert.equal(palace.toolCalls("mempalace_search")[0].args.query, "部署窗口是哪天");
+    assert.match(status(api), /skipped: short-query 2$/m);
+  });
+
+  test("queryWords counts words across scripts and stops early", () => {
+    for (const [text, words] of [
+      ["", 0], ["ok", 1], ["status?", 1], ["yes please", 2], ["is it up?", 3], ["what's the deploy-window", 3],
+      ["?!? ... --", 0], ["部署", 1], ["部署窗口", 2], ["部署窗口是", 3], ["API设定", 2], ["ตั้งค่า", 2], ["ตั้งค่าเซิร์ฟเวอร์", 6],
+      ["Как дела?", 2], ["что мы решили?", 3], ["배포 일정은 언제", 3], ["v2.0 release", 3],
+    ]) {
+      assert.equal(queryWords(text, 10), words, JSON.stringify(text));
+    }
+    assert.equal(queryWords("one two three four five"), MIN_QUERY_WORDS, "stops at the minimum");
   });
 });
 

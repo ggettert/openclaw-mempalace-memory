@@ -164,6 +164,28 @@ export function cleanUserText(text: string): string {
     .trim();
 }
 
+/** Auto-recall searches only messages with at least this many words (see queryWords). */
+export const MIN_QUERY_WORDS = 3;
+/** Letters of scripts written without spaces between words; two of them count as one word. */
+const DENSE = /(?=[\p{L}\p{N}])[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu;
+
+/**
+ * Approximate word count, up to `max`: runs of letters and digits, where a run in a script written
+ * without spaces (Chinese, Japanese, Thai, …) counts one word per two of its characters. Linear;
+ * stops at `max`.
+ */
+export function queryWords(text: string, max = MIN_QUERY_WORDS): number {
+  let words = 0;
+  for (const [run] of text.matchAll(/[\p{L}\p{N}\p{M}'’_-]+/gu)) {
+    const dense = run.match(DENSE)?.length ?? 0;
+    // Letters or digits outside the dense scripts ("APIの設定") count as one more word.
+    const other = /[\p{L}\p{N}]/u.test(dense ? run.replace(DENSE, "") : run) ? 1 : 0;
+    words += Math.ceil(dense / 2) + other;
+    if (words >= max) return words;
+  }
+  return words;
+}
+
 export type Exchange = { user: string; assistant: string; timestamp?: string };
 
 const isInput = (message: Message) => message.role === "user" && !isToolResult(message);

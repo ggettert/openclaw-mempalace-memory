@@ -49,7 +49,12 @@
     },
     "excludeWings": {
       "label": "Excluded wings",
-      "help": "Wings never recalled; default [\"source-*\"]",
+      "help": "Wings never recalled; default [\"source-*\"]. Put raw code mirrors here.",
+      "advanced": true
+    },
+    "maxDistance": {
+      "label": "Max recall distance",
+      "help": "Cosine-distance cut-off for recalled memories (0.05-2, default 0.6). Palace-dependent; lower is stricter. See /mempalace_status recall distance.",
       "advanced": true
     },
     "archiveWing": {
