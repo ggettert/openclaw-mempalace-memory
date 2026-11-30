@@ -79,7 +79,7 @@ counted under `other`.
 
 | Reason | Where | Meaning |
 | --- | --- | --- |
-| `conversation-not-allowed` | both | A shared conversation that no `conversations` rule opts in for this kind of access. Also expected for system-started turns (subagent settle and announce runs, cron and other scheduled or event turns, skill-workshop reviews) and cross-agent helpers: the host gives them a `conversation` audience, even in your own DMs, so the plugin doesn't offer them `memory_recall` and doesn't auto-recall. |
+| `conversation-not-allowed` | both | A shared conversation that no `conversations` rule opts in for this kind of access. Also expected for turns the host starts in a chat, such as subagent settle and announce runs: the host gives them a `conversation` audience, even in your own DMs, so the plugin doesn't offer them `memory_recall` and doesn't auto-recall. |
 | `audience-missing` | both | The turn had no memory audience (for example, missing or stale session lineage). |
 | `audience-other-agent` | both | The turn's memory audience belongs to another agent. |
 | `audience-stale` | both | The audience is no longer current. For capture, this covers a session that was reset, deleted or reassigned while the turn ran; such turns are not archived. |
@@ -195,7 +195,7 @@ shows as `http` (`network error` in the log). Check the hub runs:
 
 - `skipped: tool-policy` or `no-tool-authority`: the turn could recall, but its tool policy
   removed `memory_recall`. Allow it (for example with `tools.alsoAllow`). In 2.0.0-alpha.6 and
-  earlier, `tool-policy` also counted turns whose audience can't recall (system-started turns and helpers,
+  earlier, `tool-policy` also counted turns whose audience can't recall (for example settle runs,
   now `conversation-not-allowed`); adding `memory_recall` to the tool policy doesn't change those.
 - Lots of `short-query`: expected for short messages.
 - `no hits` high and `closest dropped` buckets just above your cut-off: raise `maxDistance` in

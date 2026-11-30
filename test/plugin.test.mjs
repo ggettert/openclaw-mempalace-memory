@@ -831,7 +831,7 @@ describe("visible skips", () => {
     // The host's toolAuthority lists only the turn's active tools, so it reports memory_recall as
     // not allowed whenever the plugin's factory declined to offer it.
     const denied = { ...toolAuthority, allows: () => false };
-    // A system-started turn (settle, cron, workshop review) or cross-agent child: the host mints a
+    // A turn the host starts in a chat (a settle or announce run): the host mints a
     // conversation audience rooted at the session, here the owner's own direct chat.
     const systemCtx = { ...humanCtx, memoryAudience: { kind: "conversation", agentId: "main", sessionKey: humanCtx.sessionKey } };
     const api = setup({ conversations: [{ match: "agent:main:discord:channel:999", recall: true }] });

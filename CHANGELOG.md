@@ -16,9 +16,10 @@ stable release moves it.
 
 - Auto-recall no longer counts `tool-policy` when the plugin itself withheld `memory_recall`. The
   host lists only a turn's active tools, and the plugin doesn't offer `memory_recall` to turns whose
-  memory audience may not recall: system-started turns (subagent settle and announce runs, cron and
-  event turns, skill-workshop reviews) and cross-agent helpers get a `conversation` audience. Those
-  turns now count the audience reason (usually `conversation-not-allowed`), or `memory-disabled`,
+  memory audience may not recall. For example, turns the host starts in a chat (subagent settle and
+  announce runs) get a `conversation` audience even in the owner's DMs, and a helper whose lineage
+  the host can't verify gets none. Those turns now count the audience reason
+  (`conversation-not-allowed`, `audience-missing`, …), or `memory-disabled`,
   instead of sending you to `tools.alsoAllow`. `tool-policy` now means the turn could recall but its
   tool policy removed the tool. Recall behavior is unchanged; only the reason is.
 

@@ -565,8 +565,8 @@ function registerPlugin(api: OpenClawPluginApi): void {
       if (!agentId) return diag.skip("recall", label, "memory-disabled");
       if (!authority.allows("memory_recall")) {
         // The host lists only the turn's active tools, and this plugin's own factory withholds
-        // memory_recall where the audience may not recall (registerMemoryTool): system-started
-        // turns and cross-agent children get a conversation audience. Report that as the audience
+        // memory_recall where the audience may not recall (registerMemoryTool): turns the host
+        // starts in a chat (settle, announce) get a conversation audience. Report that as the audience
         // reason; tool-policy only when the plugin would have offered the tool.
         const access = memoryAccess(ctx, agentId, current);
         return diag.skip("recall", agentId, access.recall ? "tool-policy" : audienceReason(access.audience));
