@@ -6,11 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Prereleases (`X.Y.Z-alpha.N`, `-beta.N`, `-rc.N`) are published under a matching npm and
-ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
+ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`. The one exception: npm sets
+`latest` on a package's very first publish, so npm's `latest` points at 2.0.0-alpha.5 until a
+stable release moves it.
 
 ## [Unreleased]
 
+## [2.0.0-alpha.6] - 2026-11-30
+
+First release published to ClawHub, and the first npm release built and published by GitHub
+Actions with provenance. No behavior changes since 2.0.0-alpha.5.
+
+### Changed
+
+- Docs: Claude CLI agents are now verified live on OpenClaw 2026.11.12 (auto-recall, auto-capture,
+  `memory_recall`, `memory_store`). Still unverified: shared-conversation rules and delegated-turn
+  pairing on Claude CLI agents.
+- Tests use made-up Discord and agent ids instead of real ones; the code copied from OpenClaw in
+  `src/policy.ts` now carries OpenClaw's MIT license notice.
+
 ## [2.0.0-alpha.5] - 2026-11-30
+
+First release published to npm (2.0.0-alpha.4 is listed below but was never published).
 
 ### Changed
 
@@ -36,7 +53,7 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 
 ## [2.0.0-alpha.4] - 2026-11-24
 
-First published release (2.0.0-alpha.1 to 2.0.0-alpha.3 were never published; their changes are
+Never published to npm or ClawHub (neither were 2.0.0-alpha.1 to 2.0.0-alpha.3; their changes are
 listed below). This release adds support for the official MemPalace server (`mempalace serve`,
 local or remote), fixes from an independent review of the delegated-turn parsing, and a docs
 restructure.
@@ -441,9 +458,10 @@ Not published. Its changes first ship in 2.0.0-alpha.2.
 - Public release setup: MIT license, `package-lock.json`, CI with version-sync and
   package-contents checks, and release, npm (trusted publishing) and ClawHub workflows.
 
-[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0-alpha.5...HEAD
+[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0-alpha.6...HEAD
+[2.0.0-alpha.6]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-alpha.6
 [2.0.0-alpha.5]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-alpha.5
-[2.0.0-alpha.4]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-alpha.4
+[2.0.0-alpha.4]: https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md#200-alpha4---2026-11-24
 [2.0.0-alpha.3]: https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md#200-alpha3---2026-11-24
 [2.0.0-alpha.2]: https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md#200-alpha2---2026-11-24
 [2.0.0-alpha.1]: https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md#200-alpha1---2026-11-23

@@ -394,7 +394,8 @@ agent's notes room. The full list, and what isn't stored, is in
 
 Yes, on OpenClaw 2026.11.10 or newer. Earlier hosts give CLI-backed turns no memory audience
 ([openclaw/openclaw#194454](https://github.com/openclaw/openclaw/pull/194454)), so the plugin
-does nothing for them. This isn't verified live yet. Two limits:
+does nothing for them. Verified live on OpenClaw 2026.11.12 with a Claude CLI agent (auto-recall,
+auto-capture, `memory_recall` and `memory_store`). Two limits:
 
 - Leave `hooks.allowPromptInjection` on. Without it, the plugin can't tell who started a CLI run
   and skips capture (`provenance-unknown`).
