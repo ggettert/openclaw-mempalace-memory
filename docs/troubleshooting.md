@@ -25,7 +25,8 @@ Counters reset when the plugin reloads.
 ```
 
 **Header.** Version, and whether `autoRecall` / `autoCapture` are on. Turning either off isn't
-counted per turn; the header shows it. If the live config is invalid, a
+counted per turn; the header shows it. With `captureAutomation`, the header ends with the kinds
+that are on, for example `(auto-recall on, auto-capture on, automation capture: cron, subagents)`. If the live config is invalid, a
 `config: INVALID, memory is off until fixed: …` line follows, with the reason.
 
 **`palace:`** The last connect, the last successful call and the last error. Errors show their
@@ -103,7 +104,9 @@ counted under `other`.
 
 ### Capture: not a human turn
 
-These are expected. Only turns a person sent are archived.
+These are expected. Only turns a person sent are archived, unless `captureAutomation` turns on
+cron, heartbeat or subagent runs; then those runs go through the [automation](#capture-automation-runs)
+checks instead.
 
 | Reason | Meaning |
 | --- | --- |
@@ -125,6 +128,18 @@ These are expected. Only turns a person sent are archived.
 | `silent-reply` | The reply was a silent marker (`NO_REPLY`, `HEARTBEAT_OK`). |
 | `room-collision` | A shared-conversation turn whose shared room, after long names were cut to 60 characters, equals an owner or notes room of a configured agent. Not archived, so group text can't land in an owner room. Shorten the `agentRooms` / `archiveRoom` / rule `archiveRoom` names involved (see the `is cut to` warning). |
 | `steered` | The run took in more than one human message (a second one with no reply in between, or one after a reply that didn't end an earlier run), so someone else may have steered into it. See [Shared sessions and steering](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#shared-sessions-and-steering). A steered turn that yields records no hand-off. |
+
+### Capture: automation runs
+
+With [`captureAutomation`](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#automation-runs)
+on for a kind, its runs can also count the audience reasons above and `steered`, `no-reply`,
+`silent-reply`, `room-collision` (the automation room is an owner, notes or shared room), and:
+
+| Reason | Meaning |
+| --- | --- |
+| `automation-shared` | The run's audience is a shared conversation whose rule captures human turns. Automation runs are archived only with an owner-private audience. |
+| `no-input` | The run reported no input message. |
+| `yielded` | The run paused with `sessions_yield`. Not a loss: its settle run in the same session is archived on its own. |
 
 ### Capture: delegated turns
 

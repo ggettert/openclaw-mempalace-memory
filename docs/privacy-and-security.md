@@ -8,6 +8,7 @@ Who gets memory, what is stored, and where the limits are.
 - [What the plugin stores](#what-the-plugin-stores)
 - [How turns are checked](#how-turns-are-checked)
 - [Delegated turns (beta)](#delegated-turns-beta)
+- [Automation runs](#automation-runs)
 - [Known limitations](#known-limitations)
 - [Reporting a vulnerability](#reporting-a-vulnerability)
 
@@ -21,7 +22,7 @@ it from ids. There is one opt-in exception, for delegated turns: see
 | --- | --- |
 | **Owner-private**: the agent owner's own DMs with the agent, Control UI chats, `openclaw agent exec` | Recall, capture and both tools. Recall leaves out turns captured in shared conversations unless `recallSharedInPrivate` is on. |
 | **Shared conversation**: group chats, channels, threads, and DMs from anyone other than the owner | Nothing, unless a `conversations` rule opts it in. Never `memory_store`. |
-| Subagents, cron and scheduled jobs, ACP sessions, heartbeats, incognito sessions, input injected by the system or another session | Never captured. Incognito sessions are never recalled into either. |
+| Subagents, cron and scheduled jobs, ACP sessions, heartbeats, incognito sessions, input injected by the system or another session | Never captured as a conversation. With [`captureAutomation`](#automation-runs), the reply of a cron, heartbeat or subagent run whose own audience is owner-private is archived in an automation room. Incognito sessions are never recalled into or captured. |
 | Turns with no audience (for example, missing or stale session lineage) | Nothing. |
 
 - `memory_store` is offered **only** in owner-private turns. A `conversations` rule can let a
@@ -45,7 +46,10 @@ On a Gateway with several agents, each agent's archive is private to it by defau
   `archiveRoom` of every `capture` rule whose
   pattern can match this agent's sessions (`agent:<id>:…`, `agent:*:…` or `**`). Shared
   conversations whose rule grants recall see these. The owner's private chats see them only with
-  `recallSharedInPrivate: true`.
+  `recallSharedInPrivate: true`;
+- its automation rooms (`<owner room>-cron`, `-heartbeat`, `-subagents`), which hold only
+  owner-private captures (see [Automation runs](#automation-runs)). They're treated like the owner
+  room: a shared conversation whose rule grants recall sees them too.
 
 Other wings (curated people, decisions and project wings) stay searchable for every agent, within
 `recallWings` / `excludeWings`. `memory.get` of a drawer in another agent's archive room returns
@@ -128,6 +132,9 @@ answer).
   - the assistant's reply (up to 4,000 characters). For a delegated turn this is the reply from the
     settle run, and the header adds `via=settle`.
 
+  An [automation run](#automation-runs) (opt-in) stores a fixed label instead of the human message,
+  and the header adds `automation=cron`, `heartbeat` or `subagents`.
+
   Recall blocks and media placeholders are removed from the message first. A
   `[openclaw conversation]` marker inside the text is rewritten to `(openclaw conversation)`, so
   stored text can't fake a header.
@@ -161,7 +168,7 @@ answer).
 
 - **Capture** happens only for turns a human sent, in a conversation whose audience allows it: the
   owner's private chats, or a shared conversation with a `capture: true` rule. If the plugin can't
-  classify a turn, it skips it.
+  classify a turn, it skips it. The one exception is opt-in: [automation runs](#automation-runs).
 - **Who started a run** comes from the host's input provenance for that run, as reported to
   `before_prompt_build`, and from the provenance the embedded runtime stamps on injected messages.
   CLI-backed agents report it only to `before_prompt_build`; a CLI run whose provenance the plugin
@@ -271,6 +278,51 @@ A client that can write to your session and can read a pending hand-off's helper
 example from the transcript) could have any reply text archived as your private memory. Leave it
 off on Gateways where anyone else holds `operator.write`.
 
+## Automation runs
+
+Off by default. `captureAutomation` archives the reply of automation runs, per kind:
+
+```json5
+config: {
+  captureAutomation: { cron: true, heartbeat: false, subagents: true },
+}
+```
+
+| Kind | Which runs |
+| --- | --- |
+| `cron` | Cron job sessions (`agent:<id>:cron:…`), runs with a job id, and runs the host starts with trigger `cron`. |
+| `heartbeat` | Heartbeat sessions and runs the host starts with trigger `heartbeat`. `HEARTBEAT_OK` and `NO_REPLY` replies are never archived. |
+| `subagents` | Every run in a subagent session (`agent:<id>:subagent:…`). |
+
+ACP sessions, other triggers and system input are never archived.
+
+**Audience.** A run is archived only when its own host-minted memory audience is owner-private:
+for example, a subagent the owner's turn spawned from the owner's DM, or a cron job the host links
+to the owner's DM as its memory parent. The plugin never infers this from the session key or the
+kind. A run with a `conversation` audience (a shared conversation's automation, or a run the host
+didn't attribute to the owner, like a settle run) is skipped, even when a `conversations` rule
+captures that chat's human turns (`automation-shared`). A run with no audience is skipped
+(`audience-missing`).
+
+**What's stored.** One drawer per run in `<owner room>-<kind>`:
+
+- the header with `source=private` and `automation=<kind>`;
+- in place of the human message, a fixed label: `[cron job <job id>]` (or `[cron run]`),
+  `[heartbeat run]` or `[subagent run]`. **The prompt is never stored**: cron prompts repeat every
+  run and can carry operational detail, and a subagent's task is written by the model and can quote
+  anything from the parent chat;
+- the run's last reply, with [secret redaction](#what-the-plugin-stores), up to 4,000 characters.
+
+**Checks.** The same as for human turns where they apply: the audience must be seen current
+during the run and released normally at its end, the run must have succeeded, and a run that took
+in more than one input since the previous run's end (someone may have steered into it) is skipped
+(`steered`). A run paused by `sessions_yield` isn't archived (`yielded`); its settle run in the
+same session is archived on its own if it has a reply.
+
+**Recall.** Automation rooms count as the agent's owner rooms: the owner's recall sees them, other
+agents don't (with `shareArchiveAcrossAgents` off), and they stay visible after a kind is turned
+off. Auto-recall into automation runs is unchanged.
+
 ## Known limitations
 
 These are gaps in what the host tells plugins, or trade-offs by design. Where the plugin can't
@@ -325,6 +377,11 @@ tell, it skips: the result is a lost capture, not a wrong one, except where note
   there (the settle lists a run the result doesn't name). Their settle is skipped, and a yield with
   nothing bound records nothing (`yield-unbound`). Helpers and tasks beyond the first 64 a turn
   starts aren't remembered.
+- **Automation room names can match another agent's default room.** An agent whose id is, say,
+  `main-cron` and that has no `agentRooms` entry uses `main-cron` as its owner room, the same room
+  as agent `main`'s cron captures, so each can recall the other's drawers there. The plugin can only
+  check rooms named in the config. The same applies to `<id>-notes` and `<id>-shared` today. Give
+  such agents an `agentRooms` entry.
 - **Capture is best effort.** The write queue lives in memory and doesn't survive a restart. There
   is no file outbox, by design.
 

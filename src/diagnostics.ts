@@ -164,13 +164,16 @@ export function formatStatus(params: {
   enabled: (agentId: string) => boolean;
   autoRecall: boolean;
   autoCapture: boolean;
+  /** Automation kinds whose capture is on (captureAutomation); shown only when there are any. */
+  automationCapture?: string[];
   /** ConfigError message when the live config is invalid (memory is off until it's fixed). */
   configError?: string;
   config?: ConfigHealth;
 }): string {
   const { palace } = params;
   const lines = [
-    `mempalace-memory ${params.version} (auto-recall ${params.autoRecall ? "on" : "off"}, auto-capture ${params.autoCapture ? "on" : "off"})`,
+    `mempalace-memory ${params.version} (auto-recall ${params.autoRecall ? "on" : "off"}, auto-capture ${params.autoCapture ? "on" : "off"}` +
+      `${params.automationCapture?.length ? `, automation capture: ${params.automationCapture.join(", ")}` : ""})`,
     ...(params.configError
       ? [`config: INVALID, memory is off until fixed: ${params.configError} (${params.config?.invalidChecks ?? 0} checks failed)`]
       : []),

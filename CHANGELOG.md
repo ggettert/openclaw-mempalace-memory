@@ -12,6 +12,17 @@ stable release moves it.
 
 ## [Unreleased]
 
+### Added
+
+- `captureAutomation: { cron, heartbeat, subagents }` (all `false` by default) archives the reply
+  of automation runs of those kinds (#2). Only runs whose own host-minted memory audience is
+  owner-private are archived. Shared-conversation automation is skipped (`automation-shared`), even
+  when a `conversations` rule captures that chat. The drawer holds a fixed label (`[cron job <id>]`,
+  `[heartbeat run]`, `[subagent run]`), never the prompt, and the redacted reply, in
+  `<owner room>-cron`, `-heartbeat` or `-subagents`. The header carries `automation=<kind>`.
+  Silent replies, steered runs and room collisions are skipped. The owner's recall includes these
+  rooms. `/mempalace_status` shows the kinds that are on.
+
 ### Fixed
 
 - Auto-recall no longer counts `tool-policy` when the plugin itself withheld `memory_recall`. The
