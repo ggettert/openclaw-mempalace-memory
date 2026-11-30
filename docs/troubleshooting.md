@@ -79,7 +79,7 @@ counted under `other`.
 
 | Reason | Where | Meaning |
 | --- | --- | --- |
-| `conversation-not-allowed` | both | A shared conversation that no `conversations` rule opts in for this kind of access. |
+| `conversation-not-allowed` | both | A shared conversation that no `conversations` rule opts in for this kind of access. Also expected for turns the host starts in a chat, such as subagent settle and announce runs: the host gives them a `conversation` audience, even in your own DMs, so the plugin doesn't offer them `memory_recall` and doesn't auto-recall. |
 | `audience-missing` | both | The turn had no memory audience (for example, missing or stale session lineage). |
 | `audience-other-agent` | both | The turn's memory audience belongs to another agent. |
 | `audience-stale` | both | The audience is no longer current. For capture, this covers a session that was reset, deleted or reassigned while the turn ran; such turns are not archived. |
@@ -90,7 +90,7 @@ counted under `other`.
 | `memory-disabled` | both | `memory.search.enabled` is `false` for the agent. |
 | `incognito` | both | An incognito session. Never recalled into, never captured. |
 | `stopped` | both | The plugin instance was stopping (for example, during a config reload). |
-| `no-tool-authority`, `tool-policy` | recall | The turn's tool policy doesn't allow `memory_recall`. |
+| `no-tool-authority`, `tool-policy` | recall | The turn's tool policy doesn't allow `memory_recall`, although the turn's audience may recall. When the plugin itself withheld the tool (the audience may not recall, or memory is off for the agent), recall counts that audience reason or `memory-disabled` instead. |
 
 ### Recall
 
@@ -193,8 +193,10 @@ shows as `http` (`network error` in the log). Check the hub runs:
 
 **Recall never adds anything.**
 
-- `skipped: tool-policy` or `no-tool-authority`: allow `memory_recall` in the tool policy (for
-  example with `tools.alsoAllow`).
+- `skipped: tool-policy` or `no-tool-authority`: the turn could recall, but its tool policy
+  removed `memory_recall`. Allow it (for example with `tools.alsoAllow`). In 2.0.0-alpha.6 and
+  earlier, `tool-policy` also counted turns whose audience can't recall (for example settle runs,
+  now `conversation-not-allowed`); adding `memory_recall` to the tool policy doesn't change those.
 - Lots of `short-query`: expected for short messages.
 - `no hits` high and `closest dropped` buckets just above your cut-off: raise `maxDistance` in
   steps of 0.05.

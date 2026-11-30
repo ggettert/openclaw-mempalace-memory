@@ -561,9 +561,16 @@ function registerPlugin(api: OpenClawPluginApi): void {
       const authority = ctx.toolAuthority;
       if (!authority) return diag.skip("recall", label, "no-tool-authority");
       authority.assertActive();
-      if (!authority.allows("memory_recall")) return diag.skip("recall", label, "tool-policy");
       const agentId = resolveEnabledAgentId(ctx.agentId);
       if (!agentId) return diag.skip("recall", label, "memory-disabled");
+      if (!authority.allows("memory_recall")) {
+        // The host lists only the turn's active tools, and this plugin's own factory withholds
+        // memory_recall where the audience may not recall (registerMemoryTool): turns the host
+        // starts in a chat (settle, announce) get a conversation audience. Report that as the audience
+        // reason; tool-policy only when the plugin would have offered the tool.
+        const access = memoryAccess(ctx, agentId, current);
+        return diag.skip("recall", agentId, access.recall ? "tool-policy" : audienceReason(access.audience));
+      }
       // An empty currentUserMessage means the turn has no text (e.g. image only); never fall back to
       // the prepared prompt, which carries channel metadata. Only legacy hosts omit the field.
       const raw = typeof event.currentUserMessage === "string" ? event.currentUserMessage : event.prompt;
