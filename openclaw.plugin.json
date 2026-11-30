@@ -86,6 +86,11 @@
       "help": "Default off. Enabling it trusts every Gateway client with operator.write not to forge settle runs: any such client can start a run that looks like a settle run in your chat, and its reply would be archived as your private memory. With it off, delegated turns (sessions_yield) in owner DMs on OpenClaw 2026.11.5 are not paired (pair-audience), because the host gives the settle run a conversation audience, not owner-private. Turn on only if no one but you holds operator.write on this Gateway.",
       "advanced": true
     },
+    "captureAutomation": {
+      "label": "Capture automation runs",
+      "help": "Default: all off; only turns a person sent are archived. Opt in per kind: cron (cron jobs), heartbeat (heartbeat runs) and subagents (subagent sessions). Only runs whose host-minted memory audience is owner-private are archived, as the run's reply with a label (never its prompt), in <owner room>-cron, -heartbeat or -subagents. The owner's recall sees these rooms.",
+      "advanced": true
+    },
     "recallSharedInPrivate": {
       "label": "Recall shared chats in private chats",
       "help": "Default off: the owner's private chats (auto-recall, memory_recall, memory.search / memory.get) never see turns captured in shared conversations. Turn on to recall them there, labeled as coming from a shared conversation. Shared conversations whose rule grants recall see them either way.",
@@ -234,6 +239,28 @@
         "type": "boolean",
         "default": false,
         "description": "Treat a settle run's conversation audience in the owner's own chat as owner-private, to pair delegated turns there. Enabling it trusts every Gateway client with operator.write not to forge settle runs. With it off, delegated turns in owner DMs on OpenClaw 2026.11.5 aren't paired (pair-audience)."
+      },
+      "captureAutomation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "cron": {
+            "type": "boolean",
+            "default": false,
+            "description": "Archive the reply of cron job runs."
+          },
+          "heartbeat": {
+            "type": "boolean",
+            "default": false,
+            "description": "Archive the reply of heartbeat runs (HEARTBEAT_OK replies are never archived)."
+          },
+          "subagents": {
+            "type": "boolean",
+            "default": false,
+            "description": "Archive the reply of runs in subagent sessions."
+          }
+        },
+        "description": "Opt-in capture of automation runs per kind, all off by default. Owner-private memory audience only; each kind archives to <owner room>-<kind>."
       },
       "logLevel": {
         "type": "string",

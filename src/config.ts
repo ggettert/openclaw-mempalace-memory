@@ -19,6 +19,10 @@ export type ConversationRule = {
   re: RegExp;
 };
 
+/** Automation sessions that may be captured on opt-in (`captureAutomation`). */
+export type AutomationKind = "cron" | "heartbeat" | "subagents";
+export const AUTOMATION_KINDS: readonly AutomationKind[] = ["cron", "heartbeat", "subagents"];
+
 export type PalaceConfig = {
   url: string;
   /** Absent only for a loopback url: then no auth header is sent. */
@@ -47,6 +51,11 @@ export type PalaceConfig = {
    * Off by default: it trusts every Gateway client with `operator.write` not to forge settle runs.
    */
   trustSettleAudience: boolean;
+  /**
+   * Opt-in capture of automation runs per kind, all off by default. Owner-private audiences only;
+   * each kind archives to `<owner room>-<kind>` (automationRoom).
+   */
+  captureAutomation: Record<AutomationKind, boolean>;
   logLevel: LogLevel;
 };
 
@@ -68,10 +77,12 @@ export const DEFAULTS = {
   logLevel: "info" as LogLevel,
 };
 
+const automationOff = (): Record<AutomationKind, boolean> => ({ cron: false, heartbeat: false, subagents: false });
+
 const KEYS = new Set([
   "url", "apiKey", "authScheme", "autoRecall", "autoCapture", "recallLimit", "recallTimeoutMs", "getTimeoutMs", "maxDistance",
   "recallWings", "excludeWings", "archiveWing", "archiveRoom", "agentRooms", "conversations", "shareArchiveAcrossAgents",
-  "recallSharedInPrivate", "trustSettleAudience", "logLevel",
+  "recallSharedInPrivate", "trustSettleAudience", "captureAutomation", "logLevel",
 ]);
 // Mirrored as `pattern` in openclaw.plugin.json; test/schema.test.mjs keeps them in sync.
 export const NAME = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$/;
@@ -131,6 +142,23 @@ function names(raw: Record<string, unknown>, key: string): string[] | undefined 
     if (typeof entry !== "string" || !WING_PATTERN.test(entry)) throw new ConfigError(`${key}[${i}] is not a valid wing name or prefix*`);
     return entry;
   });
+}
+
+function captureAutomation(raw: Raw): Record<AutomationKind, boolean> {
+  const value = raw.captureAutomation;
+  if (value === undefined) return automationOff();
+  if (!isRecord(value)) throw new ConfigError("captureAutomation must be an object such as { cron: true }");
+  for (const key of Object.keys(value)) {
+    if (!(AUTOMATION_KINDS as readonly string[]).includes(key)) {
+      throw new ConfigError(`captureAutomation has unknown key ${JSON.stringify(key)}; use ${AUTOMATION_KINDS.join(", ")}`);
+    }
+  }
+  const flags = automationOff();
+  for (const kind of AUTOMATION_KINDS) {
+    if (value[kind] !== undefined && typeof value[kind] !== "boolean") throw new ConfigError(`captureAutomation.${kind} must be a boolean`);
+    flags[kind] = (value[kind] as boolean | undefined) ?? false;
+  }
+  return flags;
 }
 
 const MAX_AGENT_ROOMS = 100;
@@ -294,6 +322,35 @@ export function isSharedRoom(cfg: Pick<PalaceConfig, "conversations" | "agentRoo
   return r.endsWith(SHARED_SUFFIX) && !ownerRooms(cfg, agentId).has(r) && !isNotesTopic(allNotesRooms(cfg, agentId), r);
 }
 
+/**
+ * Room for an opt-in automation capture: `<owner room>-<kind>` (`-cron`, `-heartbeat`, `-subagents`).
+ * Only the owner room is cut (joinRoom), so the suffix always survives and the room is never the
+ * owner room itself.
+ */
+export const automationRoom = (cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">, agentId: string, kind: AutomationKind) =>
+  joinRoom(ownerRoom(cfg, agentId), `-${kind}`);
+
+/**
+ * The agent's automation rooms, every kind whether its capture is on or not, so captures stay
+ * recallable after a kind is turned off.
+ */
+export const automationRooms = (cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">, agentId: string) =>
+  AUTOMATION_KINDS.map((kind) => automationRoom(cfg, agentId, kind));
+
+/**
+ * True when an automation room is one the plugin keeps for something else: an owner or notes room
+ * of a configured agent, a notes topic, or a shared-conversation room (a rule's room or any
+ * `*-shared` room). The capture path skips (`room-collision`) rather than write there, so
+ * owner-private automation output never lands in a room a shared conversation archives to.
+ */
+export function automationRoomCollides(
+  cfg: Pick<PalaceConfig, "conversations" | "agentRooms" | "archiveRoom">,
+  agentId: string,
+  room: string,
+): boolean {
+  return isOwnerRoom(cfg, agentId, room) || isNotesTopic(allNotesRooms(cfg, agentId), room) || isSharedRoom(cfg, agentId, room);
+}
+
 const RULE_KEYS = new Set(["match", "recall", "capture", "recallWings", "archiveRoom"]);
 // Segments are separated by ":". Each is a literal, "*" (exactly one segment) or "**" (any number of
 // segments, including none). Mirrored in openclaw.plugin.json.
@@ -366,7 +423,8 @@ export function archiveScope(cfg: PalaceConfig, agentId: string, { shared = true
   if (cfg.shareArchiveAcrossAgents) return undefined;
   // Order matters: the first rooms get a server-side room filter (palace.ts MAX_ROOM_FANOUT).
   const notes = ownNotesRooms(cfg, agentId);
-  const rooms = new Set([ownerRoom(cfg, agentId), ...notes]);
+  // Automation rooms hold owner-private captures only (the capture path requires that audience).
+  const rooms = new Set([ownerRoom(cfg, agentId), ...notes, ...automationRooms(cfg, agentId)]);
   if (shared) {
     rooms.add(sharedRoom(cfg, agentId));
     const legacy = legacySharedRoom(cfg, agentId);
@@ -443,6 +501,7 @@ export function parseConfig(input: unknown): PalaceConfig {
     shareArchiveAcrossAgents: bool(input, "shareArchiveAcrossAgents", DEFAULTS.shareArchiveAcrossAgents),
     recallSharedInPrivate: bool(input, "recallSharedInPrivate", DEFAULTS.recallSharedInPrivate),
     trustSettleAudience: bool(input, "trustSettleAudience", DEFAULTS.trustSettleAudience),
+    captureAutomation: captureAutomation(input),
     logLevel: logLevel as LogLevel,
   };
 }

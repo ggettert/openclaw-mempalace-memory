@@ -75,6 +75,7 @@ The server must offer MCP over streamable HTTP with the `mempalace_search`, `mem
 | `autoCapture` | `true` | boolean | Archive the last user/assistant exchange after each eligible successful turn. |
 | `archiveWing` | `"openclaw_conversations"` | A wing name | Wing that auto-capture and `memory_store` write to. |
 | `archiveRoom` | the agent id | A room name | Room for the owner's captured turns when `agentRooms` doesn't name one. See [Archive rooms](#archive-rooms). |
+| `captureAutomation` | all off | Object with booleans `cron`, `heartbeat`, `subagents` | Also archive automation runs of these kinds: cron jobs, heartbeat runs, and runs in subagent sessions. Only runs whose own memory audience is owner-private are archived. The drawer holds a label for the run (for example `[cron job daily-report]`), never its prompt, and the run's reply, in `<owner room>-cron`, `-heartbeat` or `-subagents`. See [Automation runs](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#automation-runs). Needs `autoCapture`. |
 | `agentRooms` | unset | Object of agent id → room name, up to 100 entries | Archive room per agent, and the base of its notes room (`<room>-notes`). Handy when agents have generated ids. Keys are matched like OpenClaw agent ids (trimmed, lower-cased). Two keys that normalize to the same agent must name the same room. |
 
 ### Who sees what
@@ -106,8 +107,8 @@ explains these in full.
   config key (`agentRooms["<id>"] is longer than 60 characters as a room name and is cut to …`).
   Names up to 80 characters are still accepted, so check the warning: two long names that share
   their first 60 characters end up in the same room.
-- The plugin's suffixes always survive the cut: for `<room>-notes`, `<room>-shared` and
-  `<notes room>-<topic>`, only the part in front is shortened, never the suffix. So a long
+- The plugin's suffixes always survive the cut: for `<room>-notes`, `<room>-shared`,
+  `<room>-cron` / `-heartbeat` / `-subagents` and `<notes room>-<topic>`, only the part in front is shortened, never the suffix. So a long
   `agentRooms` value still gets a notes room and a shared room of its own (for example, the first
   54 characters plus `-notes`). A topic is cut to whatever fits after `<notes room>-`; if the notes
   room is 59 or 60 characters long, no topic fits and notes with a topic go to the notes room
@@ -119,7 +120,7 @@ explains these in full.
 
 ## Archive rooms
 
-Everything the plugin writes goes to `archiveWing`, in one of three kinds of room:
+Everything the plugin writes goes to `archiveWing`, in one of four kinds of room:
 
 - **Owner room.** The owner's own captured turns. It's `agentRooms[<agentId>]`, else
   `archiveRoom`, else the agent id.
@@ -136,6 +137,11 @@ Everything the plugin writes goes to `archiveWing`, in one of three kinds of roo
   isn't archived (skip reason `room-collision`). Up to 2.0.0-alpha.4, `<owner room>-shared` wasn't
   cut, so an owner room over 53 characters got a longer shared room; the owner's shared scope
   still includes it.
+- **Automation rooms** `<owner room>-cron`, `<owner room>-heartbeat` and `<owner room>-subagents`,
+  only with [`captureAutomation`](#capture-and-archive). Like the other suffixes, the kind always
+  survives the 60-character cut. If an automation room would be an owner, notes or shared room
+  (for example an `agentRooms` value or a rule `archiveRoom` named `main-cron`), the run isn't
+  archived (`room-collision`).
 
 ```json5
 config: {

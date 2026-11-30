@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { type PalaceConfig, canon, isSharedRoom } from "./config.js";
+import { type AutomationKind, type PalaceConfig, canon, isSharedRoom } from "./config.js";
 import { isAcpSessionKey, isCronSessionKey, isIncognitoSessionKey, isSubagentSessionKey } from "openclaw/plugin-sdk/routing";
 
 export const RECALL_TAG = "mempalace-recall";
@@ -86,6 +86,23 @@ export function classifyTurn(ctx: TurnContext): { human: true } | { human: false
   if (ctx.trigger !== "user") return { human: false, reason: `trigger:${ctx.trigger ?? "missing"}` };
   if (!isExternal(ctx.inputProvenance)) return { human: false, reason: "not-human" };
   return { human: true };
+}
+
+/**
+ * Which opt-in automation kind a run that classifyTurn rejected belongs to, in the same order:
+ * a subagent session; a cron session, job or trigger; a heartbeat session or trigger. ACP sessions
+ * and every other non-human run (system inputs, other triggers) are never automation captures.
+ * Metadata only: capture still needs the run's own owner-private memory audience.
+ */
+export function automationKind(ctx: TurnContext): AutomationKind | undefined {
+  const key = ctx.sessionKey?.trim();
+  if (!key || isIncognitoSessionKey(key)) return undefined;
+  if (isSubagentSessionKey(key)) return "subagents";
+  if (isCronSessionKey(key) || ctx.jobId) return "cron";
+  if (isAcpSessionKey(key)) return undefined;
+  if (/(^|:)heartbeat(:|$)/i.test(key) || ctx.trigger === "heartbeat") return "heartbeat";
+  if (ctx.trigger === "cron") return "cron";
+  return undefined;
 }
 
 /** What a before_prompt_build context said about a run's input, remembered until its agent_end. */
@@ -617,6 +634,58 @@ export function pairedHuman(
   return { reason: "pair-missing" };
 }
 
+/**
+ * What an automation run produced: its reply, the last model-written assistant text (host automation
+ * results excluded), and the timestamp of the input that started it. The run's input text is never
+ * returned; the capture names the run instead. Fails closed when the run may have taken in a human
+ * message: more than one input since the previous run's end, or assistant text inside the run that
+ * isn't a recorded run end (`runEnds`, as in steered) is `steered`. A run paused by sessions_yield
+ * has no reply of its own (`yielded`); its settle run in the same session is captured on its own.
+ * Linear; nothing scans the input text.
+ */
+export function automationTurn(
+  messages: unknown[],
+  { runEnds, cli = false }: { runEnds?: ReadonlySet<string>; cli?: boolean } = {},
+): { kind: "reply"; reply: string; timestamp?: string } | { kind: "skip"; reason: "no-reply" | "silent-reply" | "steered" | "yielded" | "no-input" } {
+  let reply = "";
+  let yielded = false;
+  let input = -1;
+  for (let at = messages.length - 1; at >= 0; at--) {
+    const entry = messages[at] as Message;
+    if (!entry || typeof entry !== "object") continue;
+    if (entry.role === "assistant") {
+      if (!isHostAutomationResult(entry) && !reply) reply = messageText(entry).trim();
+      continue;
+    }
+    if (!yielded && isYielded(entry)) yielded = true;
+    if (isInput(entry)) {
+      input = cli ? (storedCopy(messages, at) ?? at) : at;
+      break;
+    }
+  }
+  if (input < 0) return { kind: "skip", reason: "no-input" };
+  // Walk back from the input to the previous run's end: any other input there joined this run.
+  for (let i = input - 1; i >= 0; i--) {
+    const message = messages[i] as Message;
+    if (!message || typeof message !== "object") continue;
+    if (message.role === "assistant") {
+      if (cli) break;
+      if (isHostRow(message) || callsTool(message)) continue;
+      if (runEnds !== undefined && runEnds.size > 0 && !endIds(message).some((id) => runEnds.has(id))) {
+        return { kind: "skip", reason: "steered" };
+      }
+      break;
+    }
+    if (isYielded(message)) break;
+    if (isInput(message)) return { kind: "skip", reason: "steered" };
+  }
+  if (yielded) return { kind: "skip", reason: "yielded" };
+  if (!reply) return { kind: "skip", reason: "no-reply" };
+  if (SILENT_REPLY.test(reply)) return { kind: "skip", reason: "silent-reply" };
+  const timestamp = messageTimestamp(messages[input] as Message);
+  return { kind: "reply", reply, ...(timestamp ? { timestamp } : {}) };
+}
+
 /** Last user message followed by the last assistant text reply; undefined when incomplete. */
 export function lastExchange(messages: unknown[]): Exchange | undefined {
   const shape = inspectTurn(messages);
@@ -643,6 +712,8 @@ export function captureContent(params: {
   runId?: string;
   /** "settle" when the reply came from the host's continuation run after a sessions_yield. */
   via?: "settle";
+  /** Set for an opt-in automation capture; `exchange.user` is then a label, not a message. */
+  automation?: AutomationKind;
   channel?: string;
   exchange: Exchange;
 }): string {
@@ -653,6 +724,7 @@ export function captureContent(params: {
     `session=${params.sessionKey}`,
     params.runId ? `run=${params.runId}` : "",
     params.via ? `via=${params.via}` : "",
+    params.automation ? `automation=${params.automation}` : "",
     params.channel ? `channel=${params.channel}` : "",
     exchange.timestamp ? `at=${exchange.timestamp}` : "",
   ]

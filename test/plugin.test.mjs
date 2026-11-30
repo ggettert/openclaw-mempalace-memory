@@ -372,7 +372,10 @@ describe("agentRooms", () => {
     for (const room of ["vesper-notes", "bot-a5e4-notes-ops"]) {
       assert.equal(archiveAllowed(other, "openclaw_conversations", room), false, `wren can't see ${room}`);
     }
-    assert.deepEqual([...archiveScope(parseConfig(base), "main").rooms], ["main", "main-notes", "main-shared"]);
+    assert.deepEqual(
+      [...archiveScope(parseConfig(base), "main").rooms],
+      ["main", "main-notes", "main-cron", "main-heartbeat", "main-subagents", "main-shared"],
+    );
   });
 
   test("shared rooms never equal or extend a notes room, current or legacy, of any mapped agent", () => {

@@ -340,6 +340,22 @@ What is checked before pairing, and the known gaps:
 If a delegated turn isn't archived, `/mempalace_status` names the `pair-*` reason. Please
 [open an issue](https://github.com/ggettert/openclaw-mempalace-memory/issues) with it.
 
+## How do I archive cron job or subagent output?
+
+Turn on the kinds you want; all are off by default:
+
+```json5
+config: {
+  captureAutomation: { cron: true, subagents: true }, // heartbeat: false
+}
+```
+
+The run's reply is archived in `<owner room>-cron` or `<owner room>-subagents`, with a label such as
+`[cron job daily-report]` in place of the prompt. Only runs whose memory audience is owner-private
+are archived, for example jobs and helpers started from your own DM. Heartbeats are usually noise;
+`HEARTBEAT_OK` replies are never archived. Details:
+[Automation runs](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#automation-runs).
+
 ## How do I see why something wasn't saved?
 
 1. Run `/mempalace_status` in a chat with the agent (owners only). The `capture:` line counts every
@@ -352,8 +368,8 @@ If a delegated turn isn't archived, `/mempalace_status` names the `pair-*` reaso
    mempalace-memory: capture skipped for agent main: audience-missing (further skips of this kind are counted, not logged)
    ```
 
-Most skips are on purpose: heartbeats, cron jobs, subagents, and shared chats with no rule are
-never saved.
+Most skips are on purpose: heartbeats, cron jobs and subagents (unless `captureAutomation` turns
+them on), and shared chats with no rule are never saved.
 
 ## How do I upgrade or uninstall?
 
@@ -387,7 +403,8 @@ if you want it gone.
 After each eligible turn, one drawer in `archiveWing` with a short header (agent, private or
 shared, session, run, channel, time), your message and the reply, each up to 4,000 characters.
 Credential-shaped strings are replaced with `[REDACTED]` first. `memory_store` adds notes to the
-agent's notes room. The full list, and what isn't stored, is in
+agent's notes room. With `captureAutomation`, automation runs add their reply under a label. The
+full list, and what isn't stored, is in
 [What the plugin stores](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#what-the-plugin-stores).
 
 ## Does it work with Claude CLI agents?

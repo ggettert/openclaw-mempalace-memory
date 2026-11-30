@@ -37,7 +37,10 @@ over new ones.
 - Delegated pairing binds each hand-off to the child session keys its own `sessions_spawn` results
   name, and a settle pairs only when its wake's `provenance.sourceSessionKey` is one of them. Every
   settle run, chained or final, passes binding and audience checks before it changes the record.
-- Auto-capture is for human turns only. If a turn can't be classified, don't capture it. A run that took
+- Auto-capture is for human turns only. If a turn can't be classified, don't capture it.
+  One opt-in exception, off by default (`captureAutomation`): the reply of a cron, heartbeat or
+  subagent run whose own host-minted audience is owner-private, under a fixed label (never the
+  prompt), in `<owner room>-<kind>`. Never widen it to conversation audiences or ACP sessions. A run that took
   in more than one human input may have been steered by someone else: skip it (`steered`). That covers
   a second input with no reply in between, and one after a reply that wasn't a run end the plugin saw
   in the session (it keeps only timestamps and hashes of recent run ends).

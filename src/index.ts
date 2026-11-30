@@ -11,10 +11,14 @@ import { textResult } from "openclaw/plugin-sdk/tool-results";
 import { CaptureQueue } from "./capture-queue.js";
 import { Diagnostics, describeError, errorClass, formatStatus } from "./diagnostics.js";
 import {
+  type AutomationKind,
   type ConversationRule,
   type LogLevel,
   type PalaceConfig,
+  AUTOMATION_KINDS,
   NAME,
+  automationRoom,
+  automationRoomCollides,
   canon,
   isOwnerRoom,
   isSecretRef,
@@ -38,6 +42,8 @@ import {
   MIN_QUERY_WORDS,
   MAX_INTERIM,
   MAX_RUN_ENDS,
+  automationKind,
+  automationTurn,
   captureContent,
   classifyTurn,
   cleanUserText,
@@ -74,6 +80,17 @@ const UNAVAILABLE = "memory audience currency is unavailable";
 const BACK_OFF_CLASSES = new Set(["timeout", "http", "auth", "closed", "protocol", "config"]);
 const MAX_WRITTEN_SESSIONS = 256;
 const MAX_WRITTEN_PER_SESSION = 64;
+const JOB_ID = /^[A-Za-z0-9_.:-]{1,80}$/;
+
+/**
+ * The "user" side of an automation capture: a fixed label naming the run, never its prompt. Cron
+ * prompts repeat every run and can carry operational detail; a subagent's task is model-written
+ * and can quote anything from the parent's context.
+ */
+function automationLabel(kind: AutomationKind, ctx: { jobId?: unknown }): string {
+  if (kind === "cron") return typeof ctx.jobId === "string" && JOB_ID.test(ctx.jobId) ? `[cron job ${ctx.jobId}]` : "[cron run]";
+  return kind === "heartbeat" ? "[heartbeat run]" : "[subagent run]";
+}
 
 // Guards against the host invoking register() twice on one api object; weak, so nothing leaks.
 const registeredApis = new WeakSet<object>();
@@ -377,6 +394,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
           enabled: memoryEnabled,
           autoRecall: current.autoRecall,
           autoCapture: current.autoCapture,
+          automationCapture: AUTOMATION_KINDS.filter((kind) => current.captureAutomation[kind]),
           configError: current.invalid,
           config: diag.config,
         }),
@@ -613,17 +631,28 @@ function registerPlugin(api: OpenClawPluginApi): void {
     return undefined;
   });
 
-  const enqueueCapture = (agentId: string, sessionKey: string, access: Access, content: string, job: string) => {
+  const enqueueCapture = (agentId: string, sessionKey: string, access: Access, content: string, job: string, automation?: AutomationKind) => {
     const shared = access.audience !== "owner-private";
+    // Automation captures are owner-private only (agent_end checks); never a shared room.
+    if (automation && shared) {
+      diag.skip("capture", agentId, "automation-shared");
+      return false;
+    }
     const accepted = queue.enqueue(sessionKey, {
       label: job,
       agentId,
       run: async () => {
         const now = currentConfig();
-        const room = shared ? sharedRoom(now, agentId, access.rule) : ownerRoom(now, agentId);
+        const room = automation
+          ? automationRoom(now, agentId, automation)
+          : shared
+            ? sharedRoom(now, agentId, access.rule)
+            : ownerRoom(now, agentId);
         // Fail closed: shared-chat text never goes to an owner or notes room, even if cutting a long
-        // name made the shared room land on one (see sharedRoom).
+        // name made the shared room land on one (see sharedRoom); automation output never goes to an
+        // owner, notes or shared room (see automationRoomCollides).
         if (shared && isOwnerRoom(now, agentId, room)) return diag.skip("capture", agentId, "room-collision");
+        if (automation && automationRoomCollides(now, agentId, room)) return diag.skip("capture", agentId, "room-collision");
         const result = await addDrawer(getClient(), { wing: now.archiveWing, room, content }, WRITE_TIMEOUT_MS);
         diag.palaceOk();
         diag.captured(agentId, result.existed);
@@ -725,14 +754,38 @@ function registerPlugin(api: OpenClawPluginApi): void {
       if (isIncognitoSessionKey(ctx.sessionKey)) return diag.skip("capture", label, "incognito");
       if (!event.success) return diag.skip("capture", label, "failed-turn");
       if (!event.messages?.length) return diag.skip("capture", label, "no-messages");
-      // First on every path, settle included: subagent, cron, ACP and heartbeat sessions never capture.
+      // First on every path, settle included: subagent, cron, ACP and heartbeat sessions never take
+      // the human path. Only the opt-in automation path below may capture some of them.
       const verdict = classifyTurn(ctx);
-      if (!verdict.human) return diag.skip("capture", label, verdict.reason);
+      const automation = verdict.human ? undefined : automationKind(ctx);
+      if (!verdict.human && !(automation && current.captureAutomation[automation])) return diag.skip("capture", label, verdict.reason);
       const agentId = resolveEnabledAgentId(ctx.agentId);
       if (!agentId) return diag.skip("capture", label, "memory-disabled");
       const sessionKey = ctx.sessionKey!;
       const seen = input?.sessionKey === ctx.sessionKey ? input : undefined;
       const seenLive = live !== undefined && live.audience === ctx.memoryAudience && live.sessionKey === ctx.sessionKey;
+
+      if (automation) {
+        // Opt-in automation capture (captureAutomation): the run's own host-minted audience must be
+        // owner-private. Conversation rules never opt automation in, so a shared conversation's
+        // automation (and a settle run's conversation audience) is never archived.
+        const access = memoryAccess(ctx, agentId, current, { acceptReleased: seenLive });
+        if (!access.capture) return diag.skip("capture", agentId, audienceReason(access.audience));
+        if (access.audience !== "owner-private") return diag.skip("capture", agentId, "automation-shared");
+        const run = automationTurn(event.messages, { runEnds: priorEnds, cli: isCliRun(ctx, event.messages) });
+        if (run.kind === "skip") return diag.skip("capture", agentId, run.reason);
+        const content = captureContent({
+          agentId,
+          source: "private",
+          sessionKey,
+          runId,
+          automation,
+          channel: ctx.channel,
+          exchange: { user: automationLabel(automation, ctx), assistant: run.reply, ...(run.timestamp ? { timestamp: run.timestamp } : {}) },
+        });
+        enqueueCapture(agentId, sessionKey, access, content, `${agentId}:${runId ?? "run"}:${automation}`, automation);
+        return;
+      }
       const shape = inspectTurn(event.messages, { runEnds: priorEnds, cli: isCliRun(ctx, event.messages) });
 
       if (shape.kind === "settle") {
