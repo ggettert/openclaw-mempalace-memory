@@ -10,6 +10,8 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 
 ## [Unreleased]
 
+## [2.0.0-alpha.5] - 2026-11-30
+
 ### Changed
 
 - **Behavior change if you use `agentRooms`: `memory_store` notes now follow the mapping.** An agent
@@ -439,7 +441,8 @@ Not published. Its changes first ship in 2.0.0-alpha.2.
 - Public release setup: MIT license, `package-lock.json`, CI with version-sync and
   package-contents checks, and release, npm (trusted publishing) and ClawHub workflows.
 
-[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0-alpha.4...HEAD
+[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0-alpha.5...HEAD
+[2.0.0-alpha.5]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-alpha.5
 [2.0.0-alpha.4]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-alpha.4
 [2.0.0-alpha.3]: https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md#200-alpha3---2026-11-24
 [2.0.0-alpha.2]: https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md#200-alpha2---2026-11-24
