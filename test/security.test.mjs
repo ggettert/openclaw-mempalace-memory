@@ -293,6 +293,17 @@ describe("shared conversations (H1, L5, L8)", () => {
     assert.match(rooms[2], /^main-notes-[.-]*wren$/);
   });
 
+  test("memory_store follows agentRooms: notes go to <mapped room>-notes", async () => {
+    const api = setup({ archiveRoom: "everyone", agentRooms: { MAIN: "Vesper" } });
+    const t = tool(api, "memory_store");
+    await t.execute("a", { text: "fact one" });
+    await t.execute("b", { text: "fact two", room: "ops" });
+    await t.execute("c", { text: "fact three", room: "../wren" });
+    const rooms = palace.toolCalls("mempalace_add_drawer").map((c) => c.args.room);
+    assert.deepEqual(rooms.slice(0, 2), ["vesper-notes", "vesper-notes-ops"]);
+    assert.match(rooms[2], /^vesper-notes-[.-]*wren$/);
+  });
+
   test("shared captures land in a shared room with a source=shared header, never an owner room", async () => {
     const cases = [
       [{}, "main-shared"],
@@ -511,6 +522,23 @@ describe("archive isolation (M8)", () => {
     assert.match(text, /vesper turn/);
     assert.match(text, /team-chat\] \(from a shared conversation, not the owner\) team chat turn/);
     assert.doesNotMatch(text, /id room/, "the id room isn't this agent's once agentRooms names one");
+  });
+
+  test("with agentRooms, the owner recalls current and pre-mapping notes rooms, not another agent's", async () => {
+    palace.state.searchResults = [
+      hit("drawer_new", archive, 0.1, "new vesper note", "vesper-notes-ops"),
+      hit("drawer_old", archive, 0.1, "old id-room note", "main-notes"),
+      hit("drawer_old_topic", archive, 0.1, "old id-room topic note", "main-notes-ops"),
+      hit("drawer_wren_notes", archive, 0.06, "wren note", "wren-notes"),
+    ];
+    const api = setup({ recallLimit: 5, agentRooms: { main: "Vesper" } });
+    const text = (await recall(api)).prependContext;
+    assert.match(text, /new vesper note/);
+    assert.match(text, /old id-room note/);
+    assert.match(text, /old id-room topic note/);
+    assert.doesNotMatch(text, /wren note/);
+    const rooms = palace.toolCalls("mempalace_search").filter((c) => c.args.room).map((c) => c.args.room);
+    assert.deepEqual(rooms.sort(), ["vesper", "vesper-notes"], "the current rooms are searched server-side");
   });
 
   test("shareArchiveAcrossAgents: true restores the shared archive", async () => {

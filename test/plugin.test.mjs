@@ -4,7 +4,7 @@ import { after, before, beforeEach, describe, test } from "node:test";
 import entry from "../dist/index.js";
 import { CaptureQueue } from "../dist/capture-queue.js";
 import { DISTANCE_BUCKETS, Diagnostics, distanceBucket } from "../dist/diagnostics.js";
-import { captureRoom, parseConfig, wingAllowed } from "../dist/config.js";
+import { archiveAllowed, archiveScope, captureRoom, isSharedRoom, notesRoom, parseConfig, sharedRoom, wingAllowed } from "../dist/config.js";
 import { captureContent, classifyTurn, lastExchange, redactSecrets } from "../dist/policy.js";
 import { API_KEY, createApi, hit, humanCtx, startMockPalace, toolAuthority, turn, until } from "./helpers.mjs";
 
@@ -329,6 +329,60 @@ describe("agentRooms", () => {
     assert.equal(captureRoom(cfg, "main"), "vesper");
     assert.equal(captureRoom(cfg, "other"), "shared");
     assert.equal(captureRoom(parseConfig({ ...base, agentRooms: { main: "vesper" } }), "other"), "other");
+  });
+
+  test("notes rooms follow agentRooms; unmapped agents keep <agent id>-notes", () => {
+    const cfg = parseConfig({ ...base, archiveRoom: "shared-archive", agentRooms: { "  Bot-A5E4 ": "vesper", wren: "Wren Room" } });
+    assert.equal(notesRoom(cfg, "bot-a5e4"), "vesper-notes");
+    assert.equal(notesRoom(cfg, "BOT-A5E4", "topic"), "vesper-notes-topic", "keys are trimmed and lower-cased");
+    assert.equal(notesRoom(cfg, "wren"), "wren-room-notes", "mapped values go through safeRoom");
+    assert.equal(notesRoom(cfg, "wren", "Deploy Notes!"), "wren-room-notes-deploy-notes");
+    // Not archiveRoom: agents sharing it keep separate notes.
+    assert.equal(notesRoom(cfg, "main"), "main-notes");
+    assert.equal(notesRoom(cfg, "main", "ops"), "main-notes-ops");
+    assert.equal(notesRoom(parseConfig(base), "main", "ops"), "main-notes-ops");
+  });
+
+  test("the owner still recalls notes stored under <agent id>-notes before the mapping applied", () => {
+    const cfg = parseConfig({ ...base, agentRooms: { "bot-a5e4": "vesper" } });
+    const scope = archiveScope(cfg, "bot-a5e4", { shared: false });
+    assert.deepEqual([...scope.rooms].slice(0, 2), ["vesper", "vesper-notes"], "the current rooms get the server-side filter");
+    for (const room of ["vesper", "vesper-notes", "vesper-notes-ops", "bot-a5e4-notes", "bot-a5e4-notes-ops"]) {
+      assert.equal(archiveAllowed(scope, "openclaw_conversations", room), true, room);
+    }
+    for (const room of ["bot-a5e4", "wren-notes", "vesper-notesx", "main-notes-ops"]) {
+      assert.equal(archiveAllowed(scope, "openclaw_conversations", room), false, room);
+    }
+    const other = archiveScope(cfg, "wren", { shared: false });
+    for (const room of ["vesper-notes", "bot-a5e4-notes-ops"]) {
+      assert.equal(archiveAllowed(other, "openclaw_conversations", room), false, `wren can't see ${room}`);
+    }
+    assert.deepEqual([...archiveScope(parseConfig(base), "main").rooms], ["main", "main-notes", "main-shared"]);
+  });
+
+  test("shared rooms never equal or extend a notes room, current or legacy, of any mapped agent", () => {
+    const cfg = parseConfig({ ...base, agentRooms: { "bot-a5e4": "vesper" } });
+    const cases = [
+      ["vesper-notes", "vesper-notes-shared"],
+      ["vesper-notes-team", "vesper-notes-team-shared"],
+      ["bot-a5e4-notes", "bot-a5e4-notes-shared"],
+      ["bot-a5e4-notes-team", "bot-a5e4-notes-team-shared"],
+      ["team-chat", "team-chat"],
+    ];
+    for (const agentId of ["bot-a5e4", "main"]) {
+      for (const [archiveRoom, expected] of cases) {
+        const room = sharedRoom(cfg, agentId, { archiveRoom });
+        assert.equal(room, expected, `${agentId} ${archiveRoom}`);
+        const withRule = { ...cfg, conversations: [{ match: `agent:${agentId}:discord:channel:1`, capture: true, archiveRoom }] };
+        assert.equal(isSharedRoom(withRule, agentId, room), true, `${agentId} ${room} is shared`);
+      }
+    }
+    assert.equal(sharedRoom(cfg, "bot-a5e4"), "vesper-shared");
+    // A notes topic that happens to end in -shared is still a note.
+    for (const room of ["vesper-notes-team-shared", "bot-a5e4-notes-team-shared"]) {
+      assert.equal(isSharedRoom(cfg, "bot-a5e4", room), false, room);
+    }
+    assert.equal(isSharedRoom(cfg, "bot-a5e4", "old-team-shared"), true);
   });
 
   test("captured turns land in the agent's room unless a conversation rule names one", async () => {

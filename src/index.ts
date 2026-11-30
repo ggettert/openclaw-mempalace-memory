@@ -464,7 +464,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       const current = currentConfig();
       // Always this agent's notes room; a topic narrows it but can't name another agent's room.
       const topic = typeof params.room === "string" && params.room.trim() ? params.room : undefined;
-      const room = notesRoom(agentId, topic);
+      const room = notesRoom(current, agentId, topic);
       try {
         const result = await addDrawer(getClient(), { wing: current.archiveWing, room, content: text }, WRITE_TIMEOUT_MS);
         diag.palaceOk();

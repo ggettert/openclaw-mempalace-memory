@@ -171,16 +171,43 @@ export function captureRoom(
 /** Room for the agent's own (owner-private) captured turns. */
 export const ownerRoom = (cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">, agentId: string) =>
   safeRoom(captureRoom(cfg, agentId));
-/** Room for `memory_store` notes; a topic becomes `<agent>-notes-<topic>`. */
-export const notesRoom = (agentId: string, topic?: string) =>
-  safeRoom(topic ? `${agentId}-notes-${topic}` : `${agentId}-notes`);
+const notesName = (base: string, topic?: string) => safeRoom(topic ? `${base}-notes-${topic}` : `${base}-notes`);
+
+/**
+ * Room for `memory_store` notes: `<agentRooms entry>-notes`, else `<agent id>-notes`; a topic becomes
+ * `…-notes-<topic>`. Never based on archiveRoom: several agents can share that room, and each agent's
+ * notes stay its own.
+ */
+export const notesRoom = (cfg: Pick<PalaceConfig, "agentRooms">, agentId: string, topic?: string) =>
+  notesName(cfg.agentRooms?.get(normalizeAgentId(agentId)) ?? agentId, topic);
+
+/**
+ * The agent's notes rooms (no topic) for recall: the current one and, when agentRooms maps the agent,
+ * the `<agent id>-notes` room notes went to before agentRooms applied to notes. Drawers aren't moved,
+ * so the owner keeps seeing notes stored there.
+ */
+export function ownNotesRooms(cfg: Pick<PalaceConfig, "agentRooms">, agentId: string): string[] {
+  return [...new Set([notesRoom(cfg, agentId), notesName(agentId)])];
+}
+
+/** Every notes room (no topic) the config names: this agent's, and each agentRooms agent's, current and legacy. */
+function allNotesRooms(cfg: Pick<PalaceConfig, "agentRooms">, agentId: string): Set<string> {
+  const rooms = new Set(ownNotesRooms(cfg, agentId));
+  for (const [key, room] of cfg.agentRooms ?? []) {
+    rooms.add(notesName(room));
+    rooms.add(notesName(key));
+  }
+  return rooms;
+}
+
+const isNotesTopic = (notes: Set<string>, room: string) => [...notes].some((n) => room.startsWith(`${n}-`));
 const SHARED_SUFFIX = "-shared";
 
-/** Owner rooms: the agent's own and notes rooms, every agentRooms room and archiveRoom. */
+/** Owner rooms: the agent's own room, every agentRooms room and archiveRoom, and every notes room (see allNotesRooms). */
 function ownerRooms(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">, agentId: string): Set<string> {
   return new Set([
     ownerRoom(cfg, agentId),
-    notesRoom(agentId),
+    ...allNotesRooms(cfg, agentId),
     ...[...(cfg.agentRooms?.values() ?? [])].map(safeRoom),
     ...(cfg.archiveRoom ? [safeRoom(cfg.archiveRoom)] : []),
   ]);
@@ -192,21 +219,22 @@ function ownerRooms(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">, agent
  */
 export function sharedRoom(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">, agentId: string, rule?: Pick<ConversationRule, "archiveRoom">): string {
   const room = rule?.archiveRoom ? safeRoom(rule.archiveRoom) : `${ownerRoom(cfg, agentId)}${SHARED_SUFFIX}`;
-  const notes = notesRoom(agentId);
-  return ownerRooms(cfg, agentId).has(room) || room.startsWith(`${notes}-`) ? safeRoom(`${room}${SHARED_SUFFIX}`) : room;
+  return ownerRooms(cfg, agentId).has(room) || isNotesTopic(allNotesRooms(cfg, agentId), room)
+    ? safeRoom(`${room}${SHARED_SUFFIX}`)
+    : room;
 }
 
 /**
  * True for archive rooms that hold shared-conversation captures (see sharedRoom): the agent's shared
- * rooms, every rule's room, and any other `*-shared` room except owner rooms and this agent's notes
- * topics (which a `memory_store` topic may legitimately end in "-shared").
+ * rooms, every rule's room, and any other `*-shared` room except owner rooms and notes topics (a
+ * `memory_store` topic may legitimately end in "-shared").
  */
 export function isSharedRoom(cfg: Pick<PalaceConfig, "conversations" | "agentRooms" | "archiveRoom">, agentId: string, room: string): boolean {
   const r = room.toLowerCase();
   if (r === sharedRoom(cfg, agentId) || cfg.conversations.some((rule) => rule.archiveRoom && sharedRoom(cfg, agentId, rule) === r)) {
     return true;
   }
-  return r.endsWith(SHARED_SUFFIX) && !ownerRooms(cfg, agentId).has(r) && !r.startsWith(`${notesRoom(agentId)}-`);
+  return r.endsWith(SHARED_SUFFIX) && !ownerRooms(cfg, agentId).has(r) && !isNotesTopic(allNotesRooms(cfg, agentId), r);
 }
 
 const RULE_KEYS = new Set(["match", "recall", "capture", "recallWings", "archiveRoom"]);
@@ -274,26 +302,28 @@ function ruleAppliesTo(rule: ConversationRule, agentId: string): boolean {
 }
 
 /** Archive rooms an agent may recall when the archive isn't shared across agents. */
-export type ArchiveScope = { wing: string; rooms: Set<string>; notesPrefix: string };
+export type ArchiveScope = { wing: string; rooms: Set<string>; notesPrefixes: string[] };
 
 /** `shared: false` leaves out the agent's shared-conversation rooms (owner-private reads by default). */
 export function archiveScope(cfg: PalaceConfig, agentId: string, { shared = true } = {}): ArchiveScope | undefined {
   if (cfg.shareArchiveAcrossAgents) return undefined;
-  const rooms = new Set([ownerRoom(cfg, agentId), notesRoom(agentId)]);
+  // Order matters: the first rooms get a server-side room filter (palace.ts MAX_ROOM_FANOUT).
+  const notes = ownNotesRooms(cfg, agentId);
+  const rooms = new Set([ownerRoom(cfg, agentId), ...notes]);
   if (shared) {
     rooms.add(sharedRoom(cfg, agentId));
     for (const rule of cfg.conversations) {
       if (rule.capture && ruleAppliesTo(rule, agentId)) rooms.add(sharedRoom(cfg, agentId, rule));
     }
   }
-  return { wing: cfg.archiveWing, rooms, notesPrefix: `${notesRoom(agentId)}-` };
+  return { wing: cfg.archiveWing, rooms, notesPrefixes: notes.map((n) => `${n}-`) };
 }
 
 /** False for a drawer in another agent's archive room. */
 export function archiveAllowed(scope: ArchiveScope | undefined, wing: string, room: string): boolean {
   if (!scope || canon(wing) !== canon(scope.wing)) return true;
   const r = room.toLowerCase();
-  return scope.rooms.has(r) || r.startsWith(scope.notesPrefix);
+  return scope.rooms.has(r) || scope.notesPrefixes.some((prefix) => r.startsWith(prefix));
 }
 
 /** Hosts a MemPalace server on this machine listens on; the only ones where apiKey may be omitted. */

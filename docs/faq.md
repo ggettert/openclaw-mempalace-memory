@@ -134,7 +134,9 @@ config: {
 }
 ```
 
-Notes the agent saves with `memory_store` still go to `<agentId>-notes`. See
+Notes the agent saves with `memory_store` then go to `assistant-notes` (and topics to
+`assistant-notes-<topic>`). Notes saved before the mapping (or with 2.0.0-alpha.4 and earlier) stay
+in `<agentId>-notes`, and the agent still recalls them. See
 [Archive rooms](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/configuration.md#archive-rooms).
 
 ## How do I turn on memory for a group, channel or thread?

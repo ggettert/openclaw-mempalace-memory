@@ -10,6 +10,15 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
 
 ## [Unreleased]
 
+### Changed
+
+- **Behavior change if you use `agentRooms`: `memory_store` notes now follow the mapping.** An agent
+  mapped to `vesper` stores notes in `vesper-notes` (topics in `vesper-notes-<topic>`) instead of
+  `<agentId>-notes`. Agents without an `agentRooms` entry are unchanged, and `archiveRoom` still
+  doesn't affect notes (agents sharing it keep separate notes). Existing drawers are not moved: the
+  owner still recalls the old `<agentId>-notes` rooms, and shared-conversation rooms can't use or
+  extend any configured agent's current or old notes room.
+
 ## [2.0.0-alpha.4] - 2026-11-24
 
 First published release (2.0.0-alpha.1 to 2.0.0-alpha.3 were never published; their changes are
