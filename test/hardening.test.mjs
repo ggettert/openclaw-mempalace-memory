@@ -143,8 +143,8 @@ const hostSettleId = (agent, sessionKey, runs, generation = 1) => {
   return `${t.slice(0, 256 - r.length - 1 - n.length)}:${r}${n}`;
 };
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const LONG_AGENT = "bot-a5e4f5be-62ee-4d6e-b29e-a7bf185a4fb8";
-const LONG_DM = `agent:${LONG_AGENT}:discord:direct:1516504878523093064`;
+const LONG_AGENT = "bot-00000000-0000-4000-8000-000000000000";
+const LONG_DM = `agent:${LONG_AGENT}:discord:direct:1000000000000000009`;
 const LONG_THREAD = `agent:${LONG_AGENT}:discord:channel:1300000000000000001:thread:1300000000000000002`;
 
 describe("S3: sessions_send binding survives a settle id the host hashed", () => {
@@ -174,7 +174,7 @@ describe("S3: sessions_send binding survives a settle id the host hashed", () =>
     assert.equal(settlesRun(hashed, uuid(1), { sessionKey: "agent:main:main", runs: [uuid(1)] }), false);
   });
 
-  // The send fixture on Grace's long agent id in a Discord thread, with a sessions_spawn (DIRECT's) in the
+  // The send fixture on a long (UUID-style) agent id in a Discord thread, with a sessions_spawn (DIRECT's) in the
   // same turn: two runs, so the host hashes the settle id.
   const retarget = (value) =>
     JSON.parse(JSON.stringify(value).replaceAll(SEND.sessionKey, LONG_THREAD).replaceAll("requester-settle:wren:", `requester-settle:${LONG_AGENT}:`));
@@ -234,7 +234,7 @@ describe("N3: settlesRun matches only the run-list segment", () => {
     const id = hostSettleId(LONG_AGENT, LONG_DM, [uuid(9)]);
     const batch = { sessionKey: LONG_DM, runs: [] };
     assert.equal(settlesRun(id, uuid(9), batch), true);
-    for (const seg of ["announce", "requester-settle", "agent", "discord", "direct", LONG_AGENT, "1516504878523093064", "yield-1"]) {
+    for (const seg of ["announce", "requester-settle", "agent", "discord", "direct", LONG_AGENT, "1000000000000000009", "yield-1"]) {
       assert.equal(settlesRun(id, seg, batch), false, seg);
     }
     assert.equal(settlesRun(id, uuid(9), { sessionKey: KEY, runs: [] }), false, "another session's settle");

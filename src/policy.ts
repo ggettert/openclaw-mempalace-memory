@@ -371,7 +371,8 @@ const SETTLE_PREFIX = "announce:requester-settle:";
 
 /**
  * The host's `buildAnnounceIdempotencyKey` and the `truncateUtf16Safe` it uses, copied from
- * OpenClaw 2026.11.5 (dist/subagent-requester-settle-identity-nWTNu5xx.mjs:15-21,
+ * OpenClaw 2026.11.5 (MIT, Copyright (c) 2026 OpenClaw Foundation;
+ * dist/subagent-requester-settle-identity-nWTNu5xx.mjs:15-21,
  * dist/utf16-slice-CuDyEXgS.mjs:15-34): a key past 256 characters keeps a prefix, the sha256 of
  * the whole key and its `:yield-<n>:pause:retry-<n>:wake` suffix.
  */
