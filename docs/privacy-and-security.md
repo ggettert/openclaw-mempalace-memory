@@ -37,8 +37,12 @@ On a Gateway with several agents, each agent's archive is private to it by defau
 `memory.get` see only the agent's own rooms in `archiveWing`:
 
 - its owner room (`agentRooms` entry, `archiveRoom` or agent id);
-- its notes room and note topics (`<agentId>-notes`, `<agentId>-notes-*`);
-- its shared rooms: `<owner room>-shared`, and the `archiveRoom` of every `capture` rule whose
+- its notes room and note topics (`<notes room>`, `<notes room>-*`), where the notes room is
+  `<agentRooms entry>-notes`, else `<agentId>-notes`. With an `agentRooms` entry, the older
+  `<agentId>-notes` room and its topics (where notes went up to 2.0.0-alpha.4) stay visible too;
+- its shared rooms: `<owner room>-shared` (the owner room cut so `-shared` fits in 60 characters;
+  an owner room over 53 characters also keeps the uncut name it used up to 2.0.0-alpha.4), and the
+  `archiveRoom` of every `capture` rule whose
   pattern can match this agent's sessions (`agent:<id>:…`, `agent:*:…` or `**`). Shared
   conversations whose rule grants recall see these. The owner's private chats see them only with
   `recallSharedInPrivate: true`.
@@ -47,8 +51,8 @@ Other wings (curated people, decisions and project wings) stay searchable for ev
 `recallWings` / `excludeWings`. `memory.get` of a drawer in another agent's archive room returns
 "not found".
 
-**How.** The plugin searches the agent's two main archive rooms (owner and notes) with a room
-filter on the server, so other agents' archives can't crowd them out. It also runs the usual wider
+**How.** The plugin searches the agent's two main archive rooms (owner and current notes room)
+with a room filter on the server, so other agents' archives can't crowd them out. It also runs the usual wider
 search (up to 100 candidates) and drops every hit in another agent's archive room.
 
 **Cost.** Each recall (auto-recall, `memory_recall`, `memory.search`) runs up to **2 extra

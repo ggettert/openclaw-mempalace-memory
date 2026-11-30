@@ -73,7 +73,7 @@
     },
     "agentRooms": {
       "label": "Archive room per agent",
-      "help": "Map agent ids to readable archive room names, e.g. {\"bot-1f2e3d4c\": \"assistant\"}. A conversations rule archiveRoom still wins; archiveRoom and then the agent id are the fallbacks.",
+      "help": "Map agent ids to readable archive room names, e.g. {\"bot-1f2e3d4c\": \"assistant\"}. A conversations rule archiveRoom still wins; archiveRoom and then the agent id are the fallbacks. memory_store notes go to <room>-notes.",
       "advanced": true
     },
     "shareArchiveAcrossAgents": {

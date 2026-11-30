@@ -16,10 +16,12 @@ import {
   type PalaceConfig,
   NAME,
   canon,
+  isOwnerRoom,
   isSecretRef,
   notesRoom,
   ownerRoom,
   parseConfig,
+  roomNameWarnings,
   sharedRoom,
   validApiKey,
   conversationRule,
@@ -61,6 +63,8 @@ const WRITE_TIMEOUT_MS = 30_000;
 const STOP_DRAIN_MS = 4_000;
 const MAX_STORE_CHARS = 4000;
 const CONFIG_WARN_INTERVAL_MS = 10 * 60_000;
+/** Distinct cut-room-name warnings logged per registration. */
+const MAX_ROOM_WARNINGS = 64;
 const LEVELS: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 // Host memory-audience.ts: the attempt released the audience normally when it returned. Every other
 // currency error (reset, delete, reassignment, pending reset) means the turn must not be captured.
@@ -234,6 +238,17 @@ function registerPlugin(api: OpenClawPluginApi): void {
     if (error instanceof McpError && error.detail) log("debug", `${what}: ${error.kind}: ${error.detail}`);
   };
 
+  // A configured room name over the room limit is cut, not rejected: warn once per name.
+  const roomWarned = new Set<string>();
+  const warnRoomNames = (c: PalaceConfig) => {
+    for (const message of roomNameWarnings(c)) {
+      if (roomWarned.has(message) || roomWarned.size >= MAX_ROOM_WARNINGS) continue;
+      roomWarned.add(message);
+      log("warn", message);
+    }
+  };
+  warnRoomNames(cfg);
+
   // Hot-toggled flags (autoRecall/autoCapture/scope) apply without reconnecting. An invalid live
   // config fails closed: no recall, capture or tools until it parses again.
   let configWarned: { message: string; at: number } | undefined;
@@ -242,7 +257,9 @@ function registerPlugin(api: OpenClawPluginApi): void {
     if (!entry || entry.enabled === false) return { ...cfg, autoRecall: false, autoCapture: false };
     const live = entry.config ?? api.pluginConfig;
     try {
-      return { ...parseConfig(live), url: cfg.url, apiKey: cfg.apiKey, authScheme: cfg.authScheme };
+      const parsed = parseConfig(live);
+      warnRoomNames(parsed);
+      return { ...parsed, url: cfg.url, apiKey: cfg.apiKey, authScheme: cfg.authScheme };
     } catch (error) {
       const message = describeError(error);
       diag.configInvalid();
@@ -464,7 +481,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       const current = currentConfig();
       // Always this agent's notes room; a topic narrows it but can't name another agent's room.
       const topic = typeof params.room === "string" && params.room.trim() ? params.room : undefined;
-      const room = notesRoom(agentId, topic);
+      const room = notesRoom(current, agentId, topic);
       try {
         const result = await addDrawer(getClient(), { wing: current.archiveWing, room, content: text }, WRITE_TIMEOUT_MS);
         diag.palaceOk();
@@ -597,6 +614,9 @@ function registerPlugin(api: OpenClawPluginApi): void {
       run: async () => {
         const now = currentConfig();
         const room = shared ? sharedRoom(now, agentId, access.rule) : ownerRoom(now, agentId);
+        // Fail closed: shared-chat text never goes to an owner or notes room, even if cutting a long
+        // name made the shared room land on one (see sharedRoom).
+        if (shared && isOwnerRoom(now, agentId, room)) return diag.skip("capture", agentId, "room-collision");
         const result = await addDrawer(getClient(), { wing: now.archiveWing, room, content }, WRITE_TIMEOUT_MS);
         diag.palaceOk();
         diag.captured(agentId, result.existed);

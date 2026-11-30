@@ -123,6 +123,7 @@ These are expected. Only turns a person sent are archived.
 | `no-user-text` | The human message has no text (for example, image only). |
 | `no-reply` | The run wrote no assistant text: it only called tools, or a `sessions_yield` didn't pause it. Also delegated turns on CLI-backed agents, which can't pair. |
 | `silent-reply` | The reply was a silent marker (`NO_REPLY`, `HEARTBEAT_OK`). |
+| `room-collision` | A shared-conversation turn whose shared room, after long names were cut to 60 characters, equals an owner or notes room of a configured agent. Not archived, so group text can't land in an owner room. Shorten the `agentRooms` / `archiveRoom` / rule `archiveRoom` names involved (see the `is cut to` warning). |
 | `steered` | The run took in more than one human message (a second one with no reply in between, or one after a reply that didn't end an earlier run), so someone else may have steered into it. See [Shared sessions and steering](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#shared-sessions-and-steering). A steered turn that yields records no hand-off. |
 
 ### Capture: delegated turns
@@ -154,6 +155,7 @@ keys.
 | `disabled until configured (…)` | warn | The config is missing or invalid at load. The plugin does nothing else. |
 | `live config is invalid; recall, capture and memory tools are off until it is fixed: …` | warn | A running instance read an invalid config. Repeats at most every 10 minutes per error. |
 | `recall failed for agent <id>, backing off 60s: …` | warn | Recall failed and the agent's recall is paused for 60 s. Without "backing off", the palace rejected only that request. |
+| `<key> is longer than 60 characters as a room name and is cut to "<room>"` | warn | A configured room name (`archiveRoom`, an `agentRooms` value or a rule `archiveRoom`) is over the room limit and is cut. Logged once per name. |
 | `capture <job> dropped: …` | warn | A write gave up after 3 attempts, or while the plugin was stopping. |
 | `capture queue full or stopped; dropped <job>` | warn | 32 writes were already pending, or the plugin was stopping. |
 | `memory_store failed for agent <id>: …` | warn | A `memory_store` write failed. |

@@ -154,9 +154,34 @@ function agentRooms(raw: Raw): Map<string, string> | undefined {
   return rooms;
 }
 
-/** Wing/room names follow MemPalace's id recipe; keep them to safe characters. */
+/**
+ * Longest room the plugin writes. MemPalace allows 128, but rooms have always been cut to 60;
+ * raising it would rename existing rooms.
+ */
+export const MAX_ROOM_LENGTH = 60;
+const cleanRoom = (value: string) => value.toLowerCase().replace(/[^a-z0-9_.-]+/g, "-");
+// MemPalace (sanitize_name) wants a name to start and end with a letter or digit.
+const trimEdges = (value: string) => value.replace(/^[-_.]+|[-_.]+$/g, "");
+const trimEnd = (value: string) => value.replace(/[-_.]+$/, "");
+
+/**
+ * Wing/room names follow MemPalace's id recipe: lower case, safe characters, at most
+ * MAX_ROOM_LENGTH, starting and ending with a letter or digit.
+ */
 export function safeRoom(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "default";
+  return trimEdges(trimEdges(cleanRoom(value)).slice(0, MAX_ROOM_LENGTH)) || "default";
+}
+
+/** True when safeRoom cuts the name to fit MAX_ROOM_LENGTH (not just case or character changes). */
+export const roomIsCut = (value: string) => trimEdges(cleanRoom(value)).length > MAX_ROOM_LENGTH;
+
+/**
+ * `<base><suffix>` within `max` characters, cutting only the base, so a suffix such as `-notes`
+ * or `-shared` always survives and the room can't fall back to the base room itself. `suffix` must
+ * already be a safe room fragment that starts with `-` and ends with a letter or digit.
+ */
+export function joinRoom(base: string, suffix: string, max = MAX_ROOM_LENGTH): string {
+  return `${trimEnd(safeRoom(base).slice(0, max - suffix.length)) || "default"}${suffix}`;
 }
 
 /** Room for captured turns: conversation rule, then agentRooms, then archiveRoom, then the agent id. */
@@ -171,42 +196,102 @@ export function captureRoom(
 /** Room for the agent's own (owner-private) captured turns. */
 export const ownerRoom = (cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">, agentId: string) =>
   safeRoom(captureRoom(cfg, agentId));
-/** Room for `memory_store` notes; a topic becomes `<agent>-notes-<topic>`. */
-export const notesRoom = (agentId: string, topic?: string) =>
-  safeRoom(topic ? `${agentId}-notes-${topic}` : `${agentId}-notes`);
+const NOTES_SUFFIX = "-notes";
+
+/**
+ * `<base>-notes`, or `<base>-notes-<topic>` for a topic. Only the base is cut to fit `-notes`, and
+ * only the topic is cut to fit a topic, so a topic room always starts with `<notes room>-` (recall
+ * scoping and the shared-room guard rely on that). A notes room of 59 or 60 characters leaves no
+ * space for a topic: the note goes to the notes room itself. So does a topic with no letter or digit.
+ */
+function notesName(base: string, topic?: string): string {
+  const notes = joinRoom(base, NOTES_SUFFIX);
+  const cleanTopic = topic === undefined ? "" : cleanRoom(topic);
+  if (!/[a-z0-9]/.test(cleanTopic) || notes.length > MAX_ROOM_LENGTH - 2) return notes;
+  return trimEnd(`${notes}-${cleanTopic}`.slice(0, MAX_ROOM_LENGTH));
+}
+
+/**
+ * Room for `memory_store` notes: `<agentRooms entry>-notes`, else `<agent id>-notes`; a topic becomes
+ * `…-notes-<topic>`. Never based on archiveRoom: several agents can share that room, and each agent's
+ * notes stay its own.
+ */
+export const notesRoom = (cfg: Pick<PalaceConfig, "agentRooms">, agentId: string, topic?: string) =>
+  notesName(cfg.agentRooms?.get(normalizeAgentId(agentId)) ?? agentId, topic);
+
+/**
+ * The agent's notes rooms (no topic) for recall: the current one and, when agentRooms maps the agent,
+ * the `<agent id>-notes` room notes went to before agentRooms applied to notes. Drawers aren't moved,
+ * so the owner keeps seeing notes stored there.
+ */
+export function ownNotesRooms(cfg: Pick<PalaceConfig, "agentRooms">, agentId: string): string[] {
+  return [...new Set([notesRoom(cfg, agentId), notesName(agentId)])];
+}
+
+/** Every notes room (no topic) the config names: this agent's, and each agentRooms agent's, current and legacy. */
+function allNotesRooms(cfg: Pick<PalaceConfig, "agentRooms">, agentId: string): Set<string> {
+  const rooms = new Set(ownNotesRooms(cfg, agentId));
+  for (const [key, room] of cfg.agentRooms ?? []) {
+    rooms.add(notesName(room));
+    rooms.add(notesName(key));
+  }
+  return rooms;
+}
+
+const isNotesTopic = (notes: Set<string>, room: string) => [...notes].some((n) => room.startsWith(`${n}-`));
 const SHARED_SUFFIX = "-shared";
 
-/** Owner rooms: the agent's own and notes rooms, every agentRooms room and archiveRoom. */
+/** Owner rooms: the agent's own room, every agentRooms room and archiveRoom, and every notes room (see allNotesRooms). */
 function ownerRooms(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">, agentId: string): Set<string> {
   return new Set([
     ownerRoom(cfg, agentId),
-    notesRoom(agentId),
+    ...allNotesRooms(cfg, agentId),
     ...[...(cfg.agentRooms?.values() ?? [])].map(safeRoom),
     ...(cfg.archiveRoom ? [safeRoom(cfg.archiveRoom)] : []),
   ]);
 }
 
 /**
+ * True for an owner room (see ownerRooms: any configured agent's owner or notes room). Shared-chat
+ * text must never be written there. A notes topic isn't included: sharedRoom deliberately turns a
+ * rule room inside a notes room into `<room>-shared`, which isSharedRoom then labels shared.
+ */
+export function isOwnerRoom(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">, agentId: string, room: string): boolean {
+  return ownerRooms(cfg, agentId).has(room);
+}
+
+/**
  * Room for turns captured in a shared conversation: the rule's archiveRoom, else `<owner room>-shared`.
- * Never an owner room, so shared-chat text can't pass as the owner's own notes or turns.
+ * A rule room that is an owner room gets `-shared` too; the base is cut, never the suffix (joinRoom).
+ * Meant never to be an owner room, so shared-chat text can't pass as the owner's own notes or turns.
+ * Cutting a long base can still land on a configured room in rare cases; the capture path checks
+ * isOwnerRoom and skips (`room-collision`) rather than write there.
  */
 export function sharedRoom(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">, agentId: string, rule?: Pick<ConversationRule, "archiveRoom">): string {
-  const room = rule?.archiveRoom ? safeRoom(rule.archiveRoom) : `${ownerRoom(cfg, agentId)}${SHARED_SUFFIX}`;
-  const notes = notesRoom(agentId);
-  return ownerRooms(cfg, agentId).has(room) || room.startsWith(`${notes}-`) ? safeRoom(`${room}${SHARED_SUFFIX}`) : room;
+  const room = rule?.archiveRoom ? safeRoom(rule.archiveRoom) : joinRoom(ownerRoom(cfg, agentId), SHARED_SUFFIX);
+  return isOwnerRoom(cfg, agentId, room) || isNotesTopic(allNotesRooms(cfg, agentId), room) ? joinRoom(room, SHARED_SUFFIX) : room;
+}
+
+/**
+ * Up to 2.0.0-alpha.4 the default shared room was `<owner room>-shared` uncut, so an owner room over
+ * 53 characters gave a room over 60. Those drawers aren't moved; the owner's shared scope keeps them.
+ */
+function legacySharedRoom(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">, agentId: string): string | undefined {
+  const room = `${ownerRoom(cfg, agentId)}${SHARED_SUFFIX}`;
+  return room.length > MAX_ROOM_LENGTH ? room : undefined;
 }
 
 /**
  * True for archive rooms that hold shared-conversation captures (see sharedRoom): the agent's shared
- * rooms, every rule's room, and any other `*-shared` room except owner rooms and this agent's notes
- * topics (which a `memory_store` topic may legitimately end in "-shared").
+ * rooms, every rule's room, and any other `*-shared` room except owner rooms and notes topics (a
+ * `memory_store` topic may legitimately end in "-shared").
  */
 export function isSharedRoom(cfg: Pick<PalaceConfig, "conversations" | "agentRooms" | "archiveRoom">, agentId: string, room: string): boolean {
   const r = room.toLowerCase();
   if (r === sharedRoom(cfg, agentId) || cfg.conversations.some((rule) => rule.archiveRoom && sharedRoom(cfg, agentId, rule) === r)) {
     return true;
   }
-  return r.endsWith(SHARED_SUFFIX) && !ownerRooms(cfg, agentId).has(r) && !r.startsWith(`${notesRoom(agentId)}-`);
+  return r.endsWith(SHARED_SUFFIX) && !ownerRooms(cfg, agentId).has(r) && !isNotesTopic(allNotesRooms(cfg, agentId), r);
 }
 
 const RULE_KEYS = new Set(["match", "recall", "capture", "recallWings", "archiveRoom"]);
@@ -274,26 +359,30 @@ function ruleAppliesTo(rule: ConversationRule, agentId: string): boolean {
 }
 
 /** Archive rooms an agent may recall when the archive isn't shared across agents. */
-export type ArchiveScope = { wing: string; rooms: Set<string>; notesPrefix: string };
+export type ArchiveScope = { wing: string; rooms: Set<string>; notesPrefixes: string[] };
 
 /** `shared: false` leaves out the agent's shared-conversation rooms (owner-private reads by default). */
 export function archiveScope(cfg: PalaceConfig, agentId: string, { shared = true } = {}): ArchiveScope | undefined {
   if (cfg.shareArchiveAcrossAgents) return undefined;
-  const rooms = new Set([ownerRoom(cfg, agentId), notesRoom(agentId)]);
+  // Order matters: the first rooms get a server-side room filter (palace.ts MAX_ROOM_FANOUT).
+  const notes = ownNotesRooms(cfg, agentId);
+  const rooms = new Set([ownerRoom(cfg, agentId), ...notes]);
   if (shared) {
     rooms.add(sharedRoom(cfg, agentId));
+    const legacy = legacySharedRoom(cfg, agentId);
+    if (legacy) rooms.add(legacy);
     for (const rule of cfg.conversations) {
       if (rule.capture && ruleAppliesTo(rule, agentId)) rooms.add(sharedRoom(cfg, agentId, rule));
     }
   }
-  return { wing: cfg.archiveWing, rooms, notesPrefix: `${notesRoom(agentId)}-` };
+  return { wing: cfg.archiveWing, rooms, notesPrefixes: notes.map((n) => `${n}-`) };
 }
 
 /** False for a drawer in another agent's archive room. */
 export function archiveAllowed(scope: ArchiveScope | undefined, wing: string, room: string): boolean {
   if (!scope || canon(wing) !== canon(scope.wing)) return true;
   const r = room.toLowerCase();
-  return scope.rooms.has(r) || r.startsWith(scope.notesPrefix);
+  return scope.rooms.has(r) || scope.notesPrefixes.some((prefix) => r.startsWith(prefix));
 }
 
 /** Hosts a MemPalace server on this machine listens on; the only ones where apiKey may be omitted. */
@@ -356,6 +445,25 @@ export function parseConfig(input: unknown): PalaceConfig {
     trustSettleAudience: bool(input, "trustSettleAudience", DEFAULTS.trustSettleAudience),
     logLevel: logLevel as LogLevel,
   };
+}
+
+/**
+ * Configured room names that safeRoom cuts to MAX_ROOM_LENGTH. Not a ConfigError: names up to 80
+ * characters have always been accepted, and rejecting them now would turn memory off for a config
+ * that works. The caller logs these so a cut name doesn't collide unnoticed.
+ */
+export function roomNameWarnings(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom" | "conversations">): string[] {
+  const cut = (where: string, value: string) =>
+    `${where} is longer than ${MAX_ROOM_LENGTH} characters as a room name and is cut to ${JSON.stringify(safeRoom(value))}`;
+  const warnings: string[] = [];
+  if (cfg.archiveRoom && roomIsCut(cfg.archiveRoom)) warnings.push(cut("archiveRoom", cfg.archiveRoom));
+  for (const [agentId, room] of cfg.agentRooms ?? []) {
+    if (roomIsCut(room)) warnings.push(cut(`agentRooms[${JSON.stringify(agentId)}]`, room));
+  }
+  cfg.conversations.forEach((rule, i) => {
+    if (rule.archiveRoom && roomIsCut(rule.archiveRoom)) warnings.push(cut(`conversations[${i}].archiveRoom`, rule.archiveRoom));
+  });
+  return warnings;
 }
 
 // MemPalace 3.12 normalizes new wing names (source-x is stored as source_x); match either spelling.
