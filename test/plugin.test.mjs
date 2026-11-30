@@ -462,7 +462,7 @@ describe("long room names", () => {
   });
 
   test("a long topic is cut, never the <notes room>- prefix", () => {
-    const id = "bot-a5e4f5be-62ee-4d6e-b29e-a7bf185a4fb8";
+    const id = "bot-00000000-0000-4000-8000-000000000000";
     assert.equal(id.length, 40);
     const cfg = parseConfig(base);
     const room = notesRoom(cfg, id, "Deployment checklist for the whole of next year");

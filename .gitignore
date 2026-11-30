@@ -3,3 +3,6 @@ dist/
 *.tsbuildinfo
 .env
 .env.*
+
+# Local OpenClaw agent scratch
+.openclaw/
