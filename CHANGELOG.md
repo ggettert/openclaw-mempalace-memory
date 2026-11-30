@@ -12,6 +12,16 @@ stable release moves it.
 
 ## [Unreleased]
 
+### Fixed
+
+- Auto-recall no longer counts `tool-policy` when the plugin itself withheld `memory_recall`. The
+  host lists only a turn's active tools, and the plugin doesn't offer `memory_recall` to turns whose
+  memory audience may not recall: system-started turns (subagent settle and announce runs, cron and
+  event turns, skill-workshop reviews) and cross-agent helpers get a `conversation` audience. Those
+  turns now count the audience reason (usually `conversation-not-allowed`), or `memory-disabled`,
+  instead of sending you to `tools.alsoAllow`. `tool-policy` now means the turn could recall but its
+  tool policy removed the tool. Recall behavior is unchanged; only the reason is.
+
 ## [2.0.0-alpha.6] - 2026-11-30
 
 First release published to ClawHub, and the first npm release built and published by GitHub

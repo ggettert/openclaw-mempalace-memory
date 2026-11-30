@@ -827,6 +827,37 @@ describe("visible skips", () => {
     }
   });
 
+  test("recall withheld by the plugin's own audience gate is counted by audience reason, not tool-policy", async () => {
+    // The host's toolAuthority lists only the turn's active tools, so it reports memory_recall as
+    // not allowed whenever the plugin's factory declined to offer it.
+    const denied = { ...toolAuthority, allows: () => false };
+    // A system-started turn (settle, cron, workshop review) or cross-agent child: the host mints a
+    // conversation audience rooted at the session, here the owner's own direct chat.
+    const systemCtx = { ...humanCtx, memoryAudience: { kind: "conversation", agentId: "main", sessionKey: humanCtx.sessionKey } };
+    const api = setup({ conversations: [{ match: "agent:main:discord:channel:999", recall: true }] });
+    assert.equal(tool(api, "memory_recall", systemCtx), null, "the plugin itself withholds memory_recall here");
+    assert.equal(await recall(api, "deploy window decision", { ...systemCtx, toolAuthority: denied }), undefined);
+    assert.equal(await recall(api, "deploy window decision", { memoryAudience: undefined, toolAuthority: denied }), undefined);
+    assert.equal(await recall(api, "deploy window decision", { memoryAudience: { kind: "owner-private", agentId: "ops" }, toolAuthority: denied }), undefined);
+    // The plugin would have offered the tool (owner-private, or a rule granting recall): host policy removed it.
+    assert.notEqual(tool(api, "memory_recall", { agentId: "main", sessionKey: groupCtx.sessionKey, memoryAudience: groupCtx.memoryAudience }), null);
+    assert.equal(await recall(api, "deploy window decision", { ...groupCtx, toolAuthority: denied }), undefined);
+    assert.equal(await recall(api, "deploy window decision", { toolAuthority: denied }), undefined);
+    assert.equal(palace.toolCalls("mempalace_search").length, 0);
+    const text = (await status(api)).text;
+    assert.match(
+      text,
+      /recall: 0 injected, 0 no hits, last never; skipped: audience-missing 1, audience-other-agent 1, conversation-not-allowed 1, tool-policy 2$/m,
+    );
+    assert.ok(infos(api, /recall skipped for agent main: conversation-not-allowed /).length === 1);
+
+    // Memory disabled for the agent: the tool is withheld for that reason too.
+    const off = createApi(config(), { config: { memory: { search: { enabled: false } } } });
+    entry.register(off);
+    await recall(off, "deploy window decision", { toolAuthority: denied });
+    assert.match((await status(off)).text, /skipped: memory-disabled 1$/m);
+  });
+
   test("timeouts and back-off are counted by reason; palace error class is reported", async () => {
     palace.state.delayMs = 400;
     const api = setup({ recallTimeoutMs: 200 });
