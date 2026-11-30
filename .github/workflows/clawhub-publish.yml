@@ -128,7 +128,7 @@ jobs:
       - name: Install ClawHub CLI
         # Pinned for reproducible releases. Bump intentionally when validating a new
         # ClawHub CLI release; do not use @latest in CI.
-        run: npm install --global --ignore-scripts --no-audit --no-fund clawhub@0.23.0
+        run: npm install --global --ignore-scripts --no-audit --no-fund clawhub@0.27.0
 
       - name: Download package
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -167,7 +167,10 @@ jobs:
           SOURCE_REF: ${{ needs.build.outputs.source_ref }}
         run: |
           set -euo pipefail
+          # Explicit family: clawhub 0.23.0 auto-detected this package as a bundle-plugin
+          # ("bundle-plugin requires exactly one supported bundle manifest").
           clawhub package publish "$RUNNER_TEMP/publish/package" \
+            --family code-plugin \
             --tags "${CLAWHUB_TAGS}" \
             --source-repo "${GITHUB_REPOSITORY}" \
             --source-commit "${SOURCE_COMMIT}" \
