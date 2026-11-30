@@ -82,7 +82,7 @@ openclaw plugins install @ggettert/openclaw-mempalace-memory@alpha
 openclaw plugins install npm:@ggettert/openclaw-mempalace-memory@alpha
 ```
 
-- While only prereleases exist, pass `@alpha` or an exact version (`@2.0.0-alpha.4`). OpenClaw
+- While only prereleases exist, pass `@alpha` or an exact version (`@2.0.0-alpha.5`). OpenClaw
   won't install a prerelease without one.
 - An `npm:` install asks you to confirm, because npm isn't a trusted source by default. In scripts,
   review the package and pass `--force`.
@@ -132,7 +132,7 @@ Send your agent a message in a private chat, then send `/mempalace_status` there
 `last connect ok` and counters for the agent:
 
 ```text
-mempalace-memory 2.0.0-alpha.4 (auto-recall on, auto-capture on)
+mempalace-memory 2.0.0-alpha.5 (auto-recall on, auto-capture on)
 palace: last connect ok at 2026-11-23T18:00:01.112Z; last ok 2026-11-23T18:20:44.090Z; last error none
 agent main: memory enabled
   recall: 1 injected, 0 no hits, last 2026-11-23T18:20:43.871Z; skipped: none
