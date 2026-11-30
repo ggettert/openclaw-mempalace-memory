@@ -4,7 +4,22 @@ import { after, before, beforeEach, describe, test } from "node:test";
 import entry from "../dist/index.js";
 import { CaptureQueue } from "../dist/capture-queue.js";
 import { DISTANCE_BUCKETS, Diagnostics, distanceBucket } from "../dist/diagnostics.js";
-import { archiveAllowed, archiveScope, captureRoom, isSharedRoom, notesRoom, parseConfig, sharedRoom, wingAllowed } from "../dist/config.js";
+import {
+  MAX_ROOM_LENGTH,
+  archiveAllowed,
+  archiveScope,
+  captureRoom,
+  isOwnerRoom,
+  isSharedRoom,
+  joinRoom,
+  notesRoom,
+  ownerRoom,
+  parseConfig,
+  roomNameWarnings,
+  safeRoom,
+  sharedRoom,
+  wingAllowed,
+} from "../dist/config.js";
 import { captureContent, classifyTurn, lastExchange, redactSecrets } from "../dist/policy.js";
 import { API_KEY, createApi, hit, humanCtx, startMockPalace, toolAuthority, turn, until } from "./helpers.mjs";
 
@@ -403,6 +418,160 @@ describe("agentRooms", () => {
     await api.services[0].stop();
     const rooms = palace.toolCalls("mempalace_add_drawer").map((call) => call.args.room).sort();
     assert.deepEqual(rooms, ["team-chat", "vesper-room"]);
+  });
+});
+
+describe("long room names", () => {
+  const base = { url: "https://palace.example/mcp", apiKey: "k" };
+  // A name of n characters that stays n characters under safeRoom, ending in a digit.
+  const long = (n, c = "r") => `${c.repeat(n - 1)}9`;
+  const valid = (room) => room.length <= MAX_ROOM_LENGTH && /^[a-z0-9](?:[a-z0-9_.-]*[a-z0-9])?$/.test(room);
+
+  test("the limit stays 60 so existing rooms keep their names", () => {
+    assert.equal(MAX_ROOM_LENGTH, 60);
+    assert.equal(safeRoom(long(60)), long(60));
+    assert.equal(safeRoom(long(70)), long(70).slice(0, 60));
+  });
+
+  test("rooms start and end with a letter or digit, as MemPalace requires", () => {
+    assert.equal(safeRoom("_room."), "room");
+    assert.equal(safeRoom(".-_"), "default");
+    assert.equal(safeRoom("  Team Chat! "), "team-chat");
+    assert.equal(safeRoom(`${"a".repeat(59)}_b`), "a".repeat(59), "a cut that ends on _ is trimmed");
+    assert.equal(safeRoom(`${"a".repeat(59)}.b`), "a".repeat(59));
+    assert.equal(joinRoom(`${"a".repeat(53)}_bbbb`, "-notes"), `${"a".repeat(53)}-notes`);
+    for (const room of ["_x_", "x.", "..x..", "-x-", long(80), `${long(52)}._-zz`]) assert.ok(valid(safeRoom(room)), room);
+  });
+
+  test("notes rooms keep -notes and never equal the owner room, at any mapped length", () => {
+    for (const n of [53, 54, 55, 60, 70, 80]) {
+      const cfg = parseConfig({ ...base, agentRooms: { main: long(n) } });
+      const owner = ownerRoom(cfg, "main");
+      const notes = notesRoom(cfg, "main");
+      assert.notEqual(notes, owner, `${n}`);
+      assert.ok(notes.endsWith("-notes"), `${n}: ${notes}`);
+      assert.ok(valid(notes), `${n}: ${notes}`);
+      assert.equal(notes, `${owner.slice(0, MAX_ROOM_LENGTH - 6)}-notes`, `${n}: only the base is cut`);
+      assert.equal(isOwnerRoom(cfg, "main", notes), true);
+    }
+    // Unchanged where nothing had to be cut.
+    assert.equal(notesRoom(parseConfig({ ...base, agentRooms: { main: long(53) } }), "main"), `${long(53)}-notes`);
+    // Long agent ids, no mapping.
+    const cfg = parseConfig(base);
+    assert.equal(notesRoom(cfg, long(58)), `${long(58).slice(0, 54)}-notes`);
+  });
+
+  test("a long topic is cut, never the <notes room>- prefix", () => {
+    const id = "bot-a5e4f5be-62ee-4d6e-b29e-a7bf185a4fb8";
+    assert.equal(id.length, 40);
+    const cfg = parseConfig(base);
+    const room = notesRoom(cfg, id, "Deployment checklist for the whole of next year");
+    assert.equal(room, `${id}-notes-deployment-ch`);
+    assert.equal(room.length, MAX_ROOM_LENGTH);
+    // A cut that ends on a separator is trimmed, and the prefix is still there.
+    assert.equal(notesRoom(cfg, id, "travel plans-ahead"), `${id}-notes-travel-plans`);
+    const mapped = parseConfig({ ...base, agentRooms: { [id]: long(50) } });
+    assert.equal(notesRoom(mapped, id, "deployments"), `${long(50)}-notes-dep`);
+    for (const topic of ["x", "a long topic here", "UPPER case", long(80, "t")]) {
+      for (const cfgCase of [cfg, mapped]) {
+        const r = notesRoom(cfgCase, id, topic);
+        assert.ok(r.startsWith(`${notesRoom(cfgCase, id)}-`), `${topic}: ${r}`);
+        assert.ok(valid(r), r);
+        const scope = archiveScope(cfgCase, id, { shared: false });
+        assert.equal(archiveAllowed(scope, "openclaw_conversations", r), true, `the owner recalls ${r}`);
+      }
+    }
+  });
+
+  test("no space for a topic, or a topic with no letter or digit: the note goes to the notes room", () => {
+    for (const n of [53, 54, 60, 70]) {
+      const cfg = parseConfig({ ...base, agentRooms: { main: long(n) } });
+      assert.equal(notesRoom(cfg, "main", "ops"), notesRoom(cfg, "main"), `${n}`);
+      assert.notEqual(notesRoom(cfg, "main", "ops"), ownerRoom(cfg, "main"), `${n}`);
+    }
+    const cfg = parseConfig({ ...base, agentRooms: { main: long(52) } });
+    assert.equal(notesRoom(cfg, "main", "ops"), `${long(52)}-notes-o`, "58-char notes room leaves one topic character");
+    assert.equal(notesRoom(parseConfig(base), "main", "!!!"), "main-notes");
+    assert.equal(notesRoom(parseConfig(base), "main", "---"), "main-notes");
+  });
+
+  test("the shared room keeps -shared and is never an owner room", () => {
+    for (const n of [53, 54, 60, 70]) {
+      const cfg = parseConfig({ ...base, agentRooms: { main: long(n) } });
+      const owner = ownerRoom(cfg, "main");
+      const shared = sharedRoom(cfg, "main");
+      assert.notEqual(shared, owner, `${n}`);
+      assert.ok(shared.endsWith("-shared"), `${n}: ${shared}`);
+      assert.ok(valid(shared), `${n}: ${shared}`);
+      assert.equal(isOwnerRoom(cfg, "main", shared), false, `${n}`);
+      assert.equal(isSharedRoom({ ...cfg, conversations: [] }, "main", shared), true, `${n}`);
+      // A rule room that names the 60-character owner room gets -shared, with the base cut.
+      const viaRule = sharedRoom(cfg, "main", { archiveRoom: owner });
+      assert.notEqual(viaRule, owner, `${n} rule`);
+      assert.ok(viaRule.endsWith("-shared"), `${n} rule: ${viaRule}`);
+      assert.equal(isOwnerRoom(cfg, "main", viaRule), false, `${n} rule`);
+    }
+    // Rule rooms that are notes rooms (current, legacy, topic) of a long mapped room.
+    const cfg = parseConfig({ ...base, agentRooms: { main: long(70) } });
+    for (const archiveRoom of [notesRoom(cfg, "main"), "main-notes", "main-notes-team"]) {
+      const room = sharedRoom(cfg, "main", { archiveRoom });
+      assert.ok(room.endsWith("-shared") && !isOwnerRoom(cfg, "main", room), room);
+    }
+  });
+
+  test("an owner room over 53 characters still recalls shared turns stored under the old uncut name", () => {
+    const cfg = parseConfig({ ...base, agentRooms: { main: long(58) } });
+    const legacy = `${long(58)}-shared`;
+    const scope = archiveScope(cfg, "main");
+    assert.equal(archiveAllowed(scope, "openclaw_conversations", sharedRoom(cfg, "main")), true);
+    assert.equal(archiveAllowed(scope, "openclaw_conversations", legacy), true);
+    assert.equal(archiveAllowed(archiveScope(cfg, "main", { shared: false }), "openclaw_conversations", legacy), false);
+    assert.equal(isSharedRoom(cfg, "main", legacy), true);
+    assert.equal(archiveAllowed(archiveScope(cfg, "wren"), "openclaw_conversations", legacy), false);
+  });
+
+  test("a shared room that still lands on a configured room is not written (fail closed)", async () => {
+    // main's room is 60 characters; other's room is exactly what cutting it for -shared gives.
+    const ownerName = long(60);
+    const collide = `${ownerName.slice(0, 53)}-shared`;
+    const agentRoomsMap = { main: ownerName, other: collide };
+    const cfg = parseConfig({ ...base, agentRooms: agentRoomsMap });
+    assert.equal(sharedRoom(cfg, "main"), collide);
+    assert.equal(isOwnerRoom(cfg, "main", sharedRoom(cfg, "main")), true);
+
+    const groupKey = "agent:main:discord:channel:778";
+    const groupCtx = {
+      ...humanCtx,
+      runId: "run-group-collide",
+      sessionKey: groupKey,
+      memoryAudience: { kind: "conversation", agentId: "main", sessionKey: groupKey, sessionId: "g8" },
+    };
+    const api = setup({ agentRooms: agentRoomsMap, conversations: [{ match: "agent:*:discord:channel:778", capture: true }] });
+    await capture(api);
+    await capture(api, groupCtx);
+    await api.services[0].stop();
+    const rooms = palace.toolCalls("mempalace_add_drawer").map((call) => call.args.room);
+    assert.deepEqual(rooms, [ownerName], "only the owner's own turn is written");
+    assert.ok(api.logs.some(([, m]) => m === "mempalace-memory: capture skipped for agent main: room-collision (further skips of this kind are counted, not logged)"));
+  });
+
+  test("configured names that get cut are warned about, not rejected", () => {
+    const cfg = parseConfig({
+      ...base,
+      archiveRoom: long(61),
+      agentRooms: { main: long(70), short: "fine" },
+      conversations: [{ match: "agent:*:discord:channel:1", capture: true, archiveRoom: long(80) }],
+    });
+    assert.deepEqual(roomNameWarnings(cfg), [
+      `archiveRoom is longer than 60 characters as a room name and is cut to "${long(61).slice(0, 60)}"`,
+      `agentRooms["main"] is longer than 60 characters as a room name and is cut to "${long(70).slice(0, 60)}"`,
+      `conversations[0].archiveRoom is longer than 60 characters as a room name and is cut to "${long(80).slice(0, 60)}"`,
+    ]);
+    assert.deepEqual(roomNameWarnings(parseConfig({ ...base, agentRooms: { main: long(60) }, archiveRoom: "Team Room" })), []);
+    const api = setup({ agentRooms: { main: long(70) } });
+    const warns = api.logs.filter(([level, m]) => level === "warn" && /is cut to/.test(m));
+    assert.equal(warns.length, 1);
+    assert.match(warns[0][1], /^mempalace-memory: agentRooms\["main"\] is longer than 60 characters/);
   });
 });
 

@@ -101,7 +101,17 @@ explains these in full.
   `recallWings` / `excludeWings`: 1–80 characters from letters, digits, space, `_`, `.` and `-`,
   starting with a letter or digit. Wing lists may end a name with `*` to match a prefix.
 - Rooms are written lower-cased. Characters other than letters, digits, `_`, `.` and `-` become
-  `-`. Rooms are cut to 60 characters.
+  `-`, and a room starts and ends with a letter or digit (MemPalace rejects anything else).
+- Rooms are at most 60 characters. A longer name is cut, and the plugin logs a warning naming the
+  config key (`agentRooms["<id>"] is longer than 60 characters as a room name and is cut to …`).
+  Names up to 80 characters are still accepted, so check the warning: two long names that share
+  their first 60 characters end up in the same room.
+- The plugin's suffixes always survive the cut: for `<room>-notes`, `<room>-shared` and
+  `<notes room>-<topic>`, only the part in front is shortened, never the suffix. So a long
+  `agentRooms` value still gets a notes room and a shared room of its own (for example, the first
+  54 characters plus `-notes`). A topic is cut to whatever fits after `<notes room>-`; if the notes
+  room is 59 or 60 characters long, no topic fits and notes with a topic go to the notes room
+  itself.
 - `recallWings` and `excludeWings` compare names without case, and treat `-`, `_`, space and `.`
   as the same character. MemPalace 3.12 stores new wing names with `-` turned into `_`
   (`my-wing` becomes `my_wing`), so this matches either spelling. For example, `source-*` also
@@ -122,7 +132,10 @@ Everything the plugin writes goes to `archiveWing`, in one of three kinds of roo
 - **Shared rooms.** Turns captured in a shared conversation go to the matching rule's
   `archiveRoom`, else `<owner room>-shared`. They never go to an owner or notes room. A rule room
   that names one gets `-shared` added, so text from a group can't pass as the owner's own notes or
-  turns.
+  turns. If cutting a long name still makes the shared room equal an owner or notes room, the turn
+  isn't archived (skip reason `room-collision`). Up to 2.0.0-alpha.4, `<owner room>-shared` wasn't
+  cut, so an owner room over 53 characters got a longer shared room; the owner's shared scope
+  still includes it.
 
 ```json5
 config: {

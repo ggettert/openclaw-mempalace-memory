@@ -19,6 +19,19 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`) and never as `latest`.
   owner still recalls the old `<agentId>-notes` rooms, and shared-conversation rooms can't use or
   extend any configured agent's current or old notes room.
 
+### Fixed
+
+- **Long room names no longer lose their suffix.** Rooms are still cut to 60 characters, but now
+  only the base is cut, so `-notes`, `-shared` and the `<notes room>-` prefix of a topic always
+  survive. Before, an `agentRooms` value or agent id of 54+ characters made `<room>-notes` the
+  owner room itself, and a 60-character owner room named by a rule `archiveRoom` got the owner
+  room back as its "shared" room, so shared-chat text could be filed as owner-private. If a cut
+  shared room still equals an owner or notes room, the turn isn't archived (new skip reason
+  `room-collision`). The default `<owner room>-shared` is now cut to 60 characters as well; shared
+  turns stored under the old, longer name stay in the owner's scope. A configured room name over
+  60 characters is still accepted but now logs a warning. Rooms also start and end with a letter or
+  digit, as MemPalace requires (a name like `_room.` becomes `room`).
+
 ## [2.0.0-alpha.4] - 2026-11-24
 
 First published release (2.0.0-alpha.1 to 2.0.0-alpha.3 were never published; their changes are

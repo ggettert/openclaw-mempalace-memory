@@ -40,7 +40,9 @@ On a Gateway with several agents, each agent's archive is private to it by defau
 - its notes room and note topics (`<notes room>`, `<notes room>-*`), where the notes room is
   `<agentRooms entry>-notes`, else `<agentId>-notes`. With an `agentRooms` entry, the older
   `<agentId>-notes` room and its topics (where notes went up to 2.0.0-alpha.4) stay visible too;
-- its shared rooms: `<owner room>-shared`, and the `archiveRoom` of every `capture` rule whose
+- its shared rooms: `<owner room>-shared` (the owner room cut so `-shared` fits in 60 characters;
+  an owner room over 53 characters also keeps the uncut name it used up to 2.0.0-alpha.4), and the
+  `archiveRoom` of every `capture` rule whose
   pattern can match this agent's sessions (`agent:<id>:…`, `agent:*:…` or `**`). Shared
   conversations whose rule grants recall see these. The owner's private chats see them only with
   `recallSharedInPrivate: true`.
