@@ -131,9 +131,9 @@ Everything the plugin writes goes to `archiveWing`, in one of four kinds of room
   Up to 2.0.0-alpha.4, notes always went to `<agentId>-notes`, even with `agentRooms`. Drawers
   there aren't moved, and the owner still recalls them.
 - **Shared rooms.** Turns captured in a shared conversation go to the matching rule's
-  `archiveRoom`, else `<owner room>-shared`. They never go to an owner or notes room. A rule room
-  that names one gets `-shared` added, so text from a group can't pass as the owner's own notes or
-  turns. If cutting a long name still makes the shared room equal an owner or notes room, the turn
+  `archiveRoom`, else `<owner room>-<hash of match>-shared`. They never go to an owner or notes room:
+  a rule room naming an owner room gets the derived room, and one naming a notes room isn't
+  archived (`room-collision`). If cutting a long name makes the shared room an owner room, the turn
   isn't archived (skip reason `room-collision`). Up to 2.0.0-alpha.4, `<owner room>-shared` wasn't
   cut, so an owner room over 53 characters got a longer shared room; the owner's shared scope
   still includes it.
@@ -178,8 +178,8 @@ ignore these rules.
 | `match` | none (required) | Pattern over the session key (see below). |
 | `recall` | `false` | Auto-recall in this conversation, and offer the `memory_recall` tool. |
 | `capture` | `false` | Archive this conversation's turns into a shared room. Never offers `memory_store`. |
-| `recallWings` | the global `recallWings` | Replaces the global allow list for this conversation. The global `excludeWings` still applies. |
-| `archiveRoom` | `<owner room>-shared` | Room for this conversation's captured turns. A name that is also an owner or notes room gets `-shared` added. |
+| `recallWings` | none | Wings this conversation may recall besides its own room. The global `recallWings` never apply; the global `excludeWings` still does. Unset, or listing `archiveWing`, gives the rule's own room (if it captures); a list without `archiveWing` leaves it out. See [What a shared conversation recalls](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#what-a-shared-conversation-recalls). |
+| `archiveRoom` | `<owner room>-<hash of match>-shared` | Room this conversation captures to and recalls from. An owner room or `<owner room>-shared` gives the derived room; a notes, automation or other agent's room is never used (`room-collision`). |
 
 **How `match` works.**
 

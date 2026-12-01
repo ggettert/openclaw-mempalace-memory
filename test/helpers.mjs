@@ -18,6 +18,8 @@ export async function startMockPalace(opts = {}) {
     toolDelays: {},
     toolErrors: {},
     searchResults: opts.searchResults ?? [],
+    // A server that ignores the wing/room filter (to test the plugin's own per-hit checks).
+    ignoreSearchFilters: false,
     // Stateful MCP sessions: initialize issues an id; calls with an unknown id get 404.
     sessions: false,
     liveSessions: new Set(),
@@ -80,8 +82,8 @@ export async function startMockPalace(opts = {}) {
         // searchResults may be a function of the search arguments (for query-dependent results).
         const pool = typeof state.searchResults === "function" ? state.searchResults(args) : state.searchResults;
         const results = pool
-          .filter((r) => !args.wing || r.wing === args.wing)
-          .filter((r) => !args.room || r.room === args.room)
+          .filter((r) => state.ignoreSearchFilters || !args.wing || r.wing === args.wing)
+          .filter((r) => state.ignoreSearchFilters || !args.room || r.room === args.room)
           .filter((r) => !args.max_distance || r.distance <= args.max_distance)
           .slice(0, args.limit ?? 5);
         return tool({ query: args.query, results });

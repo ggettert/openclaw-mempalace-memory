@@ -15,6 +15,7 @@ import {
   notesRoom,
   ownerRoom,
   parseConfig,
+  reservedRoom,
   roomNameWarnings,
   safeRoom,
   sharedRoom,
@@ -379,21 +380,20 @@ describe("agentRooms", () => {
     );
   });
 
-  test("shared rooms never equal or extend a notes room, current or legacy, of any mapped agent", () => {
+  test("a rule room naming a notes room, current or legacy, of any mapped agent is kept (room-collision)", () => {
     const cfg = parseConfig({ ...base, agentRooms: { "bot-a5e4": "vesper" } });
-    const cases = [
-      ["vesper-notes", "vesper-notes-shared"],
-      ["vesper-notes-team", "vesper-notes-team-shared"],
-      ["bot-a5e4-notes", "bot-a5e4-notes-shared"],
-      ["bot-a5e4-notes-team", "bot-a5e4-notes-team-shared"],
-      ["team-chat", "team-chat"],
-    ];
+    const cases = ["vesper-notes", "vesper-notes-team", "bot-a5e4-notes", "bot-a5e4-notes-team", "team-chat"];
     for (const agentId of ["bot-a5e4", "main"]) {
-      for (const [archiveRoom, expected] of cases) {
-        const room = sharedRoom(cfg, agentId, { archiveRoom });
-        assert.equal(room, expected, `${agentId} ${archiveRoom}`);
-        const withRule = { ...cfg, conversations: [{ match: `agent:${agentId}:discord:channel:1`, capture: true, archiveRoom }] };
-        assert.equal(isSharedRoom(withRule, agentId, room), true, `${agentId} ${room} is shared`);
+      for (const archiveRoom of cases) {
+        const rule = { match: `agent:${agentId}:discord:channel:1`, capture: true, archiveRoom };
+        const room = sharedRoom(cfg, agentId, rule);
+        assert.equal(room, archiveRoom, `${agentId} ${archiveRoom}`);
+        const ids = [agentId, "bot-a5e4"];
+        assert.equal(reservedRoom(cfg, ids, room), archiveRoom !== "team-chat", `${agentId} ${room} is reserved`);
+        // A notes room is never labelled (or hidden as) shared, even when a rule names it.
+        assert.equal(isSharedRoom({ ...cfg, conversations: [rule] }, agentId, room), archiveRoom === "team-chat", `${agentId} ${room}`);
+        // Its pre-beta.2 captures in `<room>-shared` stay shared (never owner notes).
+        assert.equal(isSharedRoom({ ...cfg, conversations: [rule] }, agentId, `${archiveRoom}-shared`), true, `${agentId} ${room} old`);
       }
     }
     assert.equal(sharedRoom(cfg, "bot-a5e4"), "vesper-shared");
@@ -509,17 +509,19 @@ describe("long room names", () => {
       assert.ok(valid(shared), `${n}: ${shared}`);
       assert.equal(isOwnerRoom(cfg, "main", shared), false, `${n}`);
       assert.equal(isSharedRoom({ ...cfg, conversations: [] }, "main", shared), true, `${n}`);
-      // A rule room that names the 60-character owner room gets -shared, with the base cut.
-      const viaRule = sharedRoom(cfg, "main", { archiveRoom: owner });
+      // A rule room that names the owner room gets the rule's derived room, with the base cut.
+      const rule = { match: "agent:main:discord:channel:1" };
+      const viaRule = sharedRoom(cfg, "main", { ...rule, archiveRoom: owner });
+      assert.equal(viaRule, sharedRoom(cfg, "main", rule), `${n} rule`);
       assert.notEqual(viaRule, owner, `${n} rule`);
       assert.ok(viaRule.endsWith("-shared"), `${n} rule: ${viaRule}`);
       assert.equal(isOwnerRoom(cfg, "main", viaRule), false, `${n} rule`);
     }
-    // Rule rooms that are notes rooms (current, legacy, topic) of a long mapped room.
+    // Rule rooms that are notes rooms (current, legacy, topic) of a long mapped room stay reserved.
     const cfg = parseConfig({ ...base, agentRooms: { main: long(70) } });
     for (const archiveRoom of [notesRoom(cfg, "main"), "main-notes", "main-notes-team"]) {
-      const room = sharedRoom(cfg, "main", { archiveRoom });
-      assert.ok(room.endsWith("-shared") && !isOwnerRoom(cfg, "main", room), room);
+      const room = sharedRoom(cfg, "main", { match: "m", archiveRoom });
+      assert.ok(reservedRoom(cfg, ["main"], room), room);
     }
   });
 
@@ -535,13 +537,14 @@ describe("long room names", () => {
   });
 
   test("a shared room that still lands on a configured room is not written (fail closed)", async () => {
-    // main's room is 60 characters; other's room is exactly what cutting it for -shared gives.
+    // main's room is 60 characters; other's room is exactly what cutting it for the rule room gives.
     const ownerName = long(60);
-    const collide = `${ownerName.slice(0, 53)}-shared`;
+    const rule = { match: "agent:*:discord:channel:778", capture: true };
+    const collide = sharedRoom(parseConfig({ ...base, agentRooms: { main: ownerName } }), "main", rule);
     const agentRoomsMap = { main: ownerName, other: collide };
     const cfg = parseConfig({ ...base, agentRooms: agentRoomsMap });
-    assert.equal(sharedRoom(cfg, "main"), collide);
-    assert.equal(isOwnerRoom(cfg, "main", sharedRoom(cfg, "main")), true);
+    assert.equal(sharedRoom(cfg, "main", rule), collide);
+    assert.equal(isOwnerRoom(cfg, "main", sharedRoom(cfg, "main", rule)), true);
 
     const groupKey = "agent:main:discord:channel:778";
     const groupCtx = {
@@ -550,7 +553,7 @@ describe("long room names", () => {
       sessionKey: groupKey,
       memoryAudience: { kind: "conversation", agentId: "main", sessionKey: groupKey, sessionId: "g8" },
     };
-    const api = setup({ agentRooms: agentRoomsMap, conversations: [{ match: "agent:*:discord:channel:778", capture: true }] });
+    const api = setup({ agentRooms: agentRoomsMap, conversations: [rule] });
     await capture(api);
     await capture(api, groupCtx);
     await api.services[0].stop();
@@ -760,7 +763,8 @@ describe("audience", () => {
   test("recall-only rule does not capture; unmatched conversations get nothing", async () => {
     const slackKey = "agent:main:slack:channel:c42";
     const slackCtx = { ...groupCtx, sessionKey: slackKey, memoryAudience: { kind: "conversation", agentId: "main", sessionKey: slackKey, sessionId: "g2" } };
-    const api = setup({ conversations: [{ match: "agent:*:slack:channel:*", recall: true }] });
+    // Without recallWings (and capturing nothing) it would recall nothing at all.
+    const api = setup({ conversations: [{ match: "agent:*:slack:channel:*", recall: true, recallWings: ["decisions"] }] });
     assert.ok((await recall(api, "deploy window decision", slackCtx))?.prependContext);
     assert.equal(await recall(api, "deploy window decision", groupCtx), undefined);
     assert.ok(tool(api, "memory_recall", { agentId: "main", sessionKey: slackKey, memoryAudience: slackCtx.memoryAudience }));

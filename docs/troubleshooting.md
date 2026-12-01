@@ -109,6 +109,7 @@ counted under `other`.
 | `short-query` | Fewer than 3 words (see [tune the recall cut-off](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-tune-the-recall-cut-off)). |
 | `timeout`, `error` | This search failed. A timeout or a connection, auth or protocol error also starts a 60 s back-off for the agent. Errors the palace returns for one request (for example, a rejected wing name) don't. |
 | `back-off` | A recent palace failure; recall is paused for this agent for up to 60 s. |
+| `scope-changed` | A conversation's rule changed while the palace answered: hits the live rule doesn't allow were dropped, or, when another rule (or none) now matches, the whole recall (`memory_recall` then returns `scope-changed`). |
 
 ### Capture: not a human turn
 
@@ -134,7 +135,7 @@ checks instead.
 | `no-user-text` | The human message has no text (for example, image only). |
 | `no-reply` | The run wrote no assistant text: it only called tools, or a `sessions_yield` didn't pause it. Also delegated turns on CLI-backed agents, which can't pair. |
 | `silent-reply` | The reply was a silent marker (`NO_REPLY`, `HEARTBEAT_OK`). |
-| `room-collision` | A shared-conversation turn whose shared room, after long names were cut to 60 characters, equals an owner or notes room of a configured agent. Not archived, so group text can't land in an owner room. Shorten the `agentRooms` / `archiveRoom` / rule `archiveRoom` names involved (see the `is cut to` warning). |
+| `room-collision` | A shared-conversation turn whose room is an owner, notes, notes-topic or automation room of an agent the Gateway lists (a rule `archiveRoom` such as `ops` or `main-cron`, or a long name cut to 60 characters). Not archived, and the conversation recalls nothing from the archive wing. Rename the rule `archiveRoom` (or the cut names, see the `is cut to` warning). |
 | `steered` | The run took in more than one human message (a second one with no reply in between, or one after a reply that didn't end an earlier run), so someone else may have steered into it. See [Shared sessions and steering](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#shared-sessions-and-steering). A steered turn that yields records no hand-off. |
 
 ### Capture: automation runs

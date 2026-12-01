@@ -12,6 +12,22 @@ stable release moves it.
 
 ## [Unreleased]
 
+### Security
+
+- A shared conversation's recall could read the owner's private rooms and other conversations'
+  rooms (a rule without `recallWings` fell back to the global list). It now reads only its rule's
+  own room plus the rule's own `recallWings`, re-checked against the live rule.
+- A rule room that is any listed agent's private room is never written or read (`room-collision`).
+
+### Changed
+
+- Each rule without `archiveRoom` captures to its own `<owner room>-<hash of match>-shared` room.
+  Groups no longer recall older captures in `<owner room>-shared`; the owner's shared scope keeps them.
+- A rule's `recallWings` unset now means no other wings, not the global list. New skip reason
+  `scope-changed`.
+- A rule `archiveRoom` naming a notes room (the agent's own included) now stops archiving
+  (`room-collision`); one naming an owner room or `<owner room>-shared` uses the derived room.
+
 ## [2.0.0-beta.1] - 2026-12-01
 
 Docs only; no code changes from 2.0.0-beta.0. Explains how the plugin complements MemPalace's MCP

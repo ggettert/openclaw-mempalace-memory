@@ -300,7 +300,7 @@ describe("memory_forget: rooms and status", () => {
     assert.equal(kind("assistant-notes-travel"), "notes");
     assert.equal(kind("main-notes"), "notes", "legacy <agent id>-notes");
     assert.equal(kind("assistant-shared"), undefined);
-    assert.equal(kind("assistant-notes-team-shared"), undefined, "a rule's shared room inside the notes space");
+    assert.equal(kind("assistant-notes-team-shared"), undefined, "a rule's pre-beta.2 shared room inside the notes space");
     assert.equal(kind("assistant-notes-helper"), undefined, "another agent's owner room");
     assert.equal(kind("assistant-notes-helper-notes-x"), undefined, "another agent's notes topic");
     assert.equal(kind("helper"), undefined);
