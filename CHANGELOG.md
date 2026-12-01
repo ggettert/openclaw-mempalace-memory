@@ -14,10 +14,9 @@ stable release moves it.
 
 ### Changed
 
-- Skill and privacy docs: the `mempalace_*` MCP tools aren't covered by the plugin's scoping, so in
-  shared chats agents must filter what they post themselves. Private details stay out of shared
-  conversations even when the owner asks there; agents offer a private answer instead. New known
-  limitation with hard-limit options (deny `bundle-mcp` in group channels, or a scoped palace key).
+- Skill: sharing recalled memories in a shared conversation now depends on who can read the reply,
+  not only on whether the owner asked. Privacy docs: new known limitation, other palace tools (the
+  official `mempalace_*` MCP tools) aren't covered by the plugin's scoping, with hard-limit options.
 
 ### Added
 
