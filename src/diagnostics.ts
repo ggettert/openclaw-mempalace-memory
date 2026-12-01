@@ -180,8 +180,8 @@ export function formatStatus(params: {
   /** ConfigError message when the live config is invalid (memory is off until it's fixed). */
   configError?: string;
   config?: ConfigHealth;
-  /** Overlapping agent rooms (roomCollisions); recall and forget there need a header naming the agent. */
-  roomCollisions?: string[];
+  /** Overlapping agent rooms (roomCollisionWarning), one summary line. */
+  roomCollision?: string;
 }): string {
   const { palace } = params;
   const lines = [
@@ -190,7 +190,7 @@ export function formatStatus(params: {
     ...(params.configError
       ? [`config: INVALID, memory is off until fixed: ${params.configError} (${params.config?.invalidChecks ?? 0} checks failed)`]
       : []),
-    ...(params.roomCollisions ?? []).map((line) => `room collision: ${line}`),
+    ...(params.roomCollision ? [`room collision: ${params.roomCollision}`] : []),
     `palace: last connect ${palace.lastConnect ? `${palace.lastConnect.ok ? "ok" : "failed"} at ${palace.lastConnect.at}` : "not yet"}; ` +
       `last ok ${palace.lastOkAt ?? "never"}; last error ${palace.lastError ? `${palace.lastError.class} at ${palace.lastError.at}` : "none"}`,
   ];

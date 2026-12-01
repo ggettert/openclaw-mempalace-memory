@@ -7,7 +7,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
-import { ConfigError, canon, isLoopbackHost, parseConfig, validApiKey } from "../dist/config.js";
+import { ConfigError, canon, isLoopbackHost, parseConfig, roomIndex, validApiKey } from "../dist/config.js";
 import { describeError } from "../dist/diagnostics.js";
 import { McpHttpClient } from "../dist/mcp-client.js";
 import { PROBE_MARGIN, agentScope, searchCandidates, selectHits } from "../dist/palace.js";
@@ -173,7 +173,8 @@ function searchOnly(client) {
  * chunk per drawer, recallLimit + 3 candidates, the first recallLimit injected.
  */
 export async function calibrate({ client, cfg, agentId, questions, cutoffs, timeoutMs }) {
-  const scope = agentScope(cfg, agentId, { hideShared: !cfg.recallSharedInPrivate });
+  // No Gateway config here: room ownership knows this agent and the agentRooms agents only.
+  const scope = agentScope(cfg, agentId, roomIndex(cfg, [agentId]), { hideShared: !cfg.recallSharedInPrivate });
   const widest = Math.max(...cutoffs);
   const serverMaxDistance = Math.min(2, Math.round((widest + PROBE_MARGIN) * 1000) / 1000);
   const limit = cfg.recallLimit + 3;

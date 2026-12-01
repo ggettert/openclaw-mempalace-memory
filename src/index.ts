@@ -15,21 +15,23 @@ import {
   type ConversationRule,
   type LogLevel,
   type PalaceConfig,
+  type RoomIndex,
   AUTOMATION_KINDS,
   NAME,
   automationRoom,
   automationRoomCollides,
   canon,
-  forgetRoomKind,
+  forgetKind,
   forgetScope,
   isSecretRef,
   notesRoom,
   ownerRoom,
   parseConfig,
   reservedRoom,
-  roomCollisions,
+  roomCollisionWarning,
+  roomIndex,
+  roomIndexKey,
   roomNameWarnings,
-  roomOwners,
   sharedRoom,
   validApiKey,
   conversationRule,
@@ -164,7 +166,8 @@ function isCliRun(ctx: { sandboxed?: unknown }, messages: unknown[]): boolean {
 const YIELD_SETTLE_RUN = /^announce:requester-settle:.*:yield-\d+(?::pause)?(?::retry-\d+)?$/;
 
 /** Live config; `invalid` holds the ConfigError message when the live config fails to parse. */
-type LiveConfig = PalaceConfig & { invalid?: string };
+/** `agentIds`: every agent the Gateway lists; undefined when the list couldn't be read (fail closed). */
+type LiveConfig = PalaceConfig & { invalid?: string; agentIds?: readonly string[] };
 
 type Access = { recall: boolean; capture: boolean; store: boolean; forget: boolean; rule?: ConversationRule; audience: string };
 const NO_ACCESS = (audience: string): Access => ({ recall: false, capture: false, store: false, forget: false, audience });
@@ -213,10 +216,10 @@ function memoryAccess(ctx: AudienceContext, agentId: string, cfg: LiveConfig, { 
  * own recallWings (conversationScope). Owner-private turns don't see shared-conversation captures
  * unless recallSharedInPrivate.
  */
-const recallScope = (cfg: PalaceConfig, agentId: string, access: Access, reserved: (room: string) => boolean) =>
+const recallScope = (cfg: PalaceConfig, agentId: string, access: Access, reserved: (room: string) => boolean, index: RoomIndex) =>
   access.rule
-    ? conversationScope(cfg, agentId, access.rule, reserved)
-    : agentScope(cfg, agentId, { hideShared: access.audience === "owner-private" && !cfg.recallSharedInPrivate });
+    ? conversationScope(cfg, agentId, access.rule, reserved, index)
+    : agentScope(cfg, agentId, index, { hideShared: access.audience === "owner-private" && !cfg.recallSharedInPrivate });
 
 /**
  * Marks hits that came from a shared conversation; drops this session's own archived turns. MemPalace
@@ -282,18 +285,20 @@ function registerPlugin(api: OpenClawPluginApi): void {
     if (error instanceof McpError && error.detail) log("debug", `${what}: ${error.kind}: ${error.detail}`);
   };
 
-  // Rooms two agents claim in different ways (roomCollisions), recomputed only when the inputs change.
-  let collisions = { key: "", lines: [] as string[] };
-  const collisionsOf = (c: PalaceConfig) => {
-    const key = JSON.stringify([c.agentIds, [...(c.agentRooms ?? [])], c.archiveRoom, c.conversations.map((r) => [r.match, r.capture, r.archiveRoom])]);
-    if (key !== collisions.key) collisions = { key, lines: roomCollisions(c) };
-    return collisions.lines;
+  // Every agent's room claims (roomIndex), rebuilt only when the agent list or room config changes.
+  let rooms: { key: string; index: RoomIndex } | undefined;
+  const roomsFor = (c: PalaceConfig & { agentIds?: readonly string[] }): RoomIndex => {
+    const key = roomIndexKey(c, c.agentIds);
+    if (rooms?.key !== key) rooms = { key, index: roomIndex(c, c.agentIds) };
+    return rooms.index;
   };
+  const collisionWarning = (c: LiveConfig) =>
+    roomCollisionWarning(roomsFor(c), { shareArchiveAcrossAgents: c.shareArchiveAcrossAgents });
   // A configured room name over the room limit is cut, not rejected; overlapping agent rooms fail
-  // closed (archiveAllowed). Warn once per message.
+  // closed (archiveAllowed, forgetKind). Warn once per message.
   const roomWarned = new Set<string>();
-  const warnRoomNames = (c: PalaceConfig) => {
-    for (const message of [...roomNameWarnings(c), ...collisionsOf(c)]) {
+  const warnRoomNames = (c: PalaceConfig, collision?: string) => {
+    for (const message of [...roomNameWarnings(c), ...(collision ? [collision] : [])]) {
       if (roomWarned.has(message) || roomWarned.size >= MAX_ROOM_WARNINGS) continue;
       roomWarned.add(message);
       log("warn", message);
@@ -307,14 +312,20 @@ function registerPlugin(api: OpenClawPluginApi): void {
   const currentConfig = (): LiveConfig => {
     const host = runtimeConfig();
     // Every agent on the Gateway, so room ownership checks see agents that use default rooms too.
-    const agentIds = listAgentIds(host ?? ({} as OpenClawConfig));
+    // Unreadable: undefined, and headerless drawers belong to no one (roomIndex `known`).
+    let agentIds: readonly string[] | undefined;
+    try {
+      agentIds = listAgentIds(host ?? ({} as OpenClawConfig));
+    } catch (error) {
+      warnRoomNames(cfg, `could not read the Gateway's agent list (${errorClass(error)}); headerless archive drawers are not recalled or forgotten`);
+    }
     const entry = (host?.plugins?.entries as Record<string, { enabled?: boolean; config?: unknown }> | undefined)?.[ID];
     if (!entry || entry.enabled === false) return { ...cfg, agentIds, autoRecall: false, autoCapture: false };
     const live = entry.config ?? api.pluginConfig;
     try {
-      const parsed = { ...parseConfig(live), agentIds };
-      warnRoomNames(parsed);
-      return { ...parsed, url: cfg.url, apiKey: cfg.apiKey, authScheme: cfg.authScheme };
+      const parsed: LiveConfig = { ...parseConfig(live), agentIds, url: cfg.url, apiKey: cfg.apiKey, authScheme: cfg.authScheme };
+      warnRoomNames(parsed, collisionWarning(parsed));
+      return parsed;
     } catch (error) {
       const message = describeError(error);
       diag.configInvalid();
@@ -387,11 +398,12 @@ function registerPlugin(api: OpenClawPluginApi): void {
   const writtenIn = (sessionKey?: string) => (sessionKey ? new Set(writtenBySession.get(sessionKey)) : undefined);
 
   // Rooms no conversation reads or writes: private rooms of every agent the Gateway lists (reservedRoom).
-  const reserved = (c: PalaceConfig, agentId: string) => {
-    const ids = new Set([agentId, ...(c.agentIds ?? listAgentIds(runtimeConfig() ?? ({} as OpenClawConfig))), ...(c.agentRooms?.keys() ?? [])]);
+  const reserved = (c: LiveConfig, agentId: string) => {
+    const ids = new Set([agentId, ...(c.agentIds ?? []), ...(c.agentRooms?.keys() ?? [])]);
     return (room: string) => reservedRoom(c, ids, room);
   };
-  const scopeFor = (c: PalaceConfig, agentId: string, access: Access) => recallScope(c, agentId, access, reserved(c, agentId));
+  const scopeFor = (c: LiveConfig, agentId: string, access: Access) =>
+    recallScope(c, agentId, access, reserved(c, agentId), roomsFor(c));
   /**
    * A conversation's hits re-checked against the live config, which may have changed while the palace
    * answered: undefined when another rule (or none) now matches, else the hits the live rule allows.
@@ -425,6 +437,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
     providerRuntime: createProviderRuntime({
       client: getClient,
       config: currentConfig,
+      rooms: roomsFor,
       resolveEnabledAgentId,
       cooldown,
       recordFailure,
@@ -454,7 +467,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
           automationCapture: AUTOMATION_KINDS.filter((kind) => current.captureAutomation[kind]),
           configError: current.invalid,
           config: diag.config,
-          roomCollisions: collisionsOf(current),
+          roomCollision: collisionWarning(current),
         }),
       };
     },
@@ -566,8 +579,14 @@ function registerPlugin(api: OpenClawPluginApi): void {
       // Always this agent's notes room; a topic narrows it but can't name another agent's room.
       const topic = typeof params.room === "string" && params.room.trim() ? params.room : undefined;
       const room = notesRoom(current, agentId, topic);
+      // Never into a room another agent's rooms overlap: recall there needs the header, and the other
+      // agent's own drawers sit next to it.
+      if (roomsFor(current).owners(agentId).ambiguous(room)) {
+        diag.skip("capture", agentId, "room-collision");
+        return textResult("Memory was not stored: that topic overlaps another agent's room. Use another topic.", { status: "blocked" });
+      }
       try {
-        // The header names the owner, so a topic room another agent also claims stays per agent (archiveAllowed).
+        // The header names the owner (archiveAllowed and forgetKind check it).
         const content = noteContent(agentId, text);
         const result = await addDrawer(getClient(), { wing: current.archiveWing, room, content }, WRITE_TIMEOUT_MS);
         diag.palaceOk();
@@ -584,23 +603,13 @@ function registerPlugin(api: OpenClawPluginApi): void {
     },
   }));
 
-  // Deletes only this agent's own notes and owner-private captured turns in the archive wing
-  // (forgetRoomKind), verified on the drawer itself (get) right before the delete.
+  // Removes only this agent's own notes and owner-private captured turns in the archive wing
+  // (forgetKind), verified on the drawer itself (get) right before the delete.
   registerMemoryTool("memory_forget", "forget", (ctx, agentId) => {
     type Outcome = { status: "deleted"; id: string; chunks?: number } | { status: "not-found" } | { status: "refused" };
     const NOT_FOUND = "No memory found with that id.";
     const REFUSED = "That memory can't be forgotten here: memory_forget deletes only this agent's own notes and captured conversations.";
     const denied = () => new AccessDenied("Memory deletion is not available in this conversation.");
-
-    /**
-     * A plugin header must name this agent and an owner-private turn or a note. Headerless (legacy)
-     * notes count only in a notes room no other known agent claims (roomOwners).
-     */
-    const ownContent = (current: LiveConfig, text: string, kind: "notes" | "capture", room: string) => {
-      const header = captureHeader(text);
-      if (header) return header.agent === agentId && (header.source === "private" || header.source === "note");
-      return kind === "notes" && !roomOwners(current, agentId).claimedByOthers(room);
-    };
 
     const deleteOwn = async (current: LiveConfig, id: string): Promise<Outcome> => {
       if (!DRAWER_ID.test(id)) return { status: "not-found" };
@@ -609,8 +618,8 @@ function registerPlugin(api: OpenClawPluginApi): void {
       if (drawer?.parentId) drawer = await getDrawer(getClient(), drawer.parentId, current.getTimeoutMs);
       if (!drawer) return { status: "not-found" };
       if (drawer.parentId || canon(drawer.wing) !== canon(current.archiveWing)) return { status: "refused" };
-      const kind = forgetRoomKind(current, agentId, drawer.room);
-      if (!kind || !ownContent(current, drawer.content, kind, drawer.room)) return { status: "refused" };
+      const owners = roomsFor(current).owners(agentId);
+      if (!forgetKind(current, owners, drawer.room, captureHeader(drawer.content))) return { status: "refused" };
       // The audience may have changed while the drawer was fetched.
       if (!stillAllowed(ctx, agentId, "forget")) throw denied();
       const result = await deleteDrawer(getClient(), drawer.id, WRITE_TIMEOUT_MS);
@@ -641,21 +650,19 @@ function registerPlugin(api: OpenClawPluginApi): void {
         excludeWings: [],
         maxDistance: FORGET_CANDIDATE_MAX_DISTANCE,
         archiveWing: current.archiveWing,
-        archive: forgetScope(current, agentId),
+        archive: forgetScope(current, agentId, roomsFor(current)),
       };
       const found = await searchCandidates(getClient(), scope, query, FORGET_CANDIDATES, current.recallTimeoutMs, {
         wing: current.archiveWing,
       });
       diag.palaceOk();
-      const owners = roomOwners(current, agentId);
-      const own = found.filter((hit) => {
-        if (canon(hit.wing) !== canon(current.archiveWing)) return false;
-        const kind = forgetRoomKind(current, agentId, hit.room);
-        if (kind === undefined) return false;
-        // Later chunks carry no header; deleteOwn checks the whole drawer before deleting. In a room
-        // another agent claims, a headerless chunk may be theirs: never list it.
-        return captureHeader(hit.text) ? ownContent(current, hit.text, kind, hit.room) : !owners.claimedByOthers(hit.room);
-      });
+      const owners = roomsFor(current).owners(agentId);
+      // Later chunks carry no header; deleteOwn checks the whole drawer again before deleting.
+      const own = found.filter(
+        (hit) =>
+          canon(hit.wing) === canon(current.archiveWing) &&
+          forgetKind(current, owners, hit.room, captureHeader(hit.text), { candidate: true }) !== undefined,
+      );
       const { hits } = selectHits(own, FORGET_CANDIDATE_MAX_DISTANCE, FORGET_CANDIDATES);
       const none = () => {
         diag.forgot(agentId, "notFound");
@@ -1127,7 +1134,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       try {
         const ids = listAgentIds(runtimeConfig() ?? ({} as OpenClawConfig));
         cfg.conversations.forEach((rule, i) => {
-          if (rule.capture && ids.some((id) => reserved(cfg, id)(sharedRoom(cfg, id, rule)))) {
+          if (rule.capture && ids.some((id) => reserved({ ...cfg, agentIds: ids }, id)(sharedRoom(cfg, id, rule)))) {
             log("warn", `conversations[${i}] archives to an agent's private room, so it captures and recalls no turns (room-collision)`);
           }
         });

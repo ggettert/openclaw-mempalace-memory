@@ -135,7 +135,7 @@ checks instead.
 | `no-user-text` | The human message has no text (for example, image only). |
 | `no-reply` | The run wrote no assistant text: it only called tools, or a `sessions_yield` didn't pause it. Also delegated turns on CLI-backed agents, which can't pair. |
 | `silent-reply` | The reply was a silent marker (`NO_REPLY`, `HEARTBEAT_OK`). |
-| `room-collision` | A shared-conversation turn whose room is an owner, notes, notes-topic or automation room of an agent the Gateway lists (a rule `archiveRoom` such as `ops` or `main-cron`, or a long name cut to 60 characters). Not archived, and the conversation recalls nothing from the archive wing. Rename the rule `archiveRoom` (or the cut names, see the `is cut to` warning). |
+| `room-collision` | A `memory_store` topic that overlaps another agent's room (refused; pick another topic or give one agent an `agentRooms` entry), or a shared-conversation turn whose room is an owner, notes, notes-topic or automation room of an agent the Gateway lists (a rule `archiveRoom` such as `ops` or `main-cron`, or a long name cut to 60 characters). Not archived, and the conversation recalls nothing from the archive wing. Rename the rule `archiveRoom` (or the cut names, see the `is cut to` warning). |
 | `steered` | The run took in more than one human message (a second one with no reply in between, or one after a reply that didn't end an earlier run), so someone else may have steered into it. See [Shared sessions and steering](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#shared-sessions-and-steering). A steered turn that yields records no hand-off. |
 
 ### Capture: automation runs
@@ -180,7 +180,8 @@ keys.
 | `live config is invalid; recall, capture and memory tools are off until it is fixed: …` | warn | A running instance read an invalid config. Repeats at most every 10 minutes per error. |
 | `recall failed for agent <id>, backing off 60s: …` | warn | Recall failed and the agent's recall is paused for 60 s. Without "backing off", the palace rejected only that request. |
 | `<key> is longer than 60 characters as a room name and is cut to "<room>"` | warn | A configured room name (`archiveRoom`, an `agentRooms` value or a rule `archiveRoom`) is over the room limit and is cut. Logged once per name. |
-| `agents "<a>" and "<b>" have overlapping archive rooms (…)` | warn | Two agents' rooms overlap (for example agent `main-notes-x` and `main`'s notes topics). There each agent recalls and forgets only drawers whose header names it. Give one agent an `agentRooms` entry. Also shown as `room collision:` in `/mempalace_status`. |
+| `<n> pairs of agents have overlapping archive rooms: "<a>" and "<b>" (…)` | warn | Two agents claim a room differently (for example agent `main-notes-x` and `main`'s note topics, or two long ids cut to one name). There each agent recalls and forgets only drawers whose header names it. Give one agent of each pair an `agentRooms` entry. Names at most 3 pairs; also shown as `room collision:` in `/mempalace_status`. |
+| `could not read the Gateway's agent list (…)` | warn | Room overlaps can't be checked, so headerless archive drawers are skipped until the agent list reads again. |
 | `capture <job> dropped: …` | warn | A write gave up after 3 attempts, or while the plugin was stopping. |
 | `capture queue full or stopped; dropped <job>` | warn | 32 writes were already pending, or the plugin was stopping. |
 | `memory_store failed for agent <id>: …` | warn | A `memory_store` write failed. |

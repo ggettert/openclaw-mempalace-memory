@@ -1,10 +1,10 @@
 import type { MemoryPluginCapability } from "openclaw/plugin-sdk/memory-host-core";
 import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
-import { type PalaceConfig, archiveAllowed, archiveScope, wingAllowed } from "./config.js";
+import { type PalaceConfig, type RoomIndex, archiveAllowed, archiveScope, wingAllowed } from "./config.js";
 import { errorClass } from "./diagnostics.js";
 import type { McpHttpClient } from "./mcp-client.js";
 import { DRAWER_ID, agentScope, getDrawer, searchPalace } from "./palace.js";
-import { captureHeader, neutralize, sharedOrigin } from "./policy.js";
+import { captureHeader, neutralize, sharedOrigin, shownText } from "./policy.js";
 
 type ProviderRuntime = NonNullable<MemoryPluginCapability["providerRuntime"]>;
 type OpenParams = Parameters<ProviderRuntime["open"]>[0];
@@ -19,6 +19,8 @@ export type ProviderDeps = {
   client(): McpHttpClient;
   /** Live config; `invalid` is set when it fails to parse (memory is then off). */
   config(): PalaceConfig & { invalid?: string };
+  /** Room claims of every known agent for this config (cached by the caller; see roomIndex). */
+  rooms(cfg: PalaceConfig): RoomIndex;
   resolveEnabledAgentId(raw: string | undefined): string | undefined;
   cooldown(agentId: string): string | undefined;
   recordFailure(agentId: string, error: unknown): void;
@@ -80,7 +82,7 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
           let hits;
           try {
             // Every caller here is the owner or an operator: shared-conversation captures only on opt-in.
-            const scope = agentScope(cfg, agentId, { hideShared: !cfg.recallSharedInPrivate });
+            const scope = agentScope(cfg, agentId, deps.rooms(cfg), { hideShared: !cfg.recallSharedInPrivate });
             hits = await searchPalace(deps.client(), scope, request.query, limit, cfg.recallTimeoutMs);
             deps.onSearchOk?.();
           } catch (error) {
@@ -96,7 +98,7 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
               .filter(({ score }) => score >= minScore)
               .map(({ hit, score }) => ({
                 reference: reference(hit.id),
-                excerpt: (sharedOrigin(cfg, agentId, hit) ? `${SHARED_LABEL} ` : "") + neutralize(hit.text.slice(0, 2000)).slice(0, 1000),
+                excerpt: (sharedOrigin(cfg, agentId, hit) ? `${SHARED_LABEL} ` : "") + neutralize(shownText(hit.text.slice(0, 2000))).slice(0, 1000),
                 score,
                 source: "memory",
                 citations: [{ label: label(hit.wing, hit.room), reference: reference(hit.id) }],
@@ -122,7 +124,7 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
           if (
             !drawer ||
             !wingAllowed(cfg, drawer.wing) ||
-            !archiveAllowed(archiveScope(cfg, agentId, { shared: !hideShared }), drawer.wing, drawer.room, captureHeader(drawer.content)?.agent)
+            !archiveAllowed(archiveScope(cfg, agentId, deps.rooms(cfg), { shared: !hideShared }), drawer.wing, drawer.room, captureHeader(drawer.content))
           ) {
             return { status: "not_found" };
           }
