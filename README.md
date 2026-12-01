@@ -224,7 +224,7 @@ private wings through `mempalace_*`. To keep groups to the plugin's scoped memor
 ### The bundled skill
 
 This package also ships a short agent skill, `mempalace-memory`
-([SKILL.md](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/skills/mempalace-memory/SKILL.md)).
+([source](https://github.com/ggettert/openclaw-mempalace-memory/tree/main/skills/mempalace-memory)).
 It tells agents when to use `memory_recall`, `memory_store` and `memory_forget`, that recalled text is untrusted, never
 to store secrets, and to use the official skill for anything beyond quick search and store.
 

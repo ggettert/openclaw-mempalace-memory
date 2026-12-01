@@ -199,9 +199,9 @@ function memoryAccess(ctx: AudienceContext, agentId: string, cfg: LiveConfig, { 
   }
   if (audience.kind === "owner-private") return { recall: true, capture: true, store: true, forget: true, audience: audience.kind };
   if (audience.kind !== "conversation" || !audience.sessionKey) return NO_ACCESS(audience.kind);
-  const rule = conversationRule(cfg, audience.sessionKey);
-  return rule
-    ? { recall: rule.recall, capture: rule.capture, store: false, forget: false, rule, audience: "conversation" }
+  const convRule = conversationRule(cfg, audience.sessionKey);
+  return convRule
+    ? { recall: convRule.recall, capture: convRule.capture, store: false, forget: false, rule: convRule, audience: "conversation" }
     : NO_ACCESS("conversation");
 }
 

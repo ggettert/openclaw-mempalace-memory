@@ -217,9 +217,9 @@ export function joinRoom(base: string, suffix: string, max = MAX_ROOM_LENGTH): s
 export function captureRoom(
   cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">,
   agentId: string,
-  rule?: Pick<ConversationRule, "archiveRoom">,
+  convRule?: Pick<ConversationRule, "archiveRoom">,
 ): string {
-  return rule?.archiveRoom ?? cfg.agentRooms?.get(normalizeAgentId(agentId)) ?? cfg.archiveRoom ?? agentId;
+  return convRule?.archiveRoom ?? cfg.agentRooms?.get(normalizeAgentId(agentId)) ?? cfg.archiveRoom ?? agentId;
 }
 
 /** Room for the agent's own (owner-private) captured turns. */

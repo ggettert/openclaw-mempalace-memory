@@ -151,6 +151,32 @@ to a full commit SHA with a `# vX.Y.Z` comment; CI fails on an unpinned `uses:`.
 resolve the new tag's commit (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`, dereferencing an
 annotated tag) and update the SHA and the comment together.
 
+### Pre-publish security scan
+
+`security-scan.yml` runs the open-source scanners ClawHub shows on its security-audit page against
+the package exactly as published (`npm pack`, unpacked as `plugin/`), before you tag:
+
+```bash
+gh workflow run security-scan.yml -f ref=main -f fail_on=suspicious   # or a tag/SHA; fail_on: suspicious|malicious|none
+```
+
+- **NVIDIA SkillSpector** (pinned commit, static only): patterns for MCP least-privilege, tool
+  poisoning, prompt leakage, memory poisoning, taint, YARA and supply chain. Fails on an active
+  HIGH/CRITICAL finding (`malicious`: CRITICAL only). There's no baseline: ClawHub runs SkillSpector
+  without our suppressions, so fix false positives in the source (rename the identifier, reword the
+  comment) rather than suppressing them.
+- **OpenClaw plugin-inspector**: offline compatibility checks. Report only.
+- **Tencent A.I.G skill-scan** (pinned PyPI version, opt-in): an LLM audit with a
+  `normal|suspicious|malicious` verdict, the scanner that flagged `plugin/dist/config.js` on ClawHub.
+  Skipped with a notice unless the repository secret `SCAN_LLM_API_KEY` is set (never on pull
+  requests). Optional variables: `SCAN_LLM_BASE_URL` (default `https://api.anthropic.com/v1/`) and
+  `SCAN_LLM_MODEL` (default `claude-sonnet-5-5`). LLM verdicts are nondeterministic.
+
+Results go to the job summary, run artifacts and code scanning (one category per tool). Pull requests
+run the same static scans. A clean run lowers the chance of a ClawHub flag but doesn't rule it out:
+ClawHub also runs A.I.G and its own closed "ClawScan" LLM review. The workflow is also reusable
+(`workflow_call`, same inputs) for gating the publish workflows.
+
 ### Dist-tags
 
 `.github/scripts/dist-tag.sh` picks the tag for both registries. Stable versions publish as
