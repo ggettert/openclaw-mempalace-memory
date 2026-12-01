@@ -1,0 +1,9 @@
+# SkillSpector suppressions for accepted false positives in the published package.
+# Used by .github/workflows/security-scan.yml (`skillspector scan --baseline`). Suppressed findings
+# stay in the SARIF with a `suppressions` entry and are not counted by the gate.
+# Format: https://github.com/NVIDIA/SkillSpector/blob/main/docs/SUPPRESSION.md
+# Prefer glob rules (survive rebuilds) and give every entry a specific reason. Paths are relative
+# to the scan root, which holds the unpacked package as `plugin/` (e.g. `plugin/dist/config.js`).
+version: 2
+rules: []
+fingerprints: []

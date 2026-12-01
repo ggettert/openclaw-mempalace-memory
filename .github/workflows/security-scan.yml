@@ -1,0 +1,473 @@
+name: Security scan
+
+# Runs the open-source scanners ClawHub uses on the package exactly as it is published (npm pack
+# output, unpacked as `plugin/`), so a ClawHub flag can be caught before a release:
+#   - NVIDIA SkillSpector: static patterns (+ its LLM stage when a key is configured).
+#   - Tencent A.I.G skill-scan: LLM-driven audit with a normal|suspicious|malicious verdict.
+#   - OpenClaw plugin-inspector: offline compatibility checks (report only, never blocks).
+# ClawHub's own "ClawScan" verdict is not open source and is not reproduced here.
+#
+# pull_request runs are static only and never see the LLM secret. workflow_dispatch and
+# workflow_call run the LLM scanners when SCAN_LLM_API_KEY is set; otherwise they are skipped with
+# a notice. Release workflows can gate on this one with:
+#   jobs:
+#     security-scan:
+#       uses: ./.github/workflows/security-scan.yml
+#       with: { ref: "${{ github.event.release.tag_name }}", fail_on: suspicious }
+#       secrets: { SCAN_LLM_API_KEY: "${{ secrets.SCAN_LLM_API_KEY }}" }
+#       permissions: { contents: read, security-events: write }
+#     build: { needs: security-scan, ... }
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or SHA to scan (default: the ref you dispatch from)"
+        required: false
+        type: string
+        default: ""
+      fail_on:
+        description: "Fail on A.I.G verdict or SkillSpector severity (suspicious = HIGH+, malicious = CRITICAL)"
+        required: false
+        type: choice
+        options: [suspicious, malicious, none]
+        default: suspicious
+  workflow_call:
+    inputs:
+      ref:
+        description: "Branch, tag or SHA to scan (default: the caller's ref)"
+        required: false
+        type: string
+        default: ""
+      fail_on:
+        description: "suspicious | malicious | none"
+        required: false
+        type: string
+        default: suspicious
+    secrets:
+      SCAN_LLM_API_KEY:
+        required: false
+    outputs:
+      aig_verdict:
+        description: A.I.G verdict (normal | suspicious | malicious | error), empty when skipped
+        value: ${{ jobs.aig.outputs.verdict }}
+      skillspector_severity:
+        description: Highest active SkillSpector severity (NONE | LOW | MEDIUM | HIGH | CRITICAL | error)
+        value: ${{ jobs.skillspector.outputs.verdict }}
+
+permissions: {}
+
+concurrency:
+  group: security-scan-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Pinned scanner versions. Bump on purpose, after reading the scanner's changelog.
+  AIG_SKILL_SCAN_VERSION: "0.2.2"
+  SKILLSPECTOR_REPO: NVIDIA/SkillSpector
+  SKILLSPECTOR_SHA: c323ad4c43e3c8f2de051572cc25b2711d11e648 # v2.13.7
+  UV_VERSION: "0.13.10"
+  PLUGIN_INSPECTOR_VERSION: "0.4.6"
+
+jobs:
+  # Builds and packs with the same commands as npm-publish.yml / clawhub-publish.yml. No secrets.
+  build:
+    name: Build & pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.target.outputs.sha }}
+      ref: ${{ steps.target.outputs.ref }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund --ignore-scripts
+
+      - name: Resolve scanned ref
+        id: target
+        env:
+          INPUT_REF: ${{ inputs.ref }}
+          FAIL_ON: ${{ inputs.fail_on || 'suspicious' }}
+        run: |
+          set -euo pipefail
+          SHA="$(git rev-parse HEAD)"
+          # Code scanning needs a full ref; a bare SHA is reported against the dispatching ref.
+          if [[ -z "$INPUT_REF" ]]; then FULL_REF="$GITHUB_REF"
+          elif [[ "$INPUT_REF" == refs/* ]]; then FULL_REF="$INPUT_REF"
+          elif git show-ref --verify --quiet "refs/tags/$INPUT_REF"; then FULL_REF="refs/tags/$INPUT_REF"
+          elif git show-ref --verify --quiet "refs/remotes/origin/$INPUT_REF"; then FULL_REF="refs/heads/$INPUT_REF"
+          else FULL_REF="$GITHUB_REF"; fi
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "ref=$FULL_REF" >> "$GITHUB_OUTPUT"
+          VERSION="$(node -p "require('./package.json').version")"
+          {
+            echo "## Security scan: ${VERSION} @ \`${SHA:0:12}\`"
+            echo ""
+            echo "Ref \`${FULL_REF}\` · event \`${GITHUB_EVENT_NAME}\` · fail_on \`${FAIL_ON}\`"
+            if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+              echo ""
+              echo "Pull request run: static scanners only (no LLM secret)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Pack
+        run: |
+          mkdir -p "$RUNNER_TEMP/pack"
+          npm pack --pack-destination "$RUNNER_TEMP/pack"
+
+      - name: Upload package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-scan-package
+          path: ${{ runner.temp }}/pack/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  # Static on pull requests; static + LLM stage on dispatch/call when the key is set.
+  skillspector:
+    name: SkillSpector
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    outputs:
+      verdict: ${{ steps.report.outputs.verdict }}
+    steps:
+      - name: Checkout workflow scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: Checkout SkillSpector (pinned)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.SKILLSPECTOR_REPO }}
+          ref: ${{ env.SKILLSPECTOR_SHA }}
+          path: .scanners/skillspector
+          persist-credentials: false
+
+      - name: Setup Python
+        id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      # From the pinned commit with its own uv.lock, so transitive dependencies are pinned too.
+      - name: Install SkillSpector
+        env:
+          PYTHON_BIN: ${{ steps.python.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          "$PYTHON_BIN" -m venv "$RUNNER_TEMP/uv"
+          "$RUNNER_TEMP/uv/bin/pip" install --quiet --disable-pip-version-check "uv==${UV_VERSION}"
+          cd .scanners/skillspector
+          UV_PYTHON_DOWNLOADS=never "$RUNNER_TEMP/uv/bin/uv" sync --frozen --no-dev --python "$PYTHON_BIN"
+          .venv/bin/skillspector --help > /dev/null
+
+      - name: Download package
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: security-scan-package
+          path: ${{ runner.temp }}/pack
+
+      - name: Unpack as plugin/
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/scan"
+          tar -xzf "$(ls "$RUNNER_TEMP"/pack/*.tgz)" -C "$RUNNER_TEMP/scan"
+          mv "$RUNNER_TEMP/scan/package" "$RUNNER_TEMP/scan/plugin"
+          find "$RUNNER_TEMP/scan" -type f | sed "s#^$RUNNER_TEMP/scan/##" | sort
+
+      - name: Choose mode
+        id: mode
+        env:
+          LLM_ALLOWED: ${{ github.event_name != 'pull_request' && github.actor == 'ggettert' && secrets.SCAN_LLM_API_KEY != '' }}
+          LLM_MODEL: ${{ vars.SCAN_LLM_MODEL || 'claude-sonnet-5-5' }}
+        run: |
+          if [[ "$LLM_ALLOWED" == "true" ]]; then
+            echo "llm=true" >> "$GITHUB_OUTPUT"
+            echo "label=static + LLM, ${LLM_MODEL}" >> "$GITHUB_OUTPUT"
+          else
+            echo "llm=false" >> "$GITHUB_OUTPUT"
+            echo "label=static only" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run SkillSpector
+        id: scan
+        env:
+          USE_LLM: ${{ steps.mode.outputs.llm }}
+          SCAN_LLM_API_KEY: ${{ steps.mode.outputs.llm == 'true' && secrets.SCAN_LLM_API_KEY || '' }}
+          SCAN_LLM_BASE_URL: ${{ vars.SCAN_LLM_BASE_URL || 'https://api.anthropic.com/v1/' }}
+          SCAN_LLM_MODEL: ${{ vars.SCAN_LLM_MODEL || 'claude-sonnet-5-5' }}
+        run: |
+          set -uo pipefail
+          ARGS=(scan "$RUNNER_TEMP/scan" --format sarif --output "$RUNNER_TEMP/skillspector.sarif")
+          if [[ -f .github/skillspector-baseline.yaml ]]; then
+            ARGS+=(--baseline .github/skillspector-baseline.yaml)
+          fi
+          if [[ "$USE_LLM" == "true" ]]; then
+            # Native Anthropic provider for api.anthropic.com, otherwise any OpenAI-compatible URL.
+            if [[ "$SCAN_LLM_BASE_URL" =~ ^https://api\.anthropic\.com(/|$) ]]; then
+              export SKILLSPECTOR_PROVIDER=anthropic ANTHROPIC_API_KEY="$SCAN_LLM_API_KEY"
+            else
+              export SKILLSPECTOR_PROVIDER=openai_compatible
+              export SKILLSPECTOR_COMPAT_API_KEY="$SCAN_LLM_API_KEY" SKILLSPECTOR_COMPAT_BASE_URL="$SCAN_LLM_BASE_URL"
+            fi
+            export SKILLSPECTOR_MODEL="$SCAN_LLM_MODEL"
+          else
+            ARGS+=(--no-llm)
+          fi
+          unset SCAN_LLM_API_KEY
+          .scanners/skillspector/.venv/bin/skillspector "${ARGS[@]}"
+          CODE=$?
+          echo "SkillSpector exit code: $CODE (0 = score <= 50, 1 = score > 50, 2 = error)"
+          echo "exit_code=$CODE" >> "$GITHUB_OUTPUT"
+          [[ -s "$RUNNER_TEMP/skillspector.sarif" ]] && echo "sarif=true" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Upload SARIF artifact
+        if: always() && steps.scan.outputs.sarif == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-scan-skillspector-sarif
+          path: ${{ runner.temp }}/skillspector.sarif
+          retention-days: 30
+
+      - name: Upload to code scanning
+        if: always() && steps.scan.outputs.sarif == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/skillspector.sarif
+          category: skillspector
+          sha: ${{ needs.build.outputs.sha }}
+          ref: ${{ needs.build.outputs.ref }}
+
+      - name: Summary and gate
+        id: report
+        if: always() && steps.scan.conclusion != 'skipped'
+        env:
+          FAIL_ON: ${{ inputs.fail_on || 'suspicious' }}
+          EXIT_CODE: ${{ steps.scan.outputs.exit_code || '2' }}
+          MODE: ${{ steps.mode.outputs.label }}
+        run: |
+          python3 .github/scripts/scan-report.py --tool skillspector \
+            --sarif "$RUNNER_TEMP/skillspector.sarif" --fail-on "$FAIL_ON" --exit-code "$EXIT_CODE" --mode "$MODE"
+
+  # LLM-driven; never runs on pull requests. The only job besides SkillSpector that sees the key.
+  aig:
+    name: A.I.G skill-scan (LLM)
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write
+    outputs:
+      verdict: ${{ steps.report.outputs.verdict }}
+    steps:
+      - name: Check LLM configuration
+        id: llm
+        env:
+          HAS_KEY: ${{ secrets.SCAN_LLM_API_KEY != '' }}
+          ACTOR_OK: ${{ github.actor == 'ggettert' }}
+        run: |
+          if [[ "$HAS_KEY" == "true" && "$ACTOR_OK" == "true" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            REASON="the SCAN_LLM_API_KEY secret is not set"
+            [[ "$ACTOR_OK" == "true" ]] || REASON="it only runs for the ggettert account"
+            {
+              echo "### A.I.G skill-scan (Tencent AI-Infra-Guard)"
+              echo ""
+              echo "⚠️ **Skipped:** ${REASON}. This scan is LLM-only; see CONTRIBUTING.md, Releases."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=A.I.G skill-scan skipped::${REASON}"
+          fi
+
+      - name: Checkout workflow scripts
+        if: steps.llm.outputs.enabled == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: Setup Python
+        if: steps.llm.outputs.enabled == 'true'
+        id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install aig-skill-scan
+        if: steps.llm.outputs.enabled == 'true'
+        env:
+          PYTHON_BIN: ${{ steps.python.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          "$PYTHON_BIN" -m venv "$RUNNER_TEMP/aig"
+          "$RUNNER_TEMP/aig/bin/pip" install --quiet --disable-pip-version-check "aig-skill-scan==${AIG_SKILL_SCAN_VERSION}"
+
+      - name: Download package
+        if: steps.llm.outputs.enabled == 'true'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: security-scan-package
+          path: ${{ runner.temp }}/pack
+
+      - name: Unpack as plugin/
+        if: steps.llm.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/scan"
+          tar -xzf "$(ls "$RUNNER_TEMP"/pack/*.tgz)" -C "$RUNNER_TEMP/scan"
+          mv "$RUNNER_TEMP/scan/package" "$RUNNER_TEMP/scan/plugin"
+
+      - name: Run A.I.G skill-scan
+        if: steps.llm.outputs.enabled == 'true'
+        id: scan
+        env:
+          LLM_API_KEY: ${{ secrets.SCAN_LLM_API_KEY }}
+          LLM_BASE_URL: ${{ vars.SCAN_LLM_BASE_URL || 'https://api.anthropic.com/v1/' }}
+          LLM_MODEL: ${{ vars.SCAN_LLM_MODEL || 'claude-sonnet-5-5' }}
+        run: |
+          set -uo pipefail
+          # Empty working directory: the scanner loads a .env from its cwd.
+          mkdir -p "$RUNNER_TEMP/aig-cwd"
+          SCRIPT="$GITHUB_WORKSPACE/.github/scripts/aig-scan.py"
+          cd "$RUNNER_TEMP/aig-cwd"
+          timeout 40m "$RUNNER_TEMP/aig/bin/python" "$SCRIPT" --repo "$RUNNER_TEMP/scan" --output "$RUNNER_TEMP/aig.sarif"
+          CODE=$?
+          echo "aig-skill-scan exit code: $CODE"
+          echo "exit_code=$CODE" >> "$GITHUB_OUTPUT"
+          [[ -s "$RUNNER_TEMP/aig.sarif" ]] && echo "sarif=true" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Upload SARIF artifact
+        if: always() && steps.scan.outputs.sarif == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-scan-aig-sarif
+          path: ${{ runner.temp }}/aig.sarif
+          retention-days: 30
+
+      - name: Upload to code scanning
+        if: always() && steps.scan.outputs.sarif == 'true'
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/aig.sarif
+          category: aig-skill-scan
+          sha: ${{ needs.build.outputs.sha }}
+          ref: ${{ needs.build.outputs.ref }}
+
+      - name: Summary and gate
+        id: report
+        if: always() && steps.llm.outputs.enabled == 'true' && steps.scan.conclusion != 'skipped'
+        env:
+          FAIL_ON: ${{ inputs.fail_on || 'suspicious' }}
+          EXIT_CODE: ${{ steps.scan.outputs.exit_code || '2' }}
+          MODE: ${{ vars.SCAN_LLM_MODEL || 'claude-sonnet-5-5' }}
+        run: |
+          python3 .github/scripts/scan-report.py --tool aig \
+            --sarif "$RUNNER_TEMP/aig.sarif" --fail-on "$FAIL_ON" --exit-code "$EXIT_CODE" --mode "$MODE"
+
+  # Offline compatibility checks against the packed plugin. Report only: never fails the run.
+  plugin-inspector:
+    name: plugin-inspector (report only)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout workflow scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      - name: Install plugin-inspector
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pi" --no-audit --no-fund --ignore-scripts \
+            "@openclaw/plugin-inspector@${PLUGIN_INSPECTOR_VERSION}"
+
+      - name: Download package
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: security-scan-package
+          path: ${{ runner.temp }}/pack
+
+      - name: Unpack as plugin/
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/scan"
+          tar -xzf "$(ls "$RUNNER_TEMP"/pack/*.tgz)" -C "$RUNNER_TEMP/scan"
+          mv "$RUNNER_TEMP/scan/package" "$RUNNER_TEMP/scan/plugin"
+
+      - name: Run plugin-inspector
+        id: scan
+        run: |
+          set -uo pipefail
+          "$RUNNER_TEMP/pi/node_modules/.bin/plugin-inspector" ci --no-openclaw \
+            --plugin-root "$RUNNER_TEMP/scan/plugin" --out "$RUNNER_TEMP/pi-reports"
+          CODE=$?
+          echo "plugin-inspector exit code: $CODE"
+          echo "exit_code=$CODE" >> "$GITHUB_OUTPUT"
+          ls -la "$RUNNER_TEMP/pi-reports" || true
+          [[ -s "$RUNNER_TEMP/pi-reports/plugin-inspector.sarif" ]] && echo "sarif=true" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-scan-plugin-inspector
+          path: ${{ runner.temp }}/pi-reports/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload to code scanning
+        if: always() && steps.scan.outputs.sarif == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/pi-reports/plugin-inspector.sarif
+          category: plugin-inspector
+          sha: ${{ needs.build.outputs.sha }}
+          ref: ${{ needs.build.outputs.ref }}
+
+      - name: Summary
+        if: always() && steps.scan.conclusion != 'skipped'
+        env:
+          EXIT_CODE: ${{ steps.scan.outputs.exit_code || '2' }}
+        run: |
+          python3 .github/scripts/scan-report.py --tool plugin-inspector \
+            --sarif "$RUNNER_TEMP/pi-reports/plugin-inspector.sarif" --fail-on none --exit-code "$EXIT_CODE"

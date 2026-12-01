@@ -151,6 +151,31 @@ to a full commit SHA with a `# vX.Y.Z` comment; CI fails on an unpinned `uses:`.
 resolve the new tag's commit (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`, dereferencing an
 annotated tag) and update the SHA and the comment together.
 
+### Pre-publish security scan
+
+`security-scan.yml` runs the open-source scanners ClawHub shows on its security-audit page against
+the package exactly as published (`npm pack`, unpacked as `plugin/`), before you tag:
+
+```bash
+gh workflow run security-scan.yml -f ref=main -f fail_on=suspicious   # or a tag/SHA; fail_on: suspicious|malicious|none
+```
+
+- **NVIDIA SkillSpector** (pinned commit): static patterns (MCP least-privilege, tool poisoning, taint,
+  YARA) plus its LLM stage. Fails on an active HIGH/CRITICAL finding (`malicious`: CRITICAL only).
+  Accept reviewed false positives in `.github/skillspector-baseline.yaml`, with a reason.
+- **Tencent A.I.G skill-scan** (pinned PyPI version): LLM audit with a `normal|suspicious|malicious`
+  verdict. LLM only, so it is skipped (with a notice) when no key is set.
+- **OpenClaw plugin-inspector**: offline compatibility checks. Report only.
+
+Results go to the job summary, run artifacts and code scanning (one category per tool). Pull requests
+run the static scanners only and never see the key. ClawHub's own "ClawScan" LLM verdict isn't open
+source and isn't reproduced. The LLM scanners are nondeterministic: a clean run lowers the chance of a
+ClawHub flag but doesn't rule it out. To enable them, set the repository secret `SCAN_LLM_API_KEY` (an
+Anthropic API key by default) and optionally the variables `SCAN_LLM_BASE_URL` (default
+`https://api.anthropic.com/v1/`, any OpenAI-compatible URL works, e.g. `https://openrouter.ai/api/v1`)
+and `SCAN_LLM_MODEL` (default `claude-sonnet-5-5`; `anthropic/claude-sonnet-5-5` on OpenRouter). It is
+also a reusable workflow (`workflow_call`, same inputs) for gating the publish workflows.
+
 ### Dist-tags
 
 `.github/scripts/dist-tag.sh` picks the tag for both registries. Stable versions publish as
