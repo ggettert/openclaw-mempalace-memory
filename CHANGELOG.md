@@ -12,6 +12,12 @@ stable release moves it.
 
 ## [Unreleased]
 
+### Changed
+
+- README: new one-line summary, and a "Plugin and MCP: better together" section on what the plugin
+  adds to MemPalace's MCP tools and the official skill, and when MCP alone is enough. npm and
+  ClawHub descriptions use the same summary. `memory_forget` is now listed as verified live.
+
 ## [2.0.0-beta.0] - 2026-12-01
 
 First beta. Adds `memory_forget` (parity with OpenClaw's `memory-lancedb`) and opt-in capture of

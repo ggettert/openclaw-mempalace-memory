@@ -4,9 +4,13 @@
 [![CI](https://github.com/ggettert/openclaw-mempalace-memory/actions/workflows/ci.yml/badge.svg)](https://github.com/ggettert/openclaw-mempalace-memory/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 
-Long-term memory for [OpenClaw](https://github.com/openclaw/openclaw) agents, kept in your
-[MemPalace](https://github.com/MemPalace/mempalace). Before each message, the plugin adds the most
-relevant memories to the agent's prompt. After each reply, it saves the exchange in your palace.
+**Automatic, audience-aware [MemPalace](https://github.com/MemPalace/mempalace) memory for
+[OpenClaw](https://github.com/openclaw/openclaw): recall before every turn, capture after, and memory
+only in the chats you allow.**
+
+Before each message, the plugin adds the most relevant memories to the agent's prompt. After each
+reply, it saves the exchange in your palace. It complements MemPalace's own MCP tools rather than
+replacing them; see [Plugin and MCP: better together](#plugin-and-mcp-better-together).
 
 It connects to MemPalace over HTTP (MCP at a `…/mcp` URL).
 
@@ -24,8 +28,11 @@ Package: `@ggettert/openclaw-mempalace-memory` · Plugin id: `mempalace-memory`
 > - **Verified live** on OpenClaw 2026.11.12: a `conversations` rule for a Discord channel (recall
 >   limited to the rule's `recallWings`, turns captured to the `-shared` room, nothing in the
 >   owner's rooms).
+> - **Verified live** on OpenClaw 2026.11.12 with a Claude CLI agent, installed from npm
+>   (2.0.0-beta.0): `memory_forget` by id and by exact text, and its refusal outside the agent's
+>   own rooms.
 > - **Published** to npm (from 2.0.0-alpha.5) and ClawHub (from 2.0.0-alpha.6).
-> - **Not yet verified live:** `memory_forget`, `captureAutomation`, and delegated-turn pairing on
+> - **Not yet verified live:** `captureAutomation`, and delegated-turn pairing on
 >   Claude CLI agents.
 > - **Needs** OpenClaw 2026.11.5 or newer, and MemPalace 3.11 or newer (3.9 works but is
 >   [slow](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md#slow-or-partial-results)).
@@ -181,19 +188,40 @@ More in [Troubleshooting](https://github.com/ggettert/openclaw-mempalace-memory/
 - [Troubleshooting](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md):
   `/mempalace_status`, every skip reason, common problems.
 
-## Works with the official MemPalace OpenClaw skill
+## Plugin and MCP: better together
 
-MemPalace has its own OpenClaw skill, `mempalace`
+MemPalace already ships an MCP server and an official OpenClaw skill, `mempalace`
 ([integrations/openclaw](https://github.com/MemPalace/mempalace/tree/main/integrations/openclaw),
-[guide](https://mempalaceofficial.com/guide/openclaw.html)). The two work together and their names
-don't clash.
+[guide](https://mempalaceofficial.com/guide/openclaw.html)). This plugin doesn't replace them. Use
+both, pointed at the same MemPalace hub; their tool names don't clash.
 
-- **This plugin:** automatic recall and saving, plus simple `memory_recall` / `memory_store` / `memory_forget` tools,
-  limited to what the current chat may see.
-- **The official skill:** the full palace toolset through MemPalace's MCP server: knowledge graph,
-  diaries, maintenance and setup.
+- **MCP (the official skill)** gives the agent the whole palace: search, the knowledge graph,
+  diaries, maintenance and setup. The agent uses it when it decides to.
+- **This plugin** makes everyday memory automatic and keeps it in the right chats.
 
-Point both at the same MemPalace hub.
+What the plugin adds on top of MCP:
+
+- **Memory happens every turn.** Recall runs before each message and capture after each reply.
+  With MCP alone, the model has to remember to search and to save, and how often it does depends on
+  the model and the prompt.
+- **It knows who is in the chat.** Memory is owner-only by default. Each group or channel is opted
+  in with its own wing list, and anything said there is saved to separate `-shared` rooms, so it can
+  never pass as the owner's own notes. MCP tools see every wing the server's key allows, in any chat.
+- **Recalled text can't steer the agent.** It's marked as untrusted reference data. Secrets are
+  redacted before saving, and `memory_forget` deletes only the agent's own notes and captured turns.
+- **It never blocks a chat.** A slow or unreachable palace skips recall for that turn instead of
+  stalling the reply.
+- **It's OpenClaw's memory.** It fills the memory slot, so Gateway `memory.search` / `memory.get`,
+  Active Memory and `/mempalace_status` work, and each agent's saved conversations stay its own.
+
+MCP alone is enough for one person and one agent in private chats, if you're fine with the agent
+saving and searching only when it thinks to.
+
+The plugin's limits don't extend to the MCP tools: in a group, an agent with both can still reach
+private wings through `mempalace_*`. To keep groups to the plugin's scoped memory, see
+[Known limitations](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#known-limitations).
+
+### The bundled skill
 
 This package also ships a short agent skill, `mempalace-memory`
 ([SKILL.md](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/skills/mempalace-memory/SKILL.md)).
