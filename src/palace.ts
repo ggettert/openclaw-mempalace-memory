@@ -92,7 +92,8 @@ export function conversationScope(
   const own = rule.capture && !reserved(room) && wingAllowed({ recallWings: rule.recallWings, excludeWings: [] }, cfg.archiveWing);
   return {
     ...cfg,
-    recallWings: [...(own ? [cfg.archiveWing] : []), ...(rule.recallWings ?? [])],
+    // The archive wing once: a second entry for it would repeat the room search.
+    recallWings: [...(own ? [cfg.archiveWing] : []), ...(rule.recallWings ?? []).filter((w) => !own || canon(w) !== canon(cfg.archiveWing))],
     archive: { wing: cfg.archiveWing, rooms: new Set(own ? [room] : []), notesPrefixes: [] },
     conversation: true,
   };

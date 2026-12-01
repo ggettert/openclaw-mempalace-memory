@@ -290,24 +290,26 @@ export function isOwnerRoom(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom"
 }
 
 /**
- * Room for turns captured in a shared conversation: the rule's archiveRoom, else
- * `<owner room>-<hash8 of the lowercased match>-shared`, one room per rule. Without a rule:
- * `<owner room>-shared` (the old shared default, still in the owner's shared scope only).
- * A rule room that is an owner room gets `-shared` too; the base is cut, never the suffix (joinRoom).
- * Meant never to be an owner room, so shared-chat text can't pass as the owner's own notes or turns.
- * Cutting a long base, or an archiveRoom naming another agent's room, can still land on a private
- * room: capture then skips (`room-collision`) and recall leaves the room out (reservedRoom).
+ * Room for turns captured in a shared conversation: the rule's archiveRoom, else (and when the
+ * archiveRoom names an owner room or `<owner room>-shared`) `<owner room>-<hash8 of the lowercased
+ * match>-shared`, one room per rule. An archiveRoom naming a notes room or topic is kept as named, so
+ * reservedRoom makes it a `room-collision`. Without a rule: `<owner room>-shared` (the old default,
+ * in the owner's shared scope only). Cutting a long base, or an archiveRoom naming another agent's
+ * room, can still land on a private room: capture skips it and recall leaves it out (reservedRoom).
  */
 export function sharedRoom(
   cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">,
   agentId: string,
   rule?: Pick<ConversationRule, "archiveRoom" | "match">,
 ): string {
-  const hash = (match: string) => createHash("sha256").update(match.toLowerCase()).digest("hex").slice(0, 8);
-  const room = rule?.archiveRoom
-    ? safeRoom(rule.archiveRoom)
-    : joinRoom(ownerRoom(cfg, agentId), rule ? `-${hash(rule.match)}${SHARED_SUFFIX}` : SHARED_SUFFIX);
-  return isOwnerRoom(cfg, agentId, room) || isNotesTopic(allNotesRooms(cfg, agentId), room) ? joinRoom(room, SHARED_SUFFIX) : room;
+  const plain = joinRoom(ownerRoom(cfg, agentId), SHARED_SUFFIX);
+  const notes = allNotesRooms(cfg, agentId);
+  if (!rule) return isOwnerRoom(cfg, agentId, plain) || isNotesTopic(notes, plain) ? joinRoom(plain, SHARED_SUFFIX) : plain;
+  const room = rule.archiveRoom ? safeRoom(rule.archiveRoom) : undefined;
+  if (room && (notes.has(room) || isNotesTopic(notes, room))) return room;
+  if (room && !isOwnerRoom(cfg, agentId, room) && room !== plain) return room;
+  const hash = createHash("sha256").update(rule.match.toLowerCase()).digest("hex").slice(0, 8);
+  return joinRoom(ownerRoom(cfg, agentId), `-${hash}${SHARED_SUFFIX}`);
 }
 
 /**
@@ -321,15 +323,16 @@ function legacySharedRoom(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">,
 
 /**
  * True for archive rooms that hold shared-conversation captures (see sharedRoom): the agent's shared
- * rooms, every rule's room, and any other `*-shared` room except owner rooms and notes topics (a
+ * rooms, every rule's room, and any other `*-shared` room, but never an owner room or notes topic (a
  * `memory_store` topic may legitimately end in "-shared").
  */
 export function isSharedRoom(cfg: Pick<PalaceConfig, "conversations" | "agentRooms" | "archiveRoom">, agentId: string, room: string): boolean {
   const r = room.toLowerCase();
-  if (r === sharedRoom(cfg, agentId) || cfg.conversations.some((rule) => sharedRoom(cfg, agentId, rule) === r)) {
-    return true;
-  }
-  return r.endsWith(SHARED_SUFFIX) && !ownerRooms(cfg, agentId).has(r) && !isNotesTopic(allNotesRooms(cfg, agentId), r);
+  if (ownerRooms(cfg, agentId).has(r)) return false;
+  // Up to 2.0.0-beta.1 a rule archiveRoom naming an owner or notes room captured to `<room>-shared`.
+  if (cfg.conversations.some((rule) => rule.archiveRoom && joinRoom(safeRoom(rule.archiveRoom), SHARED_SUFFIX) === r)) return true;
+  if (isNotesTopic(allNotesRooms(cfg, agentId), r)) return false;
+  return r.endsWith(SHARED_SUFFIX) || cfg.conversations.some((rule) => sharedRoom(cfg, agentId, rule) === r);
 }
 
 /**

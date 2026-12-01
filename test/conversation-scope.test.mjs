@@ -217,10 +217,23 @@ describe("shared-conversation recall scope", () => {
         const api = setup({ conversations: [ruleA({ archiveRoom, recallWings: [ARCHIVE] })] }, runtime);
         await assertRecall(api, all, [], archiveRoom);
         await api.hooks.get("agent_end").handler({ runId: "run-g", messages: turn(), success: true }, ctxFor(A_THREAD, "run-g"));
+        api.services[0].start();
         await api.services[0].stop();
         assert.equal(palace.toolCalls("mempalace_add_drawer").length, 0);
         assert.match(status(api), /room-collision 1/);
+        assert.ok(api.logs.some(([level, m]) => level === "warn" && /conversations\[0\] archives to an agent's private room/.test(m)));
       });
+    }
+  });
+
+  test("an archiveRoom naming the owner room or the old <owner>-shared room never reads main-shared", async () => {
+    for (const archiveRoom of ["main", "MAIN", "main-shared"]) {
+      const cfg = parseConfig(config({ conversations: [ruleA({ archiveRoom })] }));
+      assert.deepEqual([...conversationScope(cfg, "main", cfg.conversations[0], () => false).archive.rooms], [RA], archiveRoom);
+      const all = [...chunked("drawer_old", "main-shared", shared("main", B), "old default room"), ...chunked("drawer_a", RA, shared("main", A), "conversation A")];
+      palace.state.searchResults = all;
+      palace.state.ignoreSearchFilters = true;
+      await assertRecall(setup({ conversations: [ruleA({ archiveRoom, recallWings: [ARCHIVE] })] }), all, OWN_A, archiveRoom);
     }
   });
 

@@ -1100,6 +1100,16 @@ function registerPlugin(api: OpenClawPluginApi): void {
   api.registerService({
     id: ID,
     start: () => {
+      try {
+        const ids = listAgentIds(runtimeConfig() ?? ({} as OpenClawConfig));
+        cfg.conversations.forEach((rule, i) => {
+          if (rule.capture && ids.some((id) => reserved(cfg, id)(sharedRoom(cfg, id, rule)))) {
+            log("warn", `conversations[${i}] archives to an agent's private room, so it captures and recalls no turns (room-collision)`);
+          }
+        });
+      } catch {
+        // A startup warning only; capture and recall check every room themselves.
+      }
       // Background warm-up only; startup never waits on the network.
       getClient().connect(cfg.recallTimeoutMs).then(
         () => (diag.palaceOk(true), log("info", "connected")),

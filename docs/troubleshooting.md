@@ -109,7 +109,7 @@ counted under `other`.
 | `short-query` | Fewer than 3 words (see [tune the recall cut-off](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-tune-the-recall-cut-off)). |
 | `timeout`, `error` | This search failed. A timeout or a connection, auth or protocol error also starts a 60 s back-off for the agent. Errors the palace returns for one request (for example, a rejected wing name) don't. |
 | `back-off` | A recent palace failure; recall is paused for this agent for up to 60 s. |
-| `scope-changed` | A conversation's rule changed while the palace answered: hits the live rule doesn't allow were dropped, or, when another rule (or none) now matches, the whole recall. Also `memory_recall`. |
+| `scope-changed` | A conversation's rule changed while the palace answered: hits the live rule doesn't allow were dropped, or, when another rule (or none) now matches, the whole recall (`memory_recall` then returns `scope-changed`). |
 
 ### Capture: not a human turn
 
@@ -243,8 +243,7 @@ drawer in the owner room, or another wing. That's by design; delete it with the 
 you mean to.
 
 **`memory_recall` says "Memory recall is unavailable right now."** The tool result names why:
-`not-allowed` (access changed since the tool was offered), `scope-changed` (another conversation
-rule matched by the time results came back), `wing-out-of-scope` (the `wing`
+`not-allowed` (access changed since the tool was offered), `wing-out-of-scope` (the `wing`
 argument is invalid or outside `recallWings` / `excludeWings`), `back-off` (a recent palace
 failure), or an error class.
 

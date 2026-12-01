@@ -308,8 +308,10 @@ describe("shared conversations (H1, L5, L8)", () => {
     const cases = [
       [{}, sharedRoom({}, "main", { match: groupKey })],
       [{ archiveRoom: "team-chat" }, "team-chat"],
-      [{ archiveRoom: "main" }, "main-shared"],
-      // main-notes-shared is also the notes topic "shared": not written (room-collision).
+      // Naming the owner room (or the old main-shared) gives the rule's derived room.
+      [{ archiveRoom: "main" }, sharedRoom({}, "main", { match: groupKey })],
+      [{ archiveRoom: "main-shared" }, sharedRoom({}, "main", { match: groupKey })],
+      // A notes room is never written (room-collision).
       [{ archiveRoom: "main-notes" }, undefined],
     ];
     for (const [extra, room] of cases) {

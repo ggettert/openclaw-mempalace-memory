@@ -14,12 +14,10 @@ stable release moves it.
 
 ### Security
 
-- A shared conversation's auto-recall and `memory_recall` could read the owner's private room,
-  notes, automation rooms and other conversations' rooms: a rule without `recallWings` fell back to
-  the global list, which unset means every wing. A conversation now reads only its rule's own room
-  in the archive wing, plus its rule's own `recallWings`. Hits are re-checked against the live rule.
-- A rule `archiveRoom` that is another agent's owner, notes, notes-topic or automation room (for
-  any agent the Gateway lists) is never written or read (`room-collision`).
+- A shared conversation's recall could read the owner's private rooms and other conversations'
+  rooms (a rule without `recallWings` fell back to the global list). It now reads only its rule's
+  own room plus the rule's own `recallWings`, re-checked against the live rule.
+- A rule room that is any listed agent's private room is never written or read (`room-collision`).
 
 ### Changed
 
@@ -27,6 +25,8 @@ stable release moves it.
   Groups no longer recall older captures in `<owner room>-shared`; the owner's shared scope keeps them.
 - A rule's `recallWings` unset now means no other wings, not the global list. New skip reason
   `scope-changed`.
+- A rule `archiveRoom` naming a notes room (the agent's own included) now stops archiving
+  (`room-collision`); one naming an owner room or `<owner room>-shared` uses the derived room.
 
 ## [2.0.0-beta.1] - 2026-12-01
 

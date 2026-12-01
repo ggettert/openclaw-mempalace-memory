@@ -47,7 +47,7 @@ On a Gateway with several agents, each agent's archive is private to it by defau
   `<agentId>-notes` room and its topics (where notes went up to 2.0.0-alpha.4) stay visible too;
 - its shared rooms: `<owner room>-shared` (the owner room cut so `-shared` fits in 60 characters;
   an owner room over 53 characters also keeps the uncut name it used up to 2.0.0-alpha.4), and the
-  `archiveRoom` of every `capture` rule whose
+  room of every `capture` rule (its `archiveRoom`, else `<owner room>-<hash>-shared`) whose
   pattern can match this agent's sessions (`agent:<id>:…`, `agent:*:…` or `**`). The owner's
   private chats see them only with `recallSharedInPrivate: true`;
 - its automation rooms (`<owner room>-cron`, `-heartbeat`, `-subagents`), which hold only
@@ -75,13 +75,15 @@ people, and each may read and quote what the others were told.
 
 A conversation whose rule grants `recall` reads only its rule's own room in `archiveWing` (the
 rule's `archiveRoom`, else `<owner room>-<hash of match>-shared`) and the wings in its rule's
-`recallWings` (unset means none; the global `recallWings` never apply, `excludeWings` still does).
-Never the owner's room, notes or automation rooms, or another rule's room, whatever
-`shareArchiveAcrossAgents` says. A rule room that is a private room of any agent the Gateway lists
-is never read or written (`room-collision`). The room is the boundary:
+`recallWings` (unset means none; the global `recallWings` never apply, `excludeWings` still does),
+whatever `shareArchiveAcrossAgents` says. An `archiveRoom` naming an owner room or `<owner room>-shared`
+gets the derived room; one naming another private room (notes, automation, another agent's) is
+never read or written (`room-collision`). The room is the boundary:
 
 - Rules with the same `archiveRoom` share it, and so do all agents an `agent:*` rule with an
   `archiveRoom` matches. Leave `archiveRoom` unset for one room per rule and agent.
+- A rule matching many conversations (wildcards) gives them one room; use one rule per
+  conversation to keep them apart.
 - Anything else written into the room (MemPalace MCP tools, `mempalace mine`) is recalled there.
 - Older captures in `<owner room>-shared` are no longer recalled by groups.
 
