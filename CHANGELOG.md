@@ -12,6 +12,12 @@ stable release moves it.
 
 ## [Unreleased]
 
+### Changed
+
+- Skill: sharing recalled memories in a shared conversation now depends on who can read the reply,
+  not only on whether the owner asked. Privacy docs: new known limitation, other palace tools (the
+  official `mempalace_*` MCP tools) aren't covered by the plugin's scoping, with hard-limit options.
+
 ### Added
 
 - `captureAutomation: { cron, heartbeat, subagents }` (all `false` by default) archives the reply

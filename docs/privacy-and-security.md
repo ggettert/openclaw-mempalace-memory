@@ -382,6 +382,13 @@ tell, it skips: the result is a lost capture, not a wrong one, except where note
   as agent `main`'s cron captures, so each can recall the other's drawers there. The plugin can only
   check rooms named in the config. The same applies to `<id>-notes` and `<id>-shared` today. Give
   such agents an `agentRooms` entry.
+- **Other palace tools aren't scoped.** The plugin's audience checks, conversation rules and wing
+  limits cover only its own recall, capture and tools. If the agent also has the MemPalace MCP server
+  (the official `mempalace_*` tools), those reach every wing the server's key allows, in any chat. An
+  agent can answer a group question from private wings that way. The bundled skill tells agents not
+  to post private details in shared chats; for a hard limit, deny `bundle-mcp` in group channels
+  (see OpenClaw's group tool restrictions) or give group sessions a palace key scoped to shared
+  wings.
 - **Capture is best effort.** The write queue lives in memory and doesn't survive a restart. There
   is no file outbox, by design.
 
