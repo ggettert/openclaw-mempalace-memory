@@ -12,6 +12,12 @@ stable release moves it.
 
 ## [Unreleased]
 
+## [2.0.0-beta.1] - 2026-12-01
+
+Docs only; no code changes from 2.0.0-beta.0. Explains how the plugin complements MemPalace's MCP
+tools, and gives npm and ClawHub a new one-line description. Published under the `beta` dist-tag on
+npm and ClawHub.
+
 ### Changed
 
 - README: new one-line summary, and a "Plugin and MCP: better together" section on what the plugin
@@ -514,7 +520,8 @@ Not published. Its changes first ship in 2.0.0-alpha.2.
 - Public release setup: MIT license, `package-lock.json`, CI with version-sync and
   package-contents checks, and release, npm (trusted publishing) and ClawHub workflows.
 
-[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0-beta.0...HEAD
+[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0-beta.1...HEAD
+[2.0.0-beta.1]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-beta.1
 [2.0.0-beta.0]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-beta.0
 [2.0.0-alpha.6]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-alpha.6
 [2.0.0-alpha.5]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-alpha.5
