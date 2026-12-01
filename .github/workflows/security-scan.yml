@@ -2,14 +2,14 @@ name: Security scan
 
 # Runs the open-source scanners ClawHub uses on the package exactly as it is published (npm pack
 # output, unpacked as `plugin/`), so a ClawHub flag can be caught before a release:
-#   - NVIDIA SkillSpector: static patterns (+ its LLM stage when a key is configured).
-#   - Tencent A.I.G skill-scan: LLM-driven audit with a normal|suspicious|malicious verdict.
+#   - NVIDIA SkillSpector: static analysis (--no-llm), gated by fail_on.
 #   - OpenClaw plugin-inspector: offline compatibility checks (report only, never blocks).
+#   - Tencent A.I.G skill-scan: LLM-driven audit with a normal|suspicious|malicious verdict.
+#     Opt-in: runs on dispatch/call only when the SCAN_LLM_API_KEY secret is set (never on pull
+#     requests); otherwise the job is skipped with a notice.
 # ClawHub's own "ClawScan" verdict is not open source and is not reproduced here.
 #
-# pull_request runs are static only and never see the LLM secret. workflow_dispatch and
-# workflow_call run the LLM scanners when SCAN_LLM_API_KEY is set; otherwise they are skipped with
-# a notice. Release workflows can gate on this one with:
+# Release workflows can gate on this one with:
 #   jobs:
 #     security-scan:
 #       uses: ./.github/workflows/security-scan.yml
@@ -124,7 +124,7 @@ jobs:
             echo "Ref \`${FULL_REF}\` · event \`${GITHUB_EVENT_NAME}\` · fail_on \`${FAIL_ON}\`"
             if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
               echo ""
-              echo "Pull request run: static scanners only (no LLM secret)."
+              echo "Pull request run: static scanners only (no secrets)."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -141,7 +141,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Static on pull requests; static + LLM stage on dispatch/call when the key is set.
+  # Static only, on every trigger. No secrets.
   skillspector:
     name: SkillSpector
     needs: build
@@ -199,46 +199,15 @@ jobs:
           mv "$RUNNER_TEMP/scan/package" "$RUNNER_TEMP/scan/plugin"
           find "$RUNNER_TEMP/scan" -type f | sed "s#^$RUNNER_TEMP/scan/##" | sort
 
-      - name: Choose mode
-        id: mode
-        env:
-          LLM_ALLOWED: ${{ github.event_name != 'pull_request' && github.actor == 'ggettert' && secrets.SCAN_LLM_API_KEY != '' }}
-          LLM_MODEL: ${{ vars.SCAN_LLM_MODEL || 'claude-sonnet-5-5' }}
-        run: |
-          if [[ "$LLM_ALLOWED" == "true" ]]; then
-            echo "llm=true" >> "$GITHUB_OUTPUT"
-            echo "label=static + LLM, ${LLM_MODEL}" >> "$GITHUB_OUTPUT"
-          else
-            echo "llm=false" >> "$GITHUB_OUTPUT"
-            echo "label=static only" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Run SkillSpector
+      # Static analysis only (--no-llm): this job never sees SCAN_LLM_API_KEY.
+      - name: Run SkillSpector (static)
         id: scan
-        env:
-          USE_LLM: ${{ steps.mode.outputs.llm }}
-          SCAN_LLM_API_KEY: ${{ steps.mode.outputs.llm == 'true' && secrets.SCAN_LLM_API_KEY || '' }}
-          SCAN_LLM_BASE_URL: ${{ vars.SCAN_LLM_BASE_URL || 'https://api.anthropic.com/v1/' }}
-          SCAN_LLM_MODEL: ${{ vars.SCAN_LLM_MODEL || 'claude-sonnet-5-5' }}
         run: |
           set +e -uo pipefail  # record the scanner exit code instead of stopping (bash -e is the default)
-          ARGS=(scan "$RUNNER_TEMP/scan" --format sarif --output "$RUNNER_TEMP/skillspector.sarif")
+          ARGS=(scan "$RUNNER_TEMP/scan" --no-llm --format sarif --output "$RUNNER_TEMP/skillspector.sarif")
           if [[ -f .github/skillspector-baseline.yaml ]]; then
             ARGS+=(--baseline .github/skillspector-baseline.yaml)
           fi
-          if [[ "$USE_LLM" == "true" ]]; then
-            # Native Anthropic provider for api.anthropic.com, otherwise any OpenAI-compatible URL.
-            if [[ "$SCAN_LLM_BASE_URL" =~ ^https://api\.anthropic\.com(/|$) ]]; then
-              export SKILLSPECTOR_PROVIDER=anthropic ANTHROPIC_API_KEY="$SCAN_LLM_API_KEY"
-            else
-              export SKILLSPECTOR_PROVIDER=openai_compatible
-              export SKILLSPECTOR_COMPAT_API_KEY="$SCAN_LLM_API_KEY" SKILLSPECTOR_COMPAT_BASE_URL="$SCAN_LLM_BASE_URL"
-            fi
-            export SKILLSPECTOR_MODEL="$SCAN_LLM_MODEL"
-          else
-            ARGS+=(--no-llm)
-          fi
-          unset SCAN_LLM_API_KEY
           .scanners/skillspector/.venv/bin/skillspector "${ARGS[@]}"
           CODE=$?
           echo "SkillSpector exit code: $CODE (0 = score <= 50, 1 = score > 50, 2 = error)"
@@ -269,12 +238,13 @@ jobs:
         env:
           FAIL_ON: ${{ inputs.fail_on || 'suspicious' }}
           EXIT_CODE: ${{ steps.scan.outputs.exit_code || '2' }}
-          MODE: ${{ steps.mode.outputs.label }}
+          MODE: static
         run: |
           python3 .github/scripts/scan-report.py --tool skillspector \
             --sarif "$RUNNER_TEMP/skillspector.sarif" --fail-on "$FAIL_ON" --exit-code "$EXIT_CODE" --mode "$MODE"
 
-  # LLM-driven; never runs on pull requests. The only job besides SkillSpector that sees the key.
+  # Opt-in LLM scan: never on pull requests; skipped with a notice unless SCAN_LLM_API_KEY is set.
+  # The only job that sees the key.
   aig:
     name: A.I.G skill-scan (LLM)
     needs: build

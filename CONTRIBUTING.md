@@ -160,21 +160,21 @@ the package exactly as published (`npm pack`, unpacked as `plugin/`), before you
 gh workflow run security-scan.yml -f ref=main -f fail_on=suspicious   # or a tag/SHA; fail_on: suspicious|malicious|none
 ```
 
-- **NVIDIA SkillSpector** (pinned commit): static patterns (MCP least-privilege, tool poisoning, taint,
-  YARA) plus its LLM stage. Fails on an active HIGH/CRITICAL finding (`malicious`: CRITICAL only).
-  Accept reviewed false positives in `.github/skillspector-baseline.yaml`, with a reason.
-- **Tencent A.I.G skill-scan** (pinned PyPI version): LLM audit with a `normal|suspicious|malicious`
-  verdict. LLM only, so it is skipped (with a notice) when no key is set.
+- **NVIDIA SkillSpector** (pinned commit, static only): patterns for MCP least-privilege, tool
+  poisoning, prompt leakage, memory poisoning, taint, YARA and supply chain. Fails on an active
+  HIGH/CRITICAL finding (`malicious`: CRITICAL only). Accept reviewed false positives in
+  `.github/skillspector-baseline.yaml`, with a reason.
 - **OpenClaw plugin-inspector**: offline compatibility checks. Report only.
+- **Tencent A.I.G skill-scan** (pinned PyPI version, opt-in): an LLM audit with a
+  `normal|suspicious|malicious` verdict, the scanner that flagged `plugin/dist/config.js` on ClawHub.
+  Skipped with a notice unless the repository secret `SCAN_LLM_API_KEY` is set (never on pull
+  requests). Optional variables: `SCAN_LLM_BASE_URL` (default `https://api.anthropic.com/v1/`) and
+  `SCAN_LLM_MODEL` (default `claude-sonnet-5-5`). LLM verdicts are nondeterministic.
 
 Results go to the job summary, run artifacts and code scanning (one category per tool). Pull requests
-run the static scanners only and never see the key. ClawHub's own "ClawScan" LLM verdict isn't open
-source and isn't reproduced. The LLM scanners are nondeterministic: a clean run lowers the chance of a
-ClawHub flag but doesn't rule it out. To enable them, set the repository secret `SCAN_LLM_API_KEY` (an
-Anthropic API key by default) and optionally the variables `SCAN_LLM_BASE_URL` (default
-`https://api.anthropic.com/v1/`, any OpenAI-compatible URL works, e.g. `https://openrouter.ai/api/v1`)
-and `SCAN_LLM_MODEL` (default `claude-sonnet-5-5`; `anthropic/claude-sonnet-5-5` on OpenRouter). It is
-also a reusable workflow (`workflow_call`, same inputs) for gating the publish workflows.
+run the same static scans. A clean run lowers the chance of a ClawHub flag but doesn't rule it out:
+ClawHub also runs A.I.G and its own closed "ClawScan" LLM review. The workflow is also reusable
+(`workflow_call`, same inputs) for gating the publish workflows.
 
 ### Dist-tags
 
