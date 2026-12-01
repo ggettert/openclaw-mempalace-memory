@@ -15,8 +15,9 @@ stable release moves it.
 ## [2.0.0-beta.3] - 2026-12-01
 
 Security fix: overlapping agent room names no longer let one agent recall or delete another
-agent's memories. Notes saved before this release in topic rooms must be re-saved. Published under
-the `beta` dist-tag on npm and ClawHub.
+agent's memories. With `shareArchiveAcrossAgents: false` (the default), notes saved before this
+release in topic rooms must be re-saved to be recalled. Published under the `beta` dist-tag on npm
+and ClawHub.
 
 ### Security
 
@@ -34,7 +35,8 @@ the `beta` dist-tag on npm and ClawHub.
 - `memory_store` notes start with a header naming the agent (`agent=<id> source=note`), and a
   topic that overlaps another agent's room is refused (`room-collision`).
 - Headerless notes from earlier versions in topic rooms (`<notes room>-*`) or overlapping rooms are
-  no longer recalled or deletable through the plugin; see
+  no longer deletable through the plugin, and with `shareArchiveAcrossAgents: false` no longer
+  recalled either (with `true`, every agent recalls them as before); see
   [Agent isolation](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#agent-isolation).
 
 ## [2.0.0-beta.2] - 2026-12-01
