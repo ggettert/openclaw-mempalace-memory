@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
 
 export type SecretRefInput = { source: "env" | "file" | "exec" | "store"; provider: string; id: string };
@@ -12,7 +13,7 @@ export type ConversationRule = {
   match: string;
   recall: boolean;
   capture: boolean;
-  /** Narrower recall scope for this conversation; defaults to the global scope. */
+  /** Wings besides its own archive room this conversation may recall; unset means none (never the global list). */
   recallWings?: string[];
   archiveRoom?: string;
   /** Compiled `match`. */
@@ -289,14 +290,23 @@ export function isOwnerRoom(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom"
 }
 
 /**
- * Room for turns captured in a shared conversation: the rule's archiveRoom, else `<owner room>-shared`.
+ * Room for turns captured in a shared conversation: the rule's archiveRoom, else
+ * `<owner room>-<hash8 of the lowercased match>-shared`, one room per rule. Without a rule:
+ * `<owner room>-shared` (the old shared default, still in the owner's shared scope only).
  * A rule room that is an owner room gets `-shared` too; the base is cut, never the suffix (joinRoom).
  * Meant never to be an owner room, so shared-chat text can't pass as the owner's own notes or turns.
- * Cutting a long base can still land on a configured room in rare cases; the capture path checks
- * isOwnerRoom and skips (`room-collision`) rather than write there.
+ * Cutting a long base, or an archiveRoom naming another agent's room, can still land on a private
+ * room: capture then skips (`room-collision`) and recall leaves the room out (reservedRoom).
  */
-export function sharedRoom(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">, agentId: string, rule?: Pick<ConversationRule, "archiveRoom">): string {
-  const room = rule?.archiveRoom ? safeRoom(rule.archiveRoom) : joinRoom(ownerRoom(cfg, agentId), SHARED_SUFFIX);
+export function sharedRoom(
+  cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">,
+  agentId: string,
+  rule?: Pick<ConversationRule, "archiveRoom" | "match">,
+): string {
+  const hash = (match: string) => createHash("sha256").update(match.toLowerCase()).digest("hex").slice(0, 8);
+  const room = rule?.archiveRoom
+    ? safeRoom(rule.archiveRoom)
+    : joinRoom(ownerRoom(cfg, agentId), rule ? `-${hash(rule.match)}${SHARED_SUFFIX}` : SHARED_SUFFIX);
   return isOwnerRoom(cfg, agentId, room) || isNotesTopic(allNotesRooms(cfg, agentId), room) ? joinRoom(room, SHARED_SUFFIX) : room;
 }
 
@@ -316,10 +326,21 @@ function legacySharedRoom(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">,
  */
 export function isSharedRoom(cfg: Pick<PalaceConfig, "conversations" | "agentRooms" | "archiveRoom">, agentId: string, room: string): boolean {
   const r = room.toLowerCase();
-  if (r === sharedRoom(cfg, agentId) || cfg.conversations.some((rule) => rule.archiveRoom && sharedRoom(cfg, agentId, rule) === r)) {
+  if (r === sharedRoom(cfg, agentId) || cfg.conversations.some((rule) => sharedRoom(cfg, agentId, rule) === r)) {
     return true;
   }
   return r.endsWith(SHARED_SUFFIX) && !ownerRooms(cfg, agentId).has(r) && !isNotesTopic(allNotesRooms(cfg, agentId), r);
+}
+
+/**
+ * True for a room a shared conversation must never read or write: an owner, notes, notes-topic or
+ * automation room of any of `agentIds` (every agent the Gateway config lists, not only agentRooms ones).
+ */
+export function reservedRoom(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">, agentIds: Iterable<string>, room: string): boolean {
+  const r = room.toLowerCase();
+  return [...agentIds].some(
+    (id) => isOwnerRoom(cfg, id, r) || isNotesTopic(allNotesRooms(cfg, id), r) || automationRooms(cfg, id).includes(r),
+  );
 }
 
 /**

@@ -1,4 +1,4 @@
-import { resolveAgentConfig } from "openclaw/plugin-sdk/agent-scope-runtime";
+import { listAgentIds, resolveAgentConfig } from "openclaw/plugin-sdk/agent-scope-runtime";
 import {
   definePluginEntry,
   type AnyAgentTool,
@@ -22,11 +22,11 @@ import {
   canon,
   forgetRoomKind,
   forgetScope,
-  isOwnerRoom,
   isSecretRef,
   notesRoom,
   ownerRoom,
   parseConfig,
+  reservedRoom,
   roomNameWarnings,
   sharedRoom,
   validApiKey,
@@ -43,8 +43,10 @@ import {
   FORGET_CANDIDATES,
   addDrawer,
   agentScope,
+  conversationScope,
   deleteDrawer,
   getDrawer,
+  hitInScope,
   searchCandidates,
   searchPalace,
   selectHits,
@@ -204,15 +206,14 @@ function memoryAccess(ctx: AudienceContext, agentId: string, cfg: LiveConfig, { 
 }
 
 /**
- * Recall scope for this turn and agent: a conversation rule may narrow the wings. Owner-private turns
- * don't see shared-conversation captures unless recallSharedInPrivate; a shared conversation whose
- * rule grants recall keeps seeing them.
+ * Recall scope for this turn and agent. A shared conversation gets only its rule's room and the rule's
+ * own recallWings (conversationScope). Owner-private turns don't see shared-conversation captures
+ * unless recallSharedInPrivate.
  */
-const recallScope = (cfg: PalaceConfig, agentId: string, access: Access) =>
-  agentScope(cfg, agentId, {
-    hideShared: access.audience === "owner-private" && !cfg.recallSharedInPrivate,
-    recallWings: access.rule?.recallWings ?? cfg.recallWings,
-  });
+const recallScope = (cfg: PalaceConfig, agentId: string, access: Access, reserved: (room: string) => boolean) =>
+  access.rule
+    ? conversationScope(cfg, agentId, access.rule, reserved)
+    : agentScope(cfg, agentId, { hideShared: access.audience === "owner-private" && !cfg.recallSharedInPrivate });
 
 /**
  * Marks hits that came from a shared conversation; drops this session's own archived turns. MemPalace
@@ -371,6 +372,25 @@ function registerPlugin(api: OpenClawPluginApi): void {
   };
   const writtenIn = (sessionKey?: string) => (sessionKey ? new Set(writtenBySession.get(sessionKey)) : undefined);
 
+  // Rooms no conversation reads or writes: private rooms of every agent the Gateway lists (reservedRoom).
+  const reserved = (c: PalaceConfig, agentId: string) => {
+    const ids = new Set([agentId, ...listAgentIds(runtimeConfig() ?? ({} as OpenClawConfig)), ...(c.agentRooms?.keys() ?? [])]);
+    return (room: string) => reservedRoom(c, ids, room);
+  };
+  const scopeFor = (c: PalaceConfig, agentId: string, access: Access) => recallScope(c, agentId, access, reserved(c, agentId));
+  /**
+   * A conversation's hits re-checked against the live config, which may have changed while the palace
+   * answered: undefined when another rule (or none) now matches, else the hits the live rule allows.
+   * Any drop counts as `scope-changed`.
+   */
+  const recheck = (live: PalaceConfig, agentId: string, before: Access, after: Access, hits: RecallHit[]) => {
+    if (!before.rule) return hits;
+    const scope = after.rule?.match === before.rule.match ? scopeFor(live, agentId, after) : undefined;
+    const kept = scope && hits.filter((hit) => hitInScope(scope, hit));
+    if (!kept || kept.length < hits.length) diag.skip("recall", agentId, "scope-changed");
+    return kept;
+  };
+
   const resolveEnabledAgentId = (raw: string | undefined, config = runtimeConfig()): string | undefined => {
     if (!raw?.trim()) return undefined;
     const agentId = normalizeAgentId(raw);
@@ -473,15 +493,20 @@ function registerPlugin(api: OpenClawPluginApi): void {
       const access = stillAllowed(ctx, agentId, "recall");
       if (!access) return unavailable("not-allowed");
       const current = currentConfig();
-      const scope = recallScope(current, agentId, access);
+      const scope = scopeFor(current, agentId, access);
       const query = typeof params.query === "string" ? params.query : "";
       const limit = Math.min(10, Math.max(1, Math.floor(Number(params.limit) || 5)));
       const wing = typeof params.wing === "string" && params.wing.trim() ? params.wing.trim() : undefined;
       if (wing && (!NAME.test(wing) || !wingAllowed(scope, wing))) return unavailable("wing-out-of-scope");
       if (cooldown(agentId)) return unavailable("back-off");
       try {
-        const hits = prepareHits(current, agentId, await searchPalace(getClient(), scope, query, limit, current.recallTimeoutMs, wing));
+        const found = await searchPalace(getClient(), scope, query, limit, current.recallTimeoutMs, wing);
         diag.palaceOk();
+        const after = stillAllowed(ctx, agentId, "recall");
+        if (!after) return unavailable("not-allowed");
+        const inScope = recheck(currentConfig(), agentId, access, after, found);
+        if (!inScope) return unavailable("scope-changed");
+        const hits = prepareHits(current, agentId, inScope);
         if (hits.length === 0) return textResult("No relevant memories found.", { count: 0 });
         return textResult(formatRecallContext(hits, 1500, undefined, { ids: true }), {
           count: hits.length,
@@ -761,13 +786,16 @@ function registerPlugin(api: OpenClawPluginApi): void {
       try {
         // Over-fetch slightly: this session's own archived turns are already in context.
         const stats: SearchStats = {};
-        const scope = recallScope(current, agentId, access);
+        const scope = scopeFor(current, agentId, access);
         const found = await searchPalace(getClient(), scope, query, current.recallLimit + 3, current.recallTimeoutMs, undefined, stats);
-        const hits = prepareHits(current, agentId, found, ctx.sessionKey, writtenIn(ctx.sessionKey)).slice(0, current.recallLimit);
         diag.palaceOk();
         authority.assertActive();
-        const after = memoryAccess(ctx, agentId, currentConfig());
+        const live = currentConfig();
+        const after = memoryAccess(ctx, agentId, live);
         if (!after.recall) return diag.skip("recall", agentId, audienceReason(after.audience));
+        const inScope = recheck(live, agentId, access, after, found);
+        if (!inScope) return undefined;
+        const hits = prepareHits(current, agentId, inScope, ctx.sessionKey, writtenIn(ctx.sessionKey)).slice(0, current.recallLimit);
         diag.recalled(agentId, hits.map((hit) => hit.distance), stats.closestDropped);
         if (hits.length === 0) return undefined;
         log("debug", `auto-recall injecting ${hits.length} memories for agent ${agentId}`);
@@ -807,10 +835,10 @@ function registerPlugin(api: OpenClawPluginApi): void {
           : shared
             ? sharedRoom(now, agentId, access.rule)
             : ownerRoom(now, agentId);
-        // Fail closed: shared-chat text never goes to an owner or notes room, even if cutting a long
-        // name made the shared room land on one (see sharedRoom); automation output never goes to an
-        // owner, notes or shared room (see automationRoomCollides).
-        if (shared && isOwnerRoom(now, agentId, room)) return diag.skip("capture", agentId, "room-collision");
+        // Fail closed: shared-chat text never goes to any listed agent's owner, notes or automation
+        // room (reservedRoom), even if cutting a long name made the shared room land on one (see
+        // sharedRoom); automation output never goes to an owner, notes or shared room (see automationRoomCollides).
+        if (shared && reserved(now, agentId)(room)) return diag.skip("capture", agentId, "room-collision");
         if (automation && automationRoomCollides(now, agentId, room)) return diag.skip("capture", agentId, "room-collision");
         const result = await addDrawer(getClient(), { wing: now.archiveWing, room, content }, WRITE_TIMEOUT_MS);
         diag.palaceOk();

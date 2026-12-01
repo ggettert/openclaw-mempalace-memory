@@ -48,12 +48,10 @@ On a Gateway with several agents, each agent's archive is private to it by defau
 - its shared rooms: `<owner room>-shared` (the owner room cut so `-shared` fits in 60 characters;
   an owner room over 53 characters also keeps the uncut name it used up to 2.0.0-alpha.4), and the
   `archiveRoom` of every `capture` rule whose
-  pattern can match this agent's sessions (`agent:<id>:…`, `agent:*:…` or `**`). Shared
-  conversations whose rule grants recall see these. The owner's private chats see them only with
-  `recallSharedInPrivate: true`;
+  pattern can match this agent's sessions (`agent:<id>:…`, `agent:*:…` or `**`). The owner's
+  private chats see them only with `recallSharedInPrivate: true`;
 - its automation rooms (`<owner room>-cron`, `-heartbeat`, `-subagents`), which hold only
-  owner-private captures (see [Automation runs](#automation-runs)). They're treated like the owner
-  room: a shared conversation whose rule grants recall sees them too.
+  owner-private captures (see [Automation runs](#automation-runs)).
 
 Other wings (curated people, decisions and project wings) stay searchable for every agent, within
 `recallWings` / `excludeWings`. `memory.get` of a drawer in another agent's archive room returns
@@ -73,6 +71,20 @@ people, and each may read and quote what the others were told.
 
 ## Shared conversations
 
+### What a shared conversation recalls
+
+A conversation whose rule grants `recall` reads only its rule's own room in `archiveWing` (the
+rule's `archiveRoom`, else `<owner room>-<hash of match>-shared`) and the wings in its rule's
+`recallWings` (unset means none; the global `recallWings` never apply, `excludeWings` still does).
+Never the owner's room, notes or automation rooms, or another rule's room, whatever
+`shareArchiveAcrossAgents` says. A rule room that is a private room of any agent the Gateway lists
+is never read or written (`room-collision`). The room is the boundary:
+
+- Rules with the same `archiveRoom` share it, and so do all agents an `agent:*` rule with an
+  `archiveRoom` matches. Leave `archiveRoom` unset for one room per rule and agent.
+- Anything else written into the room (MemPalace MCP tools, `mempalace mine`) is recalled there.
+- Older captures in `<owner room>-shared` are no longer recalled by groups.
+
 ### Shared captures in private chats
 
 Turns captured in a shared conversation are written by whoever is in it. If your private chats
@@ -87,9 +99,6 @@ tools and your trust. So by default (`recallSharedInPrivate: false`), owner-priv
   that header, so chat text can't fake it. Searches over the archive wing fetch extra results, so
   shared hits don't crowd out your own.
 - `memory.get` of a shared capture returns "not found".
-
-A shared conversation whose rule grants `recall` still recalls its own (and the agent's other)
-shared captures.
 
 The trade-off: what was said in a group channel isn't available when you ask about it in your DM.
 With `recallSharedInPrivate: true`, shared captures come back in private recall labeled

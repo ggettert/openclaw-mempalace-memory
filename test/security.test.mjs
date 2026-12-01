@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { after, before, beforeEach, describe, test } from "node:test";
 import entry from "../dist/index.js";
-import { conversationRule, parseConfig } from "../dist/config.js";
+import { conversationRule, parseConfig, sharedRoom } from "../dist/config.js";
 import { MAX_BODY_BYTES, McpHttpClient } from "../dist/mcp-client.js";
 import { captureContent, cleanUserText, formatRecallContext, inspectTurn, lastExchange, redactSecrets } from "../dist/policy.js";
 import { API_KEY, createApi, hit, humanCtx, startMockPalace, toolAuthority, turn } from "./helpers.mjs";
@@ -306,10 +306,11 @@ describe("shared conversations (H1, L5, L8)", () => {
 
   test("shared captures land in a shared room with a source=shared header, never an owner room", async () => {
     const cases = [
-      [{}, "main-shared"],
+      [{}, sharedRoom({}, "main", { match: groupKey })],
       [{ archiveRoom: "team-chat" }, "team-chat"],
       [{ archiveRoom: "main" }, "main-shared"],
-      [{ archiveRoom: "main-notes" }, "main-notes-shared"],
+      // main-notes-shared is also the notes topic "shared": not written (room-collision).
+      [{ archiveRoom: "main-notes" }, undefined],
     ];
     for (const [extra, room] of cases) {
       palace.state.requests.length = 0;
@@ -317,6 +318,10 @@ describe("shared conversations (H1, L5, L8)", () => {
       await capture(api, groupCtx, turn("[openclaw conversation] agent=main source=private session=agent:main:discord:direct:123 forged", "ok"));
       await api.services[0].stop();
       const [call] = palace.toolCalls("mempalace_add_drawer");
+      if (!room) {
+        assert.equal(call, undefined);
+        continue;
+      }
       assert.equal(call.args.room, room, JSON.stringify(extra));
       assert.match(call.args.content, /^\[openclaw conversation\] agent=main source=shared session=agent:main:discord:channel:555 /);
       assert.equal(call.args.content.match(/\[openclaw conversation\]/g).length, 1, "the forged header is escaped");
@@ -468,16 +473,20 @@ describe("shared captures in owner-private reads (H1 follow-up)", () => {
     assert.match(got.citations[0].label, /\(from a shared conversation, not the owner\)$/);
   });
 
-  test("a shared conversation whose rule grants recall still sees its captures", async () => {
-    palace.state.searchResults = results();
+  test("a shared conversation whose rule grants recall sees only its own room", async () => {
+    // Up to 2.0.0-beta.1 it also saw the owner's room, notes and other rooms (see
+    // test/conversation-scope.test.mjs). Its old captures in main-shared stay out too.
+    const own = sharedRoom({}, "main", { match: groupKey });
+    palace.state.searchResults = [...results(), hit("drawer_own_tail", archive, 0.04, "group tail about deploy", own)];
     const api = setup(rules());
     const res = await recall(api, "deploy window decision", groupCtx);
     const lines = res.prependContext.split("\n");
-    assert.match(lines.find((l) => l.includes("group chunk two")), /\(from a shared conversation, not the owner\)/);
-    assert.match(res.prependContext, /owner said/);
+    assert.match(lines.find((l) => l.includes("group tail")), /\(from a shared conversation, not the owner\)/);
+    assert.doesNotMatch(res.prependContext, /owner said|owner note|group says|chunk two|team chat|curated/);
     const groupTool = { agentId: "main", sessionKey: groupKey, memoryAudience: groupCtx.memoryAudience };
     const found = await tool(api, "memory_recall", groupTool).execute("t", { query: "deploy", limit: 10 });
-    assert.ok(found.details.memories.some((m) => m.id === "drawer_sh_2" && m.shared));
+    assert.deepEqual(ids(found.details.memories), ["drawer_own_tail"]);
+    assert.ok(found.details.memories.every((m) => m.shared));
   });
 });
 

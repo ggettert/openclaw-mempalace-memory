@@ -1,4 +1,14 @@
-import { type ArchiveScope, type PalaceConfig, archiveAllowed, archiveScope, canon, safeRoom, wingAllowed } from "./config.js";
+import {
+  type ArchiveScope,
+  type ConversationRule,
+  type PalaceConfig,
+  archiveAllowed,
+  archiveScope,
+  canon,
+  safeRoom,
+  sharedRoom,
+  wingAllowed,
+} from "./config.js";
 import { McpError, type McpHttpClient } from "./mcp-client.js";
 import { type RecallHit, sharedOrigin } from "./policy.js";
 
@@ -46,6 +56,8 @@ export type SearchScope = Pick<PalaceConfig, "recallWings" | "excludeWings" | "m
   archive?: ArchiveScope;
   /** Drops archive-wing hits before the limit applies; archive-wing searches over-fetch to make up for it. */
   exclude?: (hit: RecallHit) => boolean;
+  /** A shared conversation: the archive wing is searched only with its room filter, never wing-wide. */
+  conversation?: boolean;
 };
 
 /**
@@ -55,15 +67,40 @@ export type SearchScope = Pick<PalaceConfig, "recallWings" | "excludeWings" | "m
 export function agentScope(
   cfg: PalaceConfig,
   agentId: string,
-  { hideShared, recallWings = cfg.recallWings }: { hideShared: boolean; recallWings?: string[] },
+  { hideShared }: { hideShared: boolean },
 ): SearchScope {
   return {
     ...cfg,
-    recallWings,
     archive: archiveScope(cfg, agentId, { shared: !hideShared }),
     ...(hideShared ? { exclude: (hit: RecallHit) => sharedOrigin(cfg, agentId, hit) } : {}),
   };
 }
+
+/**
+ * Search scope for a shared conversation: in the archive wing exactly its rule's room (sharedRoom,
+ * unless `reserved`, and only for a capturing rule, while the rule's recallWings are unset or cover
+ * the archive wing); other wings only from the rule's own recallWings, never the global list.
+ * Never derived from archiveScope or agentScope, so shareArchiveAcrossAgents can't widen it.
+ */
+export function conversationScope(
+  cfg: PalaceConfig,
+  agentId: string,
+  rule: ConversationRule,
+  reserved: (room: string) => boolean,
+): SearchScope {
+  const room = sharedRoom(cfg, agentId, rule);
+  const own = rule.capture && !reserved(room) && wingAllowed({ recallWings: rule.recallWings, excludeWings: [] }, cfg.archiveWing);
+  return {
+    ...cfg,
+    recallWings: [...(own ? [cfg.archiveWing] : []), ...(rule.recallWings ?? [])],
+    archive: { wing: cfg.archiveWing, rooms: new Set(own ? [room] : []), notesPrefixes: [] },
+    conversation: true,
+  };
+}
+
+/** The per-hit scope check searchCandidates applies, for re-checking hits against a newer scope. */
+export const hitInScope = (scope: SearchScope, hit: RecallHit) =>
+  wingAllowed(scope, hit.wing) && archiveAllowed(scope.archive, hit.wing, hit.room);
 
 function toHits(payload: any): RecallHit[] {
   const results = Array.isArray(payload?.results) ? payload.results.slice(0, MAX_RESULTS) : [];
@@ -114,8 +151,9 @@ export async function searchCandidates(
   const ownRooms = archive && wingAllowed(scope, archive.wing)
     ? [...archive.rooms].slice(0, MAX_ROOM_FANOUT).map((room) => ({ wing: archive.wing, room, limit }))
     : [];
-  // The archive wing itself: its own rooms server-side, plus an over-fetch for the remaining own rooms.
-  const archiveCalls = () => [{ wing: archive!.wing, limit: wide }, ...ownRooms];
+  // The archive wing itself: its own rooms server-side, plus an over-fetch for the remaining own rooms
+  // (never for a conversation, whose single room is always filtered server-side).
+  const archiveCalls = () => (scope.conversation ? ownRooms : [{ wing: archive!.wing, limit: wide }, ...ownRooms]);
   const exactWings = wing
     ? [wing]
     : scope.recallWings && scope.recallWings.every((w) => !w.endsWith("*")) && scope.recallWings.length <= MAX_WING_FANOUT
@@ -144,7 +182,7 @@ export async function searchCandidates(
   const payloads = await Promise.all(calls.map(run));
   return payloads
     .flat()
-    .filter((hit) => hit.distance <= serverMaxDistance && wingAllowed(scope, hit.wing) && archiveAllowed(archive, hit.wing, hit.room))
+    .filter((hit) => hit.distance <= serverMaxDistance && hitInScope(scope, hit))
     .filter((hit) => !(scope.exclude && inArchiveWing(hit.wing) && scope.exclude(hit)))
     .sort((a, b) => (a.rank ?? a.distance) - (b.rank ?? b.distance));
 }

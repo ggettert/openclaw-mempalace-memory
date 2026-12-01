@@ -12,6 +12,22 @@ stable release moves it.
 
 ## [Unreleased]
 
+### Security
+
+- A shared conversation's auto-recall and `memory_recall` could read the owner's private room,
+  notes, automation rooms and other conversations' rooms: a rule without `recallWings` fell back to
+  the global list, which unset means every wing. A conversation now reads only its rule's own room
+  in the archive wing, plus its rule's own `recallWings`. Hits are re-checked against the live rule.
+- A rule `archiveRoom` that is another agent's owner, notes, notes-topic or automation room (for
+  any agent the Gateway lists) is never written or read (`room-collision`).
+
+### Changed
+
+- Each rule without `archiveRoom` captures to its own `<owner room>-<hash of match>-shared` room.
+  Groups no longer recall older captures in `<owner room>-shared`; the owner's shared scope keeps them.
+- A rule's `recallWings` unset now means no other wings, not the global list. New skip reason
+  `scope-changed`.
+
 ## [2.0.0-beta.1] - 2026-12-01
 
 Docs only; no code changes from 2.0.0-beta.0. Explains how the plugin complements MemPalace's MCP

@@ -72,7 +72,7 @@
     },
     "archiveRoom": {
       "label": "Archive room",
-      "help": "Room for the owner's captured turns; defaults to the agent id. memory_store notes go to <agentId>-notes and shared-conversation captures to <room>-shared or the rule's room.",
+      "help": "Room for the owner's captured turns; defaults to the agent id. memory_store notes go to <agentId>-notes and shared-conversation captures to the rule's archiveRoom or <room>-<hash>-shared.",
       "advanced": true
     },
     "agentRooms": {
@@ -97,12 +97,12 @@
     },
     "recallSharedInPrivate": {
       "label": "Recall shared chats in private chats",
-      "help": "Default off: the owner's private chats (auto-recall, memory_recall, memory.search / memory.get) never see turns captured in shared conversations. Turn on to recall them there, labeled as coming from a shared conversation. Shared conversations whose rule grants recall see them either way.",
+      "help": "Default off: the owner's private chats (auto-recall, memory_recall, memory.search / memory.get) never see turns captured in shared conversations. Turn on to recall them there, labeled as coming from a shared conversation. A shared conversation recalls only its own rule's room either way.",
       "advanced": true
     },
     "conversations": {
       "label": "Shared conversations",
-      "help": "Opt group chats, channels, threads or other senders' DMs into recall and/or capture. Patterns match whole ':' segments: * is one segment, ** any number (agent:*:discord:channel:123:** = the channel and its threads). Default: only the owner's private chats.",
+      "help": "Opt group chats, channels, threads or other senders' DMs into recall and/or capture. Patterns match whole ':' segments: * is one segment, ** any number (agent:*:discord:channel:123:** = the channel and its threads). Default: only the owner's private chats. A conversation recalls only its rule's own room and recallWings.",
       "advanced": true
     }
   },
@@ -301,6 +301,7 @@
             },
             "recallWings": {
               "type": "array",
+              "description": "Wings this conversation may recall besides its own archive room. Unset means none; the global recallWings never apply. Listing the archive wing grants only the rule's own room.",
               "maxItems": 50,
               "items": {
                 "type": "string",
@@ -311,6 +312,7 @@
             },
             "archiveRoom": {
               "type": "string",
+              "description": "Room this conversation captures to and recalls from; defaults to <owner room>-<hash>-shared, one per rule.",
               "minLength": 1,
               "maxLength": 80,
               "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$"

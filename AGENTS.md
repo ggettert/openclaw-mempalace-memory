@@ -52,7 +52,8 @@ over new ones.
 - Errors reaching logs, status or the model carry an error class or a fixed message (`describeError`,
   `errorClass`), never server text, fetch messages or key material. Server detail goes to debug only.
 - Shared-conversation turns never write to an owner or notes room, and `memory_store` is owner-private
-  only. Archive isolation (`shareArchiveAcrossAgents: false`) applies to every read path.
+  only. A conversation recalls only its rule's own room and the rule's own `recallWings`; never
+  derive its scope from `archiveScope`, `agentScope` or the global `recallWings`. Archive isolation (`shareArchiveAcrossAgents: false`) applies to every read path.
 - Redaction and text scanning must stay linear on adversarial input; clip before scanning, and keep
   the timing test in `test/security.test.mjs` passing.
 

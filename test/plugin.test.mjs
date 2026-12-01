@@ -535,13 +535,14 @@ describe("long room names", () => {
   });
 
   test("a shared room that still lands on a configured room is not written (fail closed)", async () => {
-    // main's room is 60 characters; other's room is exactly what cutting it for -shared gives.
+    // main's room is 60 characters; other's room is exactly what cutting it for the rule room gives.
     const ownerName = long(60);
-    const collide = `${ownerName.slice(0, 53)}-shared`;
+    const rule = { match: "agent:*:discord:channel:778", capture: true };
+    const collide = sharedRoom(parseConfig({ ...base, agentRooms: { main: ownerName } }), "main", rule);
     const agentRoomsMap = { main: ownerName, other: collide };
     const cfg = parseConfig({ ...base, agentRooms: agentRoomsMap });
-    assert.equal(sharedRoom(cfg, "main"), collide);
-    assert.equal(isOwnerRoom(cfg, "main", sharedRoom(cfg, "main")), true);
+    assert.equal(sharedRoom(cfg, "main", rule), collide);
+    assert.equal(isOwnerRoom(cfg, "main", sharedRoom(cfg, "main", rule)), true);
 
     const groupKey = "agent:main:discord:channel:778";
     const groupCtx = {
@@ -550,7 +551,7 @@ describe("long room names", () => {
       sessionKey: groupKey,
       memoryAudience: { kind: "conversation", agentId: "main", sessionKey: groupKey, sessionId: "g8" },
     };
-    const api = setup({ agentRooms: agentRoomsMap, conversations: [{ match: "agent:*:discord:channel:778", capture: true }] });
+    const api = setup({ agentRooms: agentRoomsMap, conversations: [rule] });
     await capture(api);
     await capture(api, groupCtx);
     await api.services[0].stop();
@@ -760,7 +761,8 @@ describe("audience", () => {
   test("recall-only rule does not capture; unmatched conversations get nothing", async () => {
     const slackKey = "agent:main:slack:channel:c42";
     const slackCtx = { ...groupCtx, sessionKey: slackKey, memoryAudience: { kind: "conversation", agentId: "main", sessionKey: slackKey, sessionId: "g2" } };
-    const api = setup({ conversations: [{ match: "agent:*:slack:channel:*", recall: true }] });
+    // Without recallWings (and capturing nothing) it would recall nothing at all.
+    const api = setup({ conversations: [{ match: "agent:*:slack:channel:*", recall: true, recallWings: ["decisions"] }] });
     assert.ok((await recall(api, "deploy window decision", slackCtx))?.prependContext);
     assert.equal(await recall(api, "deploy window decision", groupCtx), undefined);
     assert.ok(tool(api, "memory_recall", { agentId: "main", sessionKey: slackKey, memoryAudience: slackCtx.memoryAudience }));
