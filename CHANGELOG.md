@@ -12,6 +12,13 @@ stable release moves it.
 
 ## [Unreleased]
 
+### Changed
+
+- Skill and privacy docs: the `mempalace_*` MCP tools aren't covered by the plugin's scoping, so in
+  shared chats agents must filter what they post themselves. Private details stay out of shared
+  conversations even when the owner asks there; agents offer a private answer instead. New known
+  limitation with hard-limit options (deny `bundle-mcp` in group channels, or a scoped palace key).
+
 ### Added
 
 - `captureAutomation: { cron, heartbeat, subagents }` (all `false` by default) archives the reply
