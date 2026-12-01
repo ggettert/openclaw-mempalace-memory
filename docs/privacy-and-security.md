@@ -74,7 +74,9 @@ agents (`room collision: …`); give one of each pair an `agentRooms` entry.
 
 Headers aren't signed: any palace writer can forge one, and the raw `mempalace_*` MCP tools bypass
 these checks. To keep a headerless note the plugin now skips, re-save it with `memory_store`, or
-use the `mempalace_*` tools to move it and delete the old drawer.
+use the `mempalace_*` tools to move it and delete the old drawer. With `shareArchiveAcrossAgents:
+true` recall skips none of this (every agent sees every archive room), so old notes stay recalled;
+only `memory_forget` still needs the header.
 
 **Cost.** Each recall (auto-recall, `memory_recall`, `memory.search`) runs up to **2 extra
 room-filtered searches** next to the normal one. They run in parallel, so the added wait is small
