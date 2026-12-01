@@ -23,6 +23,18 @@ export const PROBE_MARGIN = 0.2;
  */
 const PROBE_EXTRA = 8;
 
+/**
+ * memory_forget by query, as in memory-lancedb: candidates are hits with similarity >= 0.7, and the
+ * only one is deleted when its similarity is > 0.9. MemPalace reports cosine distance
+ * (similarity = 1 - distance), so: candidates within distance 0.3, auto-delete within 0.1.
+ * Fixed on purpose: the near-duplicate end of cosine distance doesn't vary by palace the way
+ * recall's noise floor (maxDistance) does, and a deletion threshold shouldn't drift with recall tuning.
+ */
+export const FORGET_CANDIDATE_MAX_DISTANCE = 0.3;
+export const FORGET_AUTO_DELETE_MAX_DISTANCE = 0.1;
+/** Candidates memory_forget lists for a query. */
+export const FORGET_CANDIDATES = 5;
+
 /** Content-free facts about one search, for distance telemetry. */
 export type SearchStats = {
   /** Distance of the closest in-scope hit beyond maxDistance (within the probe margin), if any. */
@@ -174,18 +186,56 @@ export async function searchPalace(
   return hits;
 }
 
-export async function getDrawer(client: McpHttpClient, id: string, timeoutMs: number) {
+/** A MemPalace drawer id as the plugin accepts it from callers (Gateway memory.get, memory_forget). */
+export const DRAWER_ID = /^drawer_[A-Za-z0-9 _.-]{1,293}$/;
+/** Physical chunk ids: `<logical drawer id>_chunk_<6 digits>` (MemPalace tool_add_drawer). */
+const CHUNK_SUFFIX = /_chunk_\d{6}$/;
+
+export type Drawer = {
+  id: string;
+  wing: string;
+  room: string;
+  content: string;
+  /**
+   * Logical drawer this row is one chunk of, when `id` is a physical chunk id: from the chunk's
+   * `parent_drawer_id` / `parent_entry_id` metadata, else from the `_chunk_NNNNNN` id suffix.
+   */
+  parentId?: string;
+};
+
+export async function getDrawer(client: McpHttpClient, id: string, timeoutMs: number): Promise<Drawer | undefined> {
   try {
     const payload = await client.callTool("mempalace_get_drawer", { drawer_id: id }, timeoutMs);
     if (typeof payload?.content !== "string") return undefined;
+    const meta = payload.metadata && typeof payload.metadata === "object" ? payload.metadata : {};
+    const parent = [meta.parent_drawer_id, meta.parent_entry_id].find((value) => typeof value === "string" && value && value !== id);
+    const parentId = parent ?? (CHUNK_SUFFIX.test(id) ? id.replace(CHUNK_SUFFIX, "") : undefined);
     return {
       id,
       wing: String(payload.wing ?? "").slice(0, 200),
       room: String(payload.room ?? "").slice(0, 200),
       content: (payload.content as string).slice(0, 200_000),
+      // A chunked logical drawer reports its chunk ids; it is not itself a chunk.
+      ...(parentId && DRAWER_ID.test(parentId) && !Array.isArray(payload.chunk_ids) ? { parentId } : {}),
     };
   } catch (error) {
     if (error instanceof McpError && error.kind === "tool" && /not found/i.test(error.detail ?? "")) return undefined;
+    throw error;
+  }
+}
+
+/**
+ * Deletes a drawer. Given a logical id, MemPalace (3.9 and later) removes the whole chunk group;
+ * given a physical chunk id it removes only that row, so callers resolve chunks to their parent
+ * first (getDrawer `parentId`). False when the drawer was already gone.
+ */
+export async function deleteDrawer(client: McpHttpClient, id: string, timeoutMs: number): Promise<{ deleted: boolean; chunks?: number }> {
+  try {
+    const payload = await client.callTool("mempalace_delete_drawer", { drawer_id: id }, timeoutMs);
+    if (payload?.success !== true) throw new McpError("mempalace_delete_drawer did not confirm the delete", "protocol");
+    return { deleted: true, ...(Number.isInteger(payload.chunks_deleted) ? { chunks: payload.chunks_deleted as number } : {}) };
+  } catch (error) {
+    if (error instanceof McpError && error.kind === "tool" && /not found/i.test(error.detail ?? "")) return { deleted: false };
     throw error;
   }
 }

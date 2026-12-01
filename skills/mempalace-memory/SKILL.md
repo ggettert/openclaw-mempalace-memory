@@ -1,6 +1,6 @@
 ---
 name: mempalace-memory
-description: Use long-term MemPalace memory well. Covers memory_recall (and memory_search when your setup has it), what auto-recall already adds, when to call memory_store, and memory privacy in shared chats.
+description: Use long-term MemPalace memory well. Covers memory_recall (and memory_search when your setup has it), what auto-recall already adds, when to call memory_store and memory_forget, and memory privacy in shared chats.
 homepage: https://github.com/ggettert/openclaw-mempalace-memory
 ---
 
@@ -25,6 +25,7 @@ aren't in your tool list, use `memory_recall` and don't call them.
 | Earlier conversations, people, decisions, preferences, anything from before this session | `memory_recall` |
 | Your own notes files in the workspace, if your setup has `memory_search` | `memory_search` (then `memory_get`) |
 | Save a durable fact or decision to the palace | `memory_store` |
+| Delete a wrong or unwanted memory of your own, when the owner asks | `memory_forget` |
 
 **Auto-recall** already runs before each human turn. It adds up to a few relevant memories in a
 `<mempalace-recall-…>` block. Read that first. Call `memory_recall` yourself only when the block is
@@ -42,6 +43,7 @@ Parameters: `query` (required), `limit` (1-10, default 5), `wing` (optional, sea
 - Use `wing` only when you know the right one. Some wings are outside the configured scope, and a
   search there returns "unavailable".
 - Results can be stale or wrong. Prefer newer results and check them against what the user says now.
+- Each result shows its drawer id as `(id drawer_…)`; `memory_forget` takes that id.
 
 ## memory_store
 
@@ -66,6 +68,14 @@ words rather than a summary, and add who said it and an absolute date. For examp
 
 Storing identical text again returns "Already stored." and does not create a duplicate. To correct a
 fact, store a new dated drawer that says what changed.
+
+## memory_forget
+
+Parameters: `memoryId` (a drawer id from `memory_recall`) or `query`, not both. Owner's private chats
+only. It deletes only your own notes and your own captured turns; anything else is refused. A
+`query` deletes a single near-exact match, otherwise it lists candidate ids and deletes nothing.
+Deleting is permanent: use it when the owner asks you to forget something, and if you aren't sure
+which memory they mean, show the candidates and ask before deleting by id.
 
 ## If the official MemPalace skill is also available
 

@@ -9,6 +9,7 @@ Who gets memory, what is stored, and where the limits are.
 - [How turns are checked](#how-turns-are-checked)
 - [Delegated turns (beta)](#delegated-turns-beta)
 - [Automation runs](#automation-runs)
+- [Deleting memories](#deleting-memories)
 - [Known limitations](#known-limitations)
 - [Reporting a vulnerability](#reporting-a-vulnerability)
 
@@ -20,13 +21,16 @@ it from ids. There is one opt-in exception, for delegated turns: see
 
 | Turn | What it gets |
 | --- | --- |
-| **Owner-private**: the agent owner's own DMs with the agent, Control UI chats, `openclaw agent exec` | Recall, capture and both tools. Recall leaves out turns captured in shared conversations unless `recallSharedInPrivate` is on. |
-| **Shared conversation**: group chats, channels, threads, and DMs from anyone other than the owner | Nothing, unless a `conversations` rule opts it in. Never `memory_store`. |
+| **Owner-private**: the agent owner's own DMs with the agent, Control UI chats, `openclaw agent exec` | Recall, capture and the memory tools (`memory_recall`, `memory_store`, `memory_forget`). Recall leaves out turns captured in shared conversations unless `recallSharedInPrivate` is on. |
+| **Shared conversation**: group chats, channels, threads, and DMs from anyone other than the owner | Nothing, unless a `conversations` rule opts it in. Never `memory_store` or `memory_forget`. |
 | Subagents, cron and scheduled jobs, ACP sessions, heartbeats, incognito sessions, input injected by the system or another session | Never captured as a conversation. With [`captureAutomation`](#automation-runs), the reply of a cron, heartbeat or subagent run whose own audience is owner-private is archived in an automation room. Incognito sessions are never recalled into or captured. |
 | Turns with no audience (for example, missing or stale session lineage) | Nothing. |
 
 - `memory_store` is offered **only** in owner-private turns. A `conversations` rule can let a
   shared chat be archived (`capture`) or read memory (`recall`), but never lets it save notes.
+- `memory_forget` is offered only in owner-private turns of a chat session: never in subagent,
+  cron, ACP or heartbeat sessions, even when their audience is owner-private, and never where a
+  rule opts a shared chat in. See [Deleting memories](#deleting-memories).
 - Gateway `memory.search` / `memory.get` (used by Active Memory and the Control UI) follow the same
   rule as OpenClaw's `memory-lancedb`: operators, and owner-private sessions of the same agent.
   `conversations` rules don't widen them.
@@ -322,6 +326,37 @@ same session is archived on its own if it has a reply.
 **Recall.** Automation rooms count as the agent's owner rooms: the owner's recall sees them, other
 agents don't (with `shareArchiveAcrossAgents` off), and they stay visible after a kind is turned
 off. Auto-recall into automation runs is unchanged.
+
+## Deleting memories
+
+`memory_forget` lets the agent delete its own memories, like `memory_forget` in OpenClaw's
+`memory-lancedb`. It takes a `memoryId` (the drawer id `memory_recall` shows as `(id drawer_…)`)
+or a `query`, never both.
+
+- **Who.** Owner-private turns of a chat session only (see [Who gets memory](#who-gets-memory)).
+  The tool re-checks the audience before it deletes.
+- **What.** Only drawers in `archiveWing` that are the agent's own: its notes room and topics
+  (current and legacy `<agentId>-notes*`), and its owner and automation rooms. A drawer in an owner
+  or automation room must carry the plugin's capture header naming this agent and an owner-private
+  turn (`agent=<id> source=private`), so agents that share `archiveRoom` can't delete each other's
+  turns, and a hand-filed drawer there isn't deletable. A notes room that another `agentRooms`
+  agent's owner or notes room overlaps isn't deletable either. Shared rooms, other agents' rooms
+  and every other wing are refused with a fixed message, whatever `shareArchiveAcrossAgents` says.
+- **Checked on the drawer itself.** Before deleting, the plugin fetches the drawer
+  (`mempalace_get_drawer`) and checks its wing, room and header. A chunk id is resolved to its
+  drawer first, and the whole drawer goes: MemPalace's `mempalace_delete_drawer` on a drawer id
+  removes all of its chunks (3.9 and later).
+- **By query.** The plugin searches only the rooms above. Hits within cosine distance 0.3
+  (similarity 0.7 or more) are candidates. If there's exactly one and it's within 0.1 (similarity
+  above 0.9), it's deleted; otherwise up to 5 candidates are listed (id, room, a short preview) and
+  nothing is deleted. These are `memory-lancedb`'s thresholds, fixed on purpose: near-duplicates sit
+  at about the same distance in every palace, unlike recall's `maxDistance`, and a deletion
+  threshold shouldn't move when you tune recall. There's no separate confirmation step; the agent
+  confirms with the owner when unsure (the bundled skill says so).
+- **Not an erasure guarantee.** MemPalace logs each delete with a short preview of the drawer in its
+  write-ahead log, and backups of the palace keep their copy. Use MemPalace's own tools for those.
+- **Logged and counted without content.** `/mempalace_status` counts deletions, candidate lists,
+  refusals and ids not found per agent. Logs never carry the text, and errors only their class.
 
 ## Known limitations
 

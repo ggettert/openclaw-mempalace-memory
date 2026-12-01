@@ -51,7 +51,7 @@ if (check) {
   const api = pluginApi({ url, apiKey, authScheme });
   const missing = [
     ...["before_prompt_build", "agent_end", "llm_input"].filter((h) => !api.hooks.has(h)).map((h) => `hook ${h}`),
-    ...["memory_recall", "memory_store"].filter((t) => !api.tools.get(t)?.({ ...owner, sessionKey: "agent:main:main" })).map((t) => `tool ${t}`),
+    ...["memory_recall", "memory_store", "memory_forget"].filter((t) => !api.tools.get(t)?.({ ...owner, sessionKey: "agent:main:main" })).map((t) => `tool ${t}`),
     ...(api.commands.has("mempalace_status") ? [] : ["command mempalace_status"]),
     ...(api.capabilities[0]?.providerRuntime ? [] : ["memory capability"]),
     ...(api.services.length === 1 ? [] : ["service"]),

@@ -3,7 +3,7 @@ import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
 import { type PalaceConfig, archiveAllowed, archiveScope, wingAllowed } from "./config.js";
 import { errorClass } from "./diagnostics.js";
 import type { McpHttpClient } from "./mcp-client.js";
-import { agentScope, getDrawer, searchPalace } from "./palace.js";
+import { DRAWER_ID, agentScope, getDrawer, searchPalace } from "./palace.js";
 import { neutralize, sharedOrigin } from "./policy.js";
 
 type ProviderRuntime = NonNullable<MemoryPluginCapability["providerRuntime"]>;
@@ -106,7 +106,7 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
         async get(request) {
           assertRead();
           const { id, revision } = request.reference;
-          if (revision !== undefined || !/^drawer_[A-Za-z0-9 _.-]+$/.test(id)) return { status: "not_found" };
+          if (revision !== undefined || !DRAWER_ID.test(id)) return { status: "not_found" };
           const cfg = deps.config();
           let drawer;
           try {

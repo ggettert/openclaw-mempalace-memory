@@ -121,9 +121,9 @@ In `~/.openclaw/openclaw.json` (JSON5):
 ```
 
 - The change applies on save. Restart the Gateway only if you turned config reload off.
-- If your tool policy uses a strict profile or allow list, allow `memory_recall` and
-  `memory_store` (for example with `tools.alsoAllow`). Auto-recall runs only when the turn's tool
-  policy allows `memory_recall`.
+- If your tool policy uses a strict profile or allow list, allow `memory_recall`,
+  `memory_store` and `memory_forget` (for example with `tools.alsoAllow`). Auto-recall runs only
+  when the turn's tool policy allows `memory_recall`.
 
 Every option is in the
 [configuration reference](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/configuration.md).
@@ -155,7 +155,8 @@ More in [Troubleshooting](https://github.com/ggettert/openclaw-mempalace-memory/
   memories (3 by default) to the prompt, marked as untrusted reference data.
 - **Auto-capture.** After each successful turn you sent, it saves your message and the reply, with
   secrets redacted, to the wing `openclaw_conversations`, in a room named after the agent.
-- **Tools.** Agents get `memory_recall` and `memory_store`. Gateway `memory.search`, `memory.get`,
+- **Tools.** Agents get `memory_recall`, `memory_store` and `memory_forget` (deletes only the
+  agent's own notes and captured turns). Gateway `memory.search`, `memory.get`,
   `memory.status` and Active Memory work too.
 - **Owner-only by default.** Memory works in the agent owner's private chats. Groups, channels,
   threads and other people's DMs get nothing unless you opt them in. Each agent recalls only its own
@@ -183,7 +184,7 @@ MemPalace has its own OpenClaw skill, `mempalace`
 [guide](https://mempalaceofficial.com/guide/openclaw.html)). The two work together and their names
 don't clash.
 
-- **This plugin:** automatic recall and saving, plus simple `memory_recall` / `memory_store` tools,
+- **This plugin:** automatic recall and saving, plus simple `memory_recall` / `memory_store` / `memory_forget` tools,
   limited to what the current chat may see.
 - **The official skill:** the full palace toolset through MemPalace's MCP server: knowledge graph,
   diaries, maintenance and setup.
@@ -192,7 +193,7 @@ Point both at the same MemPalace hub.
 
 This package also ships a short agent skill, `mempalace-memory`
 ([SKILL.md](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/skills/mempalace-memory/SKILL.md)).
-It tells agents when to use `memory_recall` and `memory_store`, that recalled text is untrusted, never
+It tells agents when to use `memory_recall`, `memory_store` and `memory_forget`, that recalled text is untrusted, never
 to store secrets, and to use the official skill for anything beyond quick search and store.
 
 - `memory_search` (for local notes files) is a different tool; this plugin doesn't provide it.
