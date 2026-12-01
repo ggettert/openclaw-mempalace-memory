@@ -189,6 +189,12 @@ answer).
     ended on (up to 8 per session, 256 sessions).
   - pending writes: a bounded queue (up to 32 writes, one at a time per session, 3 attempts each).
     It drains for up to 4 s on shutdown and is lost on a crash.
+  - for `/mempalace_why`: the last auto-recall of each owner-private session (time, query length,
+    and per memory its wing, room, distance, drawer id and an 80-character redacted preview; never
+    the query or full text). At most 200 sessions, cleared on reset and reload, never logged. It
+    answers only the owner (or an `operator.read` client) in that same session, for that agent;
+    in a group, a conversation with a `conversations` rule, or another sender's DM it says
+    `Not available in this chat.` and shows nothing.
 - **The API key** is read from your SecretRef on first use and held in memory. It's sent only to
   `url`, in the header `authScheme` picks, and never logged or shown in error messages. The plugin
   never follows HTTP redirects (a 3xx answer is an error), so the key and your conversation can't be

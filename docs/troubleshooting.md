@@ -227,11 +227,14 @@ shows as `http` (`network error` in the log). Check the hub runs:
 - Lots of `short-query`: expected for short messages.
 - `no hits` high and `closest dropped` buckets just above your cut-off: raise `maxDistance` in
   steps of 0.05.
+- For one turn: `/mempalace_why` in the owner's private chat shows what was recalled, with
+  distances, or the skip reason (for example `nothing recalled: skipped (short-query).`). Anywhere
+  else it answers `Not available in this chat.`
 - No recall line at all for the agent: check `hooks.allowPromptInjection` isn't `false`, and that
   `autoRecall` is on.
 
-**Recall adds unrelated memories.** Lower `maxDistance`, and keep raw code mirrors in
-`excludeWings`. See [tune the recall cut-off](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-tune-the-recall-cut-off).
+**Recall adds unrelated memories.** Run `/mempalace_why` to see their distances. Lower
+`maxDistance`, and keep raw code mirrors in `excludeWings`. See [tune the recall cut-off](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-tune-the-recall-cut-off).
 
 **`memory_recall`, `memory_store` or `memory_forget` is missing.** They're offered only where the
 turn's audience allows them. `memory_store` exists only in the owner's private chats, and

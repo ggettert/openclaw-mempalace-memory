@@ -157,6 +157,8 @@ agent main: memory enabled
   what.
 - `last error auth` means the server refused the key. See
   [fix a 401](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-fix-a-401-or-403).
+- `/mempalace_why` in the same private chat lists what auto-recall added on your last turn, with
+  distances, or why it added nothing.
 
 More in [Troubleshooting](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md).
 

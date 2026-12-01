@@ -12,6 +12,13 @@ stable release moves it.
 
 ## [Unreleased]
 
+### Added
+
+- `/mempalace_why`: in the owner's private chat, shows what auto-recall added on the last turn
+  (wing, room, distance, drawer id, a short redacted preview), the cut-off and the closest dropped
+  distance, or the skip reason. Anywhere else it answers `Not available in this chat.` State is in
+  memory only, per agent and session, at most 200 sessions.
+
 ### Changed
 
 - **Needs OpenClaw 2026.11.12 or newer** (was 2026.11.5): `peerDependencies` and

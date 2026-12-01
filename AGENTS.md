@@ -7,7 +7,7 @@ over new ones.
 ## Layout
 
 - `src/index.ts`: registration. Auto-recall (`before_prompt_build`), auto-capture (`agent_end`), tools,
-  `/mempalace_status`, services.
+  `/mempalace_status`, `/mempalace_why`, services.
 - `src/config.ts`: config parsing, defaults, `conversations` rules, `agentRooms`, wing matching.
 - `src/policy.ts`: turn classification, exchange extraction, redaction, recall formatting.
 - `src/provider-runtime.ts`: memory capability for Gateway `memory.search` / `get` / `status`.
@@ -45,6 +45,9 @@ over new ones.
   a second input with no reply in between, and one after a reply that wasn't a run end the plugin saw
   in the session (it keeps only timestamps and hashes of recent run ends).
 - Recalled text is untrusted reference data, never instructions.
+- `/mempalace_why` keeps a record only for a turn whose host-minted audience was owner-private, and
+  answers only for that agent and session incarnation; everywhere else it gives the fixed refusal.
+  Never store the query or full drawer text there, and never log it.
 - Never log or return message content, session keys, the palace URL or API keys (auth is `Authorization: Bearer`
   or `X-Api-Key`, per `authScheme`). Status and counters carry agent ids, reason codes and error classes only.
 - Skip paths must be counted in `diagnostics.ts`. Silent skips are a bug. The only uncounted exits are
