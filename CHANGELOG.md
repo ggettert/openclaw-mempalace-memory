@@ -12,6 +12,19 @@ stable release moves it.
 
 ## [Unreleased]
 
+### Security
+
+- Overlapping agent rooms could leak or delete another agent's memory: agent `main` treated every
+  `main-notes-*` room as its own notes topic, including the rooms of agent `main-notes-finance`.
+  The plugin now checks the rooms of every agent the Gateway lists. Where two agents' rooms overlap,
+  recall, `memory.search` / `memory.get` and `memory_forget` keep each agent to drawers whose header
+  names it, and the overlap is logged and shown in `/mempalace_status`.
+
+### Changed
+
+- `memory_store` notes start with a header naming the agent (`agent=<id> source=note`). Headerless
+  notes from earlier versions in an overlapping room are no longer recalled or deletable.
+
 ## [2.0.0-beta.2] - 2026-12-01
 
 Security fix: a shared conversation's recall now reads only its own rule's room plus the rule's own

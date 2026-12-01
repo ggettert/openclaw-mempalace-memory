@@ -4,7 +4,7 @@ import { type PalaceConfig, archiveAllowed, archiveScope, wingAllowed } from "./
 import { errorClass } from "./diagnostics.js";
 import type { McpHttpClient } from "./mcp-client.js";
 import { DRAWER_ID, agentScope, getDrawer, searchPalace } from "./palace.js";
-import { neutralize, sharedOrigin } from "./policy.js";
+import { captureHeader, neutralize, sharedOrigin } from "./policy.js";
 
 type ProviderRuntime = NonNullable<MemoryPluginCapability["providerRuntime"]>;
 type OpenParams = Parameters<ProviderRuntime["open"]>[0];
@@ -122,7 +122,7 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
           if (
             !drawer ||
             !wingAllowed(cfg, drawer.wing) ||
-            !archiveAllowed(archiveScope(cfg, agentId, { shared: !hideShared }), drawer.wing, drawer.room)
+            !archiveAllowed(archiveScope(cfg, agentId, { shared: !hideShared }), drawer.wing, drawer.room, captureHeader(drawer.content)?.agent)
           ) {
             return { status: "not_found" };
           }

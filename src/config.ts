@@ -58,6 +58,8 @@ export type PalaceConfig = {
    */
   captureAutomation: Record<AutomationKind, boolean>;
   logLevel: LogLevel;
+  /** Every agent id the Gateway config lists. Set by the plugin from the host config, never from plugin config. */
+  agentIds?: readonly string[];
 };
 
 export const DEFAULTS = {
@@ -379,10 +381,9 @@ export function automationRoomCollides(
  * Which of this agent's own archive rooms `memory_forget` may delete from: `notes` (its notes rooms,
  * current and legacy `<agent id>-notes`, and their topics) or `capture` (its owner room and its
  * `-cron` / `-heartbeat` / `-subagents` automation rooms). Anything else is out of scope: shared
- * rooms (the agent's own, any rule's, any other `*-shared` room), other agents' rooms, and a notes
- * room or topic that another configured agent's notes also land in (agentRooms mapping two agents to
- * one room). Capture rooms can still be shared through archiveRoom, so the caller also checks each
- * drawer's capture header (agent and source) before deleting.
+ * rooms (the agent's own, any rule's, any other `*-shared` room) and other agents' rooms. A room
+ * another known agent also claims (see roomOwners) can hold their drawers, so the caller deletes
+ * there only a drawer whose plugin header names this agent.
  */
 export function forgetRoomKind(
   cfg: Pick<PalaceConfig, "conversations" | "agentRooms" | "archiveRoom">,
@@ -393,18 +394,92 @@ export function forgetRoomKind(
   if (isSharedRoom(cfg, agentId, r) || r === legacySharedRoom(cfg, agentId)) return undefined;
   if (r === ownerRoom(cfg, agentId) || automationRooms(cfg, agentId).includes(r)) return "capture";
   const own = ownNotesRooms(cfg, agentId);
-  if (!own.some((n) => r === n || r.startsWith(`${n}-`))) return undefined;
-  // Another configured agent's owner, notes or notes-topic room that falls inside this agent's notes
-  // space is theirs, not ours.
+  return own.some((n) => r === n || r.startsWith(`${n}-`)) ? "notes" : undefined;
+}
+
+/**
+ * How an agent's rooms claim an archive room: exactly, or as a notes-topic prefix (`<notes room>-`).
+ * `label` is what the claim derives from: a configured room name as written (before it is cleaned or
+ * cut) or the agent's own id. Two agents claiming a room under the same label share it on purpose
+ * (one archiveRoom, agentRooms value or rule archiveRoom); anything else is a collision, including an
+ * agentRooms value naming another agent's default room.
+ */
+type Claim = { room: string; prefix: boolean; label: string };
+
+function roomClaims(cfg: Pick<PalaceConfig, "conversations" | "agentRooms" | "archiveRoom">, agentId: string): Claim[] {
+  const id = normalizeAgentId(agentId);
+  const exact = (room: string, label: string): Claim => ({ room, prefix: false, label });
+  const mapped = cfg.agentRooms?.get(id);
+  const configured = mapped ?? cfg.archiveRoom;
+  const capture = configured === undefined ? `id:${id}` : `room:${configured}`;
+  const claims = [exact(ownerRoom(cfg, id), `owner:${capture}`)];
+  for (const kind of AUTOMATION_KINDS) claims.push(exact(automationRoom(cfg, id, kind), `${kind}:${capture}`));
+  // The current notes room, and the legacy `<agent id>-notes` when agentRooms moved it.
+  const notes: [string, string][] = [[notesName(mapped ?? id), mapped === undefined ? `notes:id:${id}` : `notes:room:${mapped}`]];
+  if (mapped !== undefined && notesName(id) !== notes[0]![0]) notes.push([notesName(id), `notes:id:${id}`]);
+  for (const [room, label] of notes) claims.push(exact(room, label), { room: `${room}-`, prefix: true, label: `topic-${label}` });
+  const shared = [sharedRoom(cfg, id), legacySharedRoom(cfg, id)];
+  for (const rule of cfg.conversations) if (rule.capture && ruleAppliesTo(rule, id)) shared.push(sharedRoom(cfg, id, rule));
+  for (const room of shared) if (room) claims.push(exact(room, `shared:${room}`));
+  return claims;
+}
+
+const covers = (claim: Claim, room: string) => (claim.prefix ? room.startsWith(claim.room) : room === claim.room);
+
+/** Every agent the plugin knows of: the Gateway's agent list and agentRooms keys. */
+const knownAgents = (cfg: Pick<PalaceConfig, "agentIds" | "agentRooms">) =>
+  new Set([...(cfg.agentIds ?? []), ...(cfg.agentRooms?.keys() ?? [])].map(normalizeAgentId));
+
+export type RoomOwners = {
+  /**
+   * Another known agent claims the room in a different way (a collision: `main`'s notes topic
+   * `main-notes-x` is agent `main-notes-x`'s owner room). Only drawers whose plugin header names
+   * this agent are its own there; headerless drawers belong to no one.
+   */
+  ambiguous: (room: string) => boolean;
+  /** Another known agent claims the room, even the same way (a shared archiveRoom). */
+  claimedByOthers: (room: string) => boolean;
+};
+
+/** Who else claims this agent's archive rooms, across every known agent (not only agentRooms ones). */
+export function roomOwners(cfg: Pick<PalaceConfig, "conversations" | "agentRooms" | "archiveRoom" | "agentIds">, agentId: string): RoomOwners {
   const self = normalizeAgentId(agentId);
-  for (const [key, mapped] of cfg.agentRooms ?? []) {
-    if (key === self) continue;
-    if (r === safeRoom(mapped) || r === ownerRoom(cfg, key)) return undefined;
-    for (const n of [notesName(mapped), notesName(key)]) {
-      if (r === n || r.startsWith(`${n}-`)) return undefined;
+  const mine = roomClaims(cfg, self);
+  const others = [...knownAgents(cfg)].filter((id) => id !== self).flatMap((id) => roomClaims(cfg, id));
+  const labels = (list: Claim[], room: string) => list.filter((c) => covers(c, room)).map((c) => c.label);
+  return {
+    ambiguous: (room) => {
+      const theirs = labels(others, room.toLowerCase());
+      return theirs.length > 0 && new Set([...labels(mine, room.toLowerCase()), ...theirs]).size > 1;
+    },
+    claimedByOthers: (room) => others.some((c) => covers(c, room.toLowerCase())),
+  };
+}
+
+/**
+ * Rooms two known agents claim in different ways, after cleaning and cutting (see roomOwners), one
+ * line per pair of agents. Recall and memory_forget treat those rooms as ambiguous.
+ */
+export function roomCollisions(cfg: Pick<PalaceConfig, "conversations" | "agentRooms" | "archiveRoom" | "agentIds">): string[] {
+  const all = [...knownAgents(cfg)].sort().map((id) => [id, roomClaims(cfg, id)] as const);
+  const show = (c: Claim) => JSON.stringify(c.prefix ? `${c.room}*` : c.room);
+  const lines: string[] = [];
+  all.forEach(([a, mine], i) => {
+    for (const [b, theirs] of all.slice(i + 1)) {
+      const hit = mine.flatMap((x) =>
+        theirs
+          .filter((y) => x.label !== y.label && (covers(x, y.room) || covers(y, x.room)))
+          .map((y) => `${show(x)} / ${show(y)}`),
+      );
+      if (hit.length) {
+        lines.push(
+          `agents ${JSON.stringify(a)} and ${JSON.stringify(b)} have overlapping archive rooms (${hit.slice(0, 3).join(", ")}); ` +
+            "there only drawers whose plugin header names the agent are recalled or forgotten",
+        );
+      }
     }
-  }
-  return "notes";
+  });
+  return lines;
 }
 
 const RULE_KEYS = new Set(["match", "recall", "capture", "recallWings", "archiveRoom"]);
@@ -472,7 +547,14 @@ function ruleAppliesTo(rule: ConversationRule, agentId: string): boolean {
 }
 
 /** Archive rooms an agent may recall when the archive isn't shared across agents. */
-export type ArchiveScope = { wing: string; rooms: Set<string>; notesPrefixes: string[] };
+export type ArchiveScope = {
+  wing: string;
+  rooms: Set<string>;
+  notesPrefixes: string[];
+  /** In a room `owners` calls ambiguous, only drawers whose header names `agentId` are in scope. */
+  agentId?: string;
+  owners?: RoomOwners;
+};
 
 /** `shared: false` leaves out the agent's shared-conversation rooms (owner-private reads by default). */
 export function archiveScope(cfg: PalaceConfig, agentId: string, { shared = true } = {}): ArchiveScope | undefined {
@@ -489,7 +571,8 @@ export function archiveScope(cfg: PalaceConfig, agentId: string, { shared = true
       if (rule.capture && ruleAppliesTo(rule, agentId)) rooms.add(sharedRoom(cfg, agentId, rule));
     }
   }
-  return { wing: cfg.archiveWing, rooms, notesPrefixes: notes.map((n) => `${n}-`) };
+  const owners = roomOwners(cfg, agentId);
+  return { wing: cfg.archiveWing, rooms, notesPrefixes: notes.map((n) => `${n}-`), agentId: normalizeAgentId(agentId), owners };
 }
 
 /**
@@ -502,14 +585,21 @@ export function forgetScope(cfg: PalaceConfig, agentId: string): ArchiveScope {
     wing: cfg.archiveWing,
     rooms: new Set([ownerRoom(cfg, agentId), ...notes, ...automationRooms(cfg, agentId)]),
     notesPrefixes: notes.map((n) => `${n}-`),
+    agentId: normalizeAgentId(agentId),
+    owners: roomOwners(cfg, agentId),
   };
 }
 
-/** False for a drawer in another agent's archive room. */
-export function archiveAllowed(scope: ArchiveScope | undefined, wing: string, room: string): boolean {
+/**
+ * False for a drawer in another agent's archive room. In a room another agent also claims
+ * differently (RoomOwners.ambiguous), `headerAgent` (the `agent=` of the drawer's plugin header) must
+ * name this agent: headerless drawers there, legacy notes and later chunks included, are no one's.
+ */
+export function archiveAllowed(scope: ArchiveScope | undefined, wing: string, room: string, headerAgent?: string): boolean {
   if (!scope || canon(wing) !== canon(scope.wing)) return true;
   const r = room.toLowerCase();
-  return scope.rooms.has(r) || scope.notesPrefixes.some((prefix) => r.startsWith(prefix));
+  if (!scope.rooms.has(r) && !scope.notesPrefixes.some((prefix) => r.startsWith(prefix))) return false;
+  return !scope.owners?.ambiguous(r) || (headerAgent !== undefined && headerAgent === scope.agentId);
 }
 
 /** Hosts a MemPalace server on this machine listens on; the only ones where apiKey may be omitted. */

@@ -10,7 +10,7 @@ import {
   wingAllowed,
 } from "./config.js";
 import { McpError, type McpHttpClient } from "./mcp-client.js";
-import { type RecallHit, sharedOrigin } from "./policy.js";
+import { type RecallHit, captureHeader, sharedOrigin } from "./policy.js";
 
 export { safeRoom };
 
@@ -101,7 +101,7 @@ export function conversationScope(
 
 /** The per-hit scope check searchCandidates applies, for re-checking hits against a newer scope. */
 export const hitInScope = (scope: SearchScope, hit: RecallHit) =>
-  wingAllowed(scope, hit.wing) && archiveAllowed(scope.archive, hit.wing, hit.room);
+  wingAllowed(scope, hit.wing) && archiveAllowed(scope.archive, hit.wing, hit.room, captureHeader(hit.text)?.agent);
 
 function toHits(payload: any): RecallHit[] {
   const results = Array.isArray(payload?.results) ? payload.results.slice(0, MAX_RESULTS) : [];

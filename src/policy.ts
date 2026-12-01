@@ -737,7 +737,13 @@ export function captureContent(params: {
   ].join("\n\n");
 }
 
-/** Header fields of a captured drawer; only meaningful for drawers in the archive wing. */
+/**
+ * A `memory_store` note as the plugin writes it: a header naming the owning agent, then the text
+ * (already passed through escapeHeader, so the text can't forge a header).
+ */
+export const noteContent = (agentId: string, text: string) => `${HEADER} agent=${agentId.replace(/\s+/g, "_")} source=note\n\n${text}`;
+
+/** Header fields of a captured drawer or note; only meaningful for drawers in the archive wing. */
 export function captureHeader(text: string): Record<string, string> | undefined {
   const header = text.split("\n", 1)[0]!;
   if (!header.startsWith(`${HEADER} `)) return undefined;

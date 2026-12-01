@@ -180,6 +180,7 @@ keys.
 | `live config is invalid; recall, capture and memory tools are off until it is fixed: …` | warn | A running instance read an invalid config. Repeats at most every 10 minutes per error. |
 | `recall failed for agent <id>, backing off 60s: …` | warn | Recall failed and the agent's recall is paused for 60 s. Without "backing off", the palace rejected only that request. |
 | `<key> is longer than 60 characters as a room name and is cut to "<room>"` | warn | A configured room name (`archiveRoom`, an `agentRooms` value or a rule `archiveRoom`) is over the room limit and is cut. Logged once per name. |
+| `agents "<a>" and "<b>" have overlapping archive rooms (…)` | warn | Two agents' rooms overlap (for example agent `main-notes-x` and `main`'s notes topics). There each agent recalls and forgets only drawers whose header names it. Give one agent an `agentRooms` entry. Also shown as `room collision:` in `/mempalace_status`. |
 | `capture <job> dropped: …` | warn | A write gave up after 3 attempts, or while the plugin was stopping. |
 | `capture queue full or stopped; dropped <job>` | warn | 32 writes were already pending, or the plugin was stopping. |
 | `memory_store failed for agent <id>: …` | warn | A `memory_store` write failed. |

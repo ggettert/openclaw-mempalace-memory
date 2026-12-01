@@ -61,6 +61,14 @@ Other wings (curated people, decisions and project wings) stay searchable for ev
 with a room filter on the server, so other agents' archives can't crowd them out. It also runs the usual wider
 search (up to 100 candidates) and drops every hit in another agent's archive room.
 
+**Overlapping rooms fail closed.** The plugin compares the rooms of every agent the Gateway lists,
+after names are cleaned and cut. If two agents' rooms overlap in a way the config didn't ask for
+(agent `main-notes-finance`'s owner room is also `main`'s notes topic `finance`), then in that room
+each agent sees and deletes only drawers whose plugin header names it. Headerless drawers there
+(notes from earlier versions, later chunks of long drawers) belong to no one. The log and
+`/mempalace_status` name the agents (`room collision: …`); give one of them an `agentRooms` entry.
+Agents sharing one `archiveRoom` or `agentRooms` value share it on purpose and aren't affected.
+
 **Cost.** Each recall (auto-recall, `memory_recall`, `memory.search`) runs up to **2 extra
 room-filtered searches** next to the normal one. They run in parallel, so the added wait is small
 (a warm `mempalace_search` takes 0.3–0.8 s), but the palace serves up to three searches per recall
@@ -154,7 +162,8 @@ answer).
   `[openclaw conversation]` marker inside the text is rewritten to `(openclaw conversation)`, so
   stored text can't fake a header.
 - **`memory_store` notes** (owner-private turns only). Text the agent chooses to save (up to 4,000
-  characters), in `<agentId>-notes` or `<agentId>-notes-<topic>`.
+  characters), in `<agentId>-notes` or `<agentId>-notes-<topic>`, under a header naming the agent
+  (`agent=<id> source=note`).
 - **Secret redaction.** Before anything is written, credential-shaped strings become
   `[REDACTED]`. That covers private keys (also a pasted key with no `END` line), `sk-…`-style API
   keys, Stripe `sk_live_` / `rk_live_` keys, GitHub, GitLab, npm, Hugging Face, Slack, Discord and
@@ -350,8 +359,8 @@ or a `query`, never both.
   (current and legacy `<agentId>-notes*`), and its owner and automation rooms. A drawer in an owner
   or automation room must carry the plugin's capture header naming this agent and an owner-private
   turn (`agent=<id> source=private`), so agents that share `archiveRoom` can't delete each other's
-  turns, and a hand-filed drawer there isn't deletable. A notes room that another `agentRooms`
-  agent's owner or notes room overlaps isn't deletable either. Shared rooms, other agents' rooms
+  turns, and a hand-filed drawer there isn't deletable. In a notes room another agent's rooms
+  overlap, only notes whose header names this agent are deletable. Shared rooms, other agents' rooms
   and every other wing are refused with a fixed message, whatever `shareArchiveAcrossAgents` says.
 - **Checked on the drawer itself.** Before deleting, the plugin fetches the drawer
   (`mempalace_get_drawer`) and checks its wing, room and header. A chunk id is resolved to its
@@ -423,11 +432,13 @@ tell, it skips: the result is a lost capture, not a wrong one, except where note
   there (the settle lists a run the result doesn't name). Their settle is skipped, and a yield with
   nothing bound records nothing (`yield-unbound`). Helpers and tasks beyond the first 64 a turn
   starts aren't remembered.
-- **Automation room names can match another agent's default room.** An agent whose id is, say,
-  `main-cron` and that has no `agentRooms` entry uses `main-cron` as its owner room, the same room
-  as agent `main`'s cron captures, so each can recall the other's drawers there. The plugin can only
-  check rooms named in the config. The same applies to `<id>-notes` and `<id>-shared` today. Give
-  such agents an `agentRooms` entry.
+- **Overlapping room names hide headerless drawers.** An agent whose id is, say, `main-cron` uses
+  `main-cron` as its owner room, the same room as agent `main`'s cron captures. The plugin finds such
+  overlaps among the agents the Gateway lists and keeps each agent to drawers whose header names
+  it (see [Agent isolation](#agent-isolation)), so older headerless notes there aren't recalled or
+  deletable until one agent gets an `agentRooms` entry. An agent missing from the Gateway's agent
+  list isn't checked. Drawers written by other palace tools can carry a forged header; the plugin
+  can't tell them apart.
 - **Other palace tools aren't scoped.** The plugin's audience checks, conversation rules and wing
   limits cover only its own recall, capture and tools. If the agent also has the MemPalace MCP server
   (the official `mempalace_*` tools), those reach every wing the server's key allows, in any chat. An

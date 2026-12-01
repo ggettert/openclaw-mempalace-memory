@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, test } from "node:test";
 import entry from "../dist/index.js";
-import { forgetRoomKind, parseConfig } from "../dist/config.js";
+import { forgetRoomKind, parseConfig, roomOwners } from "../dist/config.js";
 import { FORGET_AUTO_DELETE_MAX_DISTANCE, FORGET_CANDIDATE_MAX_DISTANCE } from "../dist/palace.js";
 import { captureContent } from "../dist/policy.js";
 import { API_KEY, createApi, hit, humanCtx, startMockPalace, toolAuthority } from "./helpers.mjs";
@@ -301,8 +301,13 @@ describe("memory_forget: rooms and status", () => {
     assert.equal(kind("main-notes"), "notes", "legacy <agent id>-notes");
     assert.equal(kind("assistant-shared"), undefined);
     assert.equal(kind("assistant-notes-team-shared"), undefined, "a rule's pre-beta.2 shared room inside the notes space");
-    assert.equal(kind("assistant-notes-helper"), undefined, "another agent's owner room");
-    assert.equal(kind("assistant-notes-helper-notes-x"), undefined, "another agent's notes topic");
+    // Another agent's rooms inside main's notes space: main's by prefix, but only headed drawers count.
+    const owners = roomOwners(cfg, "main");
+    for (const room of ["assistant-notes-helper", "assistant-notes-helper-notes-x"]) {
+      assert.equal(kind(room), "notes", room);
+      assert.equal(owners.ambiguous(room), true, room);
+    }
+    assert.equal(owners.ambiguous("assistant-notes-travel"), false);
     assert.equal(kind("helper"), undefined);
     assert.equal(kind("main"), undefined, "agentRooms moved the owner room");
   });
