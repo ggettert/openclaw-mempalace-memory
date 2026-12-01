@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { after, before, beforeEach, describe, test } from "node:test";
 import entry from "../dist/index.js";
 import { CaptureQueue } from "../dist/capture-queue.js";
-import { DISTANCE_BUCKETS, Diagnostics, distanceBucket } from "../dist/diagnostics.js";
+import { DISTANCE_BUCKETS, Diagnostics, describeError, distanceBucket } from "../dist/diagnostics.js";
+import { McpHttpClient, loopbackRefusedHint } from "../dist/mcp-client.js";
 import {
   MAX_ROOM_LENGTH,
   archiveAllowed,
@@ -881,6 +883,57 @@ describe("visible skips", () => {
     const text = (await status(api)).text;
     assert.match(text, /last error timeout at /);
     assert.match(text, /skipped: back-off 1, timeout 1$/m);
+    assert.ok(!text.includes("mempalace serve"), "a loopback timeout gets no hub hint");
+  });
+
+  test("a refused loopback palace adds a hub hint to the log and status", async () => {
+    // A port nothing listens on.
+    const port = await new Promise((resolve) => {
+      const s = createServer().listen(0, "127.0.0.1", () => {
+        const { port } = s.address();
+        s.close(() => resolve(port));
+      });
+    });
+    const hint = "is `mempalace serve` running?";
+    const api = createApi({ url: `http://127.0.0.1:${port}/mcp` });
+    entry.register(api);
+    api.services[0].start();
+    await until(() => api.logs.some(([, m]) => m.includes("warm-up failed")));
+    await recall(api);
+    await api.services[0].stop();
+    assert.ok(api.logs.some(([level, m]) => level === "warn" && m === `mempalace-memory: warm-up failed, will retry lazily: network error (ECONNREFUSED) (${hint})`));
+    assert.ok(api.logs.some(([level, m]) => level === "warn" && m.endsWith(`: network error (ECONNREFUSED) (${hint})`) && m.includes("recall failed")));
+    assert.ok(!api.logs.some(([, m]) => m.includes(`:${port}`) || m.includes("127.0.0.1")), "no host or port in logs");
+    assert.match((await status(api)).text, new RegExp(`^palace: last connect failed at .+; last ok never; last error http at \\S+ \\(${hint.replace(/[.?`]/g, "\\$&")}\\)$`, "m"));
+  });
+
+  test("the hub hint is only for a refused loopback connection", async () => {
+    const refused = async () => {
+      throw new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) });
+    };
+    const reset = async () => {
+      throw new TypeError("fetch failed", { cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }) });
+    };
+    const hang = (_url, init) => new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason)));
+    const fail = (url, fetch) => new McpHttpClient({ url, fetch }).callTool("mempalace_status", {}, 200).then(() => assert.fail("expected an error"), (e) => e);
+
+    const local = await fail("http://localhost:8765/mcp", refused);
+    assert.equal(local.hint, "is `mempalace serve` running?");
+    assert.equal(describeError(local), "network error (ECONNREFUSED) (is `mempalace serve` running?)");
+    for (const [url, fetch] of [
+      ["https://palace.example.com/mcp", refused],
+      ["http://127.0.0.1:8765/mcp", reset],
+      ["http://127.0.0.1:8765/mcp", hang],
+    ]) {
+      const error = await fail(url, fetch);
+      assert.equal(error.hint, undefined, url);
+      assert.ok(!describeError(error).includes("mempalace serve"));
+      const diag = new Diagnostics(() => {});
+      diag.palaceError(error);
+      assert.equal(diag.palace.lastError.hint, undefined);
+    }
+    assert.equal(loopbackRefusedHint("http://[::1]/mcp"), "is `mempalace serve` running?");
+    assert.equal(loopbackRefusedHint("https://palace.example.com:8765/mcp"), undefined);
   });
 
   test("each reason logs once per agent at info, without session keys", async () => {
