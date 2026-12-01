@@ -266,7 +266,8 @@ describe("room namespaces: every path through the plugin", () => {
     palace = await startMockPalace();
   });
   after(async () => palace.close());
-  beforeEach(() => {
+  beforeEach(async () => {
+    await palace.settle();
     host = { config: { agents: { list: [{ id: A }, { id: B }] } } };
     palace.state.requests.length = 0;
     palace.state.drawers.clear();
