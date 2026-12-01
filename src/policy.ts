@@ -757,7 +757,7 @@ export function drawerPreview(text: string, max = 100): string {
 
 /**
  * True for a session that isn't a human chat: a subagent, cron, ACP or heartbeat session, or a
- * missing key. Tools that delete memory aren't offered there (see memory_forget).
+ * missing key. memory_forget isn't offered there.
  */
 export function automationSession(sessionKey: string | undefined): boolean {
   const key = sessionKey?.trim();
