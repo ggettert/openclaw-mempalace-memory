@@ -25,7 +25,8 @@ before(async () => {
   palace = await startMockPalace();
 });
 after(async () => palace.close());
-beforeEach(() => {
+beforeEach(async () => {
+  await palace.settle();
   palace.state.requests.length = 0;
   // Relevant memories at 0.15-0.5, noise from 0.62 up, like the spot check. The mock ignores the
   // query, so results are picked by keyword.

@@ -25,7 +25,11 @@ export async function startMockPalace(opts = {}) {
     liveSessions: new Set(),
     nextSession: 1,
   };
-  const server = http.createServer(async (req, res) => {
+  // Requests still being handled. A delayed request outlives the client call that gave up on it, and
+  // when it wakes it acts on whatever state the next test set (it once consumed a later test's
+  // failNext: issue #50). settle() waits for them so a test starts with none left over.
+  const inflight = new Set();
+  const handle = async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
     const msg = JSON.parse(body || "{}");
@@ -121,6 +125,10 @@ export async function startMockPalace(opts = {}) {
       default:
         return tool({ error: "unknown tool" });
     }
+  };
+  const server = http.createServer((req, res) => {
+    const done = handle(req, res).finally(() => inflight.delete(done));
+    inflight.add(done);
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const url = `http://127.0.0.1:${server.address().port}/mcp`;
@@ -128,6 +136,14 @@ export async function startMockPalace(opts = {}) {
     url,
     state,
     toolCalls: (name) => state.requests.filter((r) => r.tool === name),
+    /** Resolves once no request is being handled, including ones a client already gave up on. */
+    settle: async (ms = 5000) => {
+      const end = Date.now() + ms;
+      while (inflight.size > 0) {
+        if (Date.now() > end) throw new Error(`mock palace: ${inflight.size} request(s) still in flight after ${ms}ms`);
+        await Promise.race([Promise.allSettled([...inflight]), new Promise((r) => setTimeout(r, 50))]);
+      }
+    },
     close: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }),
   };
 }
