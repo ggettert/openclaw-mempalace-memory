@@ -221,7 +221,7 @@ jobs:
           SCAN_LLM_BASE_URL: ${{ vars.SCAN_LLM_BASE_URL || 'https://api.anthropic.com/v1/' }}
           SCAN_LLM_MODEL: ${{ vars.SCAN_LLM_MODEL || 'claude-sonnet-5-5' }}
         run: |
-          set -uo pipefail
+          set +e -uo pipefail  # record the scanner exit code instead of stopping (bash -e is the default)
           ARGS=(scan "$RUNNER_TEMP/scan" --format sarif --output "$RUNNER_TEMP/skillspector.sarif")
           if [[ -f .github/skillspector-baseline.yaml ]]; then
             ARGS+=(--baseline .github/skillspector-baseline.yaml)
@@ -353,7 +353,7 @@ jobs:
           LLM_BASE_URL: ${{ vars.SCAN_LLM_BASE_URL || 'https://api.anthropic.com/v1/' }}
           LLM_MODEL: ${{ vars.SCAN_LLM_MODEL || 'claude-sonnet-5-5' }}
         run: |
-          set -uo pipefail
+          set +e -uo pipefail  # record the scanner exit code instead of stopping (bash -e is the default)
           # Empty working directory: the scanner loads a .env from its cwd.
           mkdir -p "$RUNNER_TEMP/aig-cwd"
           SCRIPT="$GITHUB_WORKSPACE/.github/scripts/aig-scan.py"
@@ -436,7 +436,7 @@ jobs:
       - name: Run plugin-inspector
         id: scan
         run: |
-          set -uo pipefail
+          set +e -uo pipefail  # record the scanner exit code instead of stopping (bash -e is the default)
           "$RUNNER_TEMP/pi/node_modules/.bin/plugin-inspector" ci --no-openclaw \
             --plugin-root "$RUNNER_TEMP/scan/plugin" --out "$RUNNER_TEMP/pi-reports"
           CODE=$?
