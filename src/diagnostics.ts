@@ -43,7 +43,7 @@ export type AgentCounters = {
   lastRecallAt?: string;
   lastCaptureAt?: string;
 };
-export type PalaceHealth = { lastConnect?: { at: string; ok: boolean }; lastOkAt?: string; lastError?: { at: string; class: string } };
+export type PalaceHealth = { lastConnect?: { at: string; ok: boolean }; lastOkAt?: string; lastError?: { at: string; class: string; hint?: string } };
 export type ConfigHealth = { invalidChecks: number; lastInvalidAt?: string };
 
 /** Error class for status output and the model: never the message, which may echo server text or a key. */
@@ -57,6 +57,7 @@ export function errorClass(error: unknown): string {
  * contain values. Anything else is reduced to its class.
  */
 export function describeError(error: unknown): string {
+  if (error instanceof McpError && error.hint) return `${error.message} (${error.hint})`;
   return error instanceof McpError || error instanceof ConfigError ? error.message : errorClass(error);
 }
 
@@ -141,7 +142,8 @@ export class Diagnostics {
 
   palaceError(error: unknown, connect = false): void {
     const at = new Date().toISOString();
-    this.palace.lastError = { at, class: errorClass(error) };
+    const hint = error instanceof McpError ? error.hint : undefined;
+    this.palace.lastError = { at, class: errorClass(error), ...(hint ? { hint } : {}) };
     if (connect) this.palace.lastConnect = { at, ok: false };
   }
 
@@ -192,7 +194,8 @@ export function formatStatus(params: {
       : []),
     ...(params.roomCollision ? [`room collision: ${params.roomCollision}`] : []),
     `palace: last connect ${palace.lastConnect ? `${palace.lastConnect.ok ? "ok" : "failed"} at ${palace.lastConnect.at}` : "not yet"}; ` +
-      `last ok ${palace.lastOkAt ?? "never"}; last error ${palace.lastError ? `${palace.lastError.class} at ${palace.lastError.at}` : "none"}`,
+      `last ok ${palace.lastOkAt ?? "never"}; last error ${palace.lastError ? `${palace.lastError.class} at ${palace.lastError.at}` : "none"}` +
+      `${palace.lastError?.hint ? ` (${palace.lastError.hint})` : ""}`,
   ];
   const ids = Object.keys(params.agents).sort();
   if (ids.length === 0) lines.push("no recall or capture activity since the plugin loaded");
