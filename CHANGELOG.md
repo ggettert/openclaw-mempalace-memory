@@ -12,6 +12,15 @@ stable release moves it.
 
 ## [Unreleased]
 
+### Changed
+
+- **Needs OpenClaw 2026.11.12 or newer** (was 2026.11.5): `peerDependencies` and
+  `openclaw.install.minHostVersion` are now `>=2026.11.12`. On an older OpenClaw, update OpenClaw
+  first. Claude CLI-backed agents need 2026.11.10 or newer to get a memory audience at all, and
+  2026.11.12 is the oldest version this release is tested on.
+- CI runs the typecheck and unit tests against OpenClaw 2026.11.12 (the minimum), `latest` and
+  `beta`, on every pull request and weekly. A failing `beta` job shows red but doesn't fail the run.
+
 ## [2.0.0-beta.3] - 2026-12-01
 
 Security fix: overlapping agent room names no longer let one agent recall or delete another

@@ -34,7 +34,7 @@ Package: `@ggettert/openclaw-mempalace-memory` · Plugin id: `mempalace-memory`
 > - **Published** to npm (from 2.0.0-alpha.5) and ClawHub (from 2.0.0-alpha.6).
 > - **Not yet verified live:** `captureAutomation`, and delegated-turn pairing on
 >   Claude CLI agents.
-> - **Needs** OpenClaw 2026.11.5 or newer, and MemPalace 3.11 or newer (3.9 works but is
+> - **Needs** OpenClaw 2026.11.12 or newer, and MemPalace 3.11 or newer (3.9 works but is
 >   [slow](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md#slow-or-partial-results)).
 >   Node.js is whatever your OpenClaw runs on.
 

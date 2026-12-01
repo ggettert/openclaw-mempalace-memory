@@ -28,8 +28,12 @@ npm run typecheck
 npm test
 ```
 
-`openclaw` is a devDependency pinned to the oldest supported host (`2026.11.5`) so the plugin is
-typechecked against the minimum plugin API it declares.
+`openclaw` is a devDependency pinned to the oldest supported host (`2026.11.12`) so the plugin is
+typechecked against the minimum plugin API it declares. CI also runs the typecheck and unit tests
+against the `latest` and `beta` OpenClaw releases (the `beta` job may fail without failing the run).
+To raise the minimum, change the devDependency, the peerDependency, `openclaw.install.minHostVersion`,
+`openclaw.compat.pluginApi`, `openclaw.build.openclawVersion` and the first CI matrix entry together;
+CI fails if they disagree.
 
 If you work behind an egress proxy, the unit tests' loopback mock server needs
 `NO_PROXY=127.0.0.1,localhost,::1` (and `no_proxy` likewise); unset `NODE_USE_ENV_PROXY` if it is set.
