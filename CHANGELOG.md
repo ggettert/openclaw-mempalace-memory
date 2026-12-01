@@ -14,6 +14,10 @@ stable release moves it.
 
 ### Added
 
+- `/mempalace_why`: in the owner's private chat, shows what auto-recall added on the last turn
+  (wing, room, distance, drawer id, a short redacted preview), the cut-off and the closest dropped
+  distance, or the skip reason. Anywhere else it answers `Not available in this chat.` State is in
+  memory only, per agent and session, at most 200 sessions.
 - When a loopback palace refuses the connection (the local hub isn't running), the log line and
   `/mempalace_status` `last error` add a fixed hint, ``(is `mempalace serve` running?)``. It names
   no host or port. Remote URLs and other errors are unchanged.

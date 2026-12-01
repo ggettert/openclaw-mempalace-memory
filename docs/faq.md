@@ -214,6 +214,17 @@ ones are hidden.
   [Troubleshooting](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md#mempalace_status)).
   If most injected recalls sit just under the cut-off and don't help, lower it. If dropped hits
   cluster just above it and you miss memories you expected, raise it in steps of 0.05.
+- **Check one turn.** After a turn in your private chat, `/mempalace_why` lists each recalled
+  memory's distance, wing, room and drawer id, the cut-off and the closest dropped distance:
+
+  ```text
+  Last auto-recall for agent main in this chat, 2026-12-01T23:40:12.345Z (query 41 chars):
+  - 0.412 decisions/deploys drawer_decisions_deploys_1a2b "Deploy window is Tuesday mornings."
+  - 0.583 grace/preferences drawer_grace_preferences_9f8e "Grace prefers morning deploys"
+  cut-off (maxDistance) 0.600; closest dropped 0.615.
+  ```
+
+  A useful memory at 0.583 and noise at 0.615 means the cut-off is about right.
 - **Short messages are never searched.** Auto-recall skips messages under 3 words (`ok`,
   `status?`, `yes please`). For scripts written without spaces (Chinese, Japanese, Thai, Lao,
   Khmer, Myanmar), every two characters count as one word, so a question needs about 5 characters.

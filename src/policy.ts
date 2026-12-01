@@ -767,6 +767,15 @@ export function drawerPreview(text: string, max = 100): string {
 }
 
 /**
+ * A one-line preview of a recalled drawer for `/mempalace_why`: the text after any capture header,
+ * redacted like a capture (redactSecrets, on a bounded slice so it stays linear), then clipped.
+ */
+export function recallPreview(text: string, max = 80): string {
+  const body = text.startsWith(`${HEADER} `) ? text.slice(text.indexOf("\n") + 1 || text.length) : text;
+  return clip(neutralize(redactSecrets(body.slice(0, 1000))).trim(), max);
+}
+
+/**
  * True for a session that isn't a human chat: a subagent, cron, ACP or heartbeat session, or a
  * missing key. memory_forget isn't offered there.
  */

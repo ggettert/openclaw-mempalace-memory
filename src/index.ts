@@ -45,6 +45,7 @@ import {
   FORGET_AUTO_DELETE_MAX_DISTANCE,
   FORGET_CANDIDATE_MAX_DISTANCE,
   FORGET_CANDIDATES,
+  PROBE_MARGIN,
   addDrawer,
   agentScope,
   conversationScope,
@@ -73,6 +74,7 @@ import {
   cleanUserText,
   drawerPreview,
   escapeHeader,
+  recallPreview,
   formatRecallContext,
   noteContent,
   fromSession,
@@ -473,6 +475,87 @@ function registerPlugin(api: OpenClawPluginApi): void {
     },
   });
 
+  // /mempalace_why: what auto-recall did on the last turn of each owner-private session, so the owner
+  // can see why something was recalled and tune maxDistance. In memory only, keyed by agent and
+  // session, bounded (LRU), never logged or persisted; it holds only what the command shows. A turn
+  // whose host-minted audience isn't owner-private removes the session's record, so the command
+  // never shows recall to a chat that couldn't see it.
+  type WhyItem = { wing: string; room: string; id: string; distance: number; preview: string };
+  type WhyRecord = {
+    at: string;
+    sessionId?: string;
+    queryChars?: number;
+    /** Skip reason (diagnostics name) when nothing was injected; "no-hits" when nothing was close enough. */
+    reason?: string;
+    items: WhyItem[];
+    cutoff?: number;
+    closestDropped?: number;
+  };
+  const lastRecall = new Map<string, WhyRecord>();
+  const MAX_WHY_SESSIONS = 200;
+  const whyKey = (agentId: string, sessionKey: string) => `${agentId}\u0000${sessionKey}`;
+  const noteRecall = (
+    ctx: AudienceContext & { sessionKey?: string; sessionId?: string },
+    agentId: string,
+    access: Access,
+    outcome: Omit<WhyRecord, "at" | "sessionId" | "items"> & { hits?: RecallHit[] },
+  ) => {
+    if (!ctx.sessionKey || isIncognitoSessionKey(ctx.sessionKey)) return;
+    const key = whyKey(agentId, ctx.sessionKey);
+    lastRecall.delete(key);
+    if (access.audience !== "owner-private") return;
+    const { hits = [], ...rest } = outcome;
+    lastRecall.set(key, {
+      ...rest,
+      at: new Date().toISOString(),
+      sessionId: ctx.sessionId ?? ctx.memoryAudience?.sessionId,
+      items: hits.map((hit) => ({
+        wing: neutralize(hit.wing).slice(0, 80),
+        room: neutralize(hit.room).slice(0, 80),
+        id: neutralize(hit.id).slice(0, 80),
+        distance: hit.distance,
+        preview: recallPreview(hit.text, 80),
+      })),
+    });
+    if (lastRecall.size > MAX_WHY_SESSIONS) lastRecall.delete(lastRecall.keys().next().value!);
+  };
+  const forgetWhy = (sessionKey?: string) => {
+    if (!sessionKey) return;
+    for (const key of [...lastRecall.keys()]) if (key.endsWith(`\u0000${sessionKey}`)) lastRecall.delete(key);
+  };
+  const WHY_REFUSED = "Not available in this chat. /mempalace_why answers only in the agent owner's private chat, after a turn there.";
+  const whyText = (ctx: { agentId?: string; sessionKey?: string; sessionId?: string }): string => {
+    const agentId = ctx.agentId?.trim() ? normalizeAgentId(ctx.agentId) : undefined;
+    if (!agentId || !ctx.sessionKey) return WHY_REFUSED;
+    const record = lastRecall.get(whyKey(agentId, ctx.sessionKey));
+    // A record exists only for an owner-private turn; it also has to be this session incarnation.
+    if (!record || (record.sessionId !== undefined && record.sessionId !== ctx.sessionId)) return WHY_REFUSED;
+    const d = (n: number) => n.toFixed(3);
+    const query = record.queryChars !== undefined ? ` (query ${record.queryChars} chars)` : "";
+    const cut = [
+      ...(record.cutoff !== undefined ? [`cut-off (maxDistance) ${d(record.cutoff)}`] : []),
+      ...(record.cutoff !== undefined ? [`closest dropped ${record.closestDropped !== undefined ? d(record.closestDropped) : `none within +${PROBE_MARGIN}`}`] : []),
+    ].join("; ");
+    const head = `Last auto-recall for agent ${agentId} in this chat, ${record.at}${query}:`;
+    if (record.items.length === 0) {
+      const why = record.reason === "no-hits" ? "no memory within the cut-off" : `skipped (${record.reason})`;
+      return [head, `nothing recalled: ${why}.`, ...(cut ? [`${cut}.`] : [])].join("\n");
+    }
+    return [
+      head,
+      ...record.items.map((item) => `- ${d(item.distance)} ${item.wing}/${item.room} ${item.id} "${item.preview}"`),
+      ...(cut ? [`${cut}.`] : []),
+    ].join("\n");
+  };
+  // Same authorization as /mempalace_status; the record check above decides what it shows.
+  api.registerCommand({
+    name: "mempalace_why",
+    description: "Show what MemPalace auto-recall added on the last turn in this chat",
+    requireAuth: true,
+    requiredScopes: ["operator.read"],
+    handler: (ctx) => ({ text: whyText(ctx) }),
+  });
+
   type Kind = "recall" | "store" | "forget";
   // memory_forget deletes: never in subagent, cron, ACP or heartbeat sessions, even owner-private ones.
   const offered = (ctx: OpenClawPluginToolContext, kind: Kind) => kind !== "forget" || !automationSession(ctx.sessionKey);
@@ -788,32 +871,39 @@ function registerPlugin(api: OpenClawPluginApi): void {
       const incognito = isIncognitoSessionKey(ctx.sessionKey);
       if (!incognito) rememberLiveAudience(ctx);
       const current = currentConfig();
+      let queryChars: number | undefined;
+      // Counts the skip and records it for /mempalace_why (owner-private turns only, see noteRecall).
+      const skip = (id: string, reason: string, access = memoryAccess(ctx, id, current)) => {
+        noteRecall(ctx, id, access, { reason, queryChars });
+        return diag.skip("recall", id, reason);
+      };
       // autoRecall off is shown in the status header, so it isn't counted per turn.
       if (!current.autoRecall) return undefined;
       if (incognito) return diag.skip("recall", label, "incognito");
       const authority = ctx.toolAuthority;
-      if (!authority) return diag.skip("recall", label, "no-tool-authority");
+      if (!authority) return skip(label, "no-tool-authority");
       authority.assertActive();
       const agentId = resolveEnabledAgentId(ctx.agentId);
-      if (!agentId) return diag.skip("recall", label, "memory-disabled");
+      if (!agentId) return skip(label, "memory-disabled");
       if (!authority.allows("memory_recall")) {
         // The host lists only the turn's active tools, and this plugin's own factory withholds
         // memory_recall where the audience may not recall (registerMemoryTool): turns the host
         // starts in a chat (settle, announce) get a conversation audience. Report that as the audience
         // reason; tool-policy only when the plugin would have offered the tool.
         const access = memoryAccess(ctx, agentId, current);
-        return diag.skip("recall", agentId, access.recall ? "tool-policy" : audienceReason(access.audience));
+        return skip(agentId, access.recall ? "tool-policy" : audienceReason(access.audience), access);
       }
       // An empty currentUserMessage means the turn has no text (e.g. image only); never fall back to
       // the prepared prompt, which carries channel metadata. Only legacy hosts omit the field.
       const raw = typeof event.currentUserMessage === "string" ? event.currentUserMessage : event.prompt;
       const query = cleanUserText(raw ?? "");
-      if (!query) return diag.skip("recall", agentId, "no-text");
+      if (!query) return skip(agentId, "no-text");
+      queryChars = query.length;
       // "ok", "status?", "yes please": too little meaning to search, and they pull in noise.
-      if (queryWords(query) < MIN_QUERY_WORDS) return diag.skip("recall", agentId, "short-query");
+      if (queryWords(query) < MIN_QUERY_WORDS) return skip(agentId, "short-query");
       const access = memoryAccess(ctx, agentId, current);
-      if (!access.recall) return diag.skip("recall", agentId, audienceReason(access.audience));
-      if (cooldown(agentId)) return diag.skip("recall", agentId, "back-off");
+      if (!access.recall) return skip(agentId, audienceReason(access.audience), access);
+      if (cooldown(agentId)) return skip(agentId, "back-off", access);
       try {
         // Over-fetch slightly: this session's own archived turns are already in context.
         const stats: SearchStats = {};
@@ -823,16 +913,24 @@ function registerPlugin(api: OpenClawPluginApi): void {
         authority.assertActive();
         const live = currentConfig();
         const after = memoryAccess(ctx, agentId, live);
-        if (!after.recall) return diag.skip("recall", agentId, audienceReason(after.audience));
+        if (!after.recall) return skip(agentId, audienceReason(after.audience), after);
         const inScope = recheck(live, agentId, access, after, found);
-        if (!inScope) return undefined;
+        // recheck counted scope-changed.
+        if (!inScope) return noteRecall(ctx, agentId, after, { reason: "scope-changed", queryChars });
         const hits = prepareHits(current, agentId, inScope, ctx.sessionKey, writtenIn(ctx.sessionKey)).slice(0, current.recallLimit);
         diag.recalled(agentId, hits.map((hit) => hit.distance), stats.closestDropped);
+        noteRecall(ctx, agentId, after, {
+          queryChars,
+          hits,
+          cutoff: scope.maxDistance,
+          closestDropped: stats.closestDropped,
+          ...(hits.length === 0 ? { reason: "no-hits" } : {}),
+        });
         if (hits.length === 0) return undefined;
         log("debug", `auto-recall injecting ${hits.length} memories for agent ${agentId}`);
         return { prependContext: formatRecallContext(hits) };
       } catch (error) {
-        diag.skip("recall", agentId, errorClass(error) === "timeout" ? "timeout" : "error");
+        skip(agentId, errorClass(error) === "timeout" ? "timeout" : "error", access);
         recordFailure(agentId, error);
         return undefined;
       }
@@ -942,6 +1040,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
   };
   const forgetSession = (sessionKey?: string) => {
     forgetYield(sessionKey);
+    forgetWhy(sessionKey);
     if (sessionKey) runEnds.delete(sessionKey);
   };
   // A reset or ended session never pairs across its old and new incarnation (sessionId is checked too).
@@ -1159,6 +1258,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       pendingYields.clear();
       runEnds.clear();
       writtenBySession.clear();
+      lastRecall.clear();
     },
   });
 
