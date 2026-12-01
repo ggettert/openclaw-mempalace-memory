@@ -351,6 +351,38 @@ export function automationRoomCollides(
   return isOwnerRoom(cfg, agentId, room) || isNotesTopic(allNotesRooms(cfg, agentId), room) || isSharedRoom(cfg, agentId, room);
 }
 
+/**
+ * Which of this agent's own archive rooms `memory_forget` may delete from: `notes` (its notes rooms,
+ * current and legacy `<agent id>-notes`, and their topics) or `capture` (its owner room and its
+ * `-cron` / `-heartbeat` / `-subagents` automation rooms). Anything else is out of scope: shared
+ * rooms (the agent's own, any rule's, any other `*-shared` room), other agents' rooms, and a notes
+ * room or topic that another configured agent's notes also land in (agentRooms mapping two agents to
+ * one room). Capture rooms can still be shared through archiveRoom, so the caller also checks each
+ * drawer's capture header (agent and source) before deleting.
+ */
+export function forgetRoomKind(
+  cfg: Pick<PalaceConfig, "conversations" | "agentRooms" | "archiveRoom">,
+  agentId: string,
+  room: string,
+): "notes" | "capture" | undefined {
+  const r = room.toLowerCase();
+  if (isSharedRoom(cfg, agentId, r) || r === legacySharedRoom(cfg, agentId)) return undefined;
+  if (r === ownerRoom(cfg, agentId) || automationRooms(cfg, agentId).includes(r)) return "capture";
+  const own = ownNotesRooms(cfg, agentId);
+  if (!own.some((n) => r === n || r.startsWith(`${n}-`))) return undefined;
+  // Another configured agent's owner, notes or notes-topic room that falls inside this agent's notes
+  // space is theirs, not ours.
+  const self = normalizeAgentId(agentId);
+  for (const [key, mapped] of cfg.agentRooms ?? []) {
+    if (key === self) continue;
+    if (r === safeRoom(mapped) || r === ownerRoom(cfg, key)) return undefined;
+    for (const n of [notesName(mapped), notesName(key)]) {
+      if (r === n || r.startsWith(`${n}-`)) return undefined;
+    }
+  }
+  return "notes";
+}
+
 const RULE_KEYS = new Set(["match", "recall", "capture", "recallWings", "archiveRoom"]);
 // Segments are separated by ":". Each is a literal, "*" (exactly one segment) or "**" (any number of
 // segments, including none). Mirrored in openclaw.plugin.json.
@@ -434,6 +466,19 @@ export function archiveScope(cfg: PalaceConfig, agentId: string, { shared = true
     }
   }
   return { wing: cfg.archiveWing, rooms, notesPrefixes: notes.map((n) => `${n}-`) };
+}
+
+/**
+ * Archive rooms `memory_forget` searches by query: the agent's own owner, notes (and topics) and
+ * automation rooms, never its shared rooms. Each hit is still checked with forgetRoomKind.
+ */
+export function forgetScope(cfg: PalaceConfig, agentId: string): ArchiveScope {
+  const notes = ownNotesRooms(cfg, agentId);
+  return {
+    wing: cfg.archiveWing,
+    rooms: new Set([ownerRoom(cfg, agentId), ...notes, ...automationRooms(cfg, agentId)]),
+    notesPrefixes: notes.map((n) => `${n}-`),
+  };
 }
 
 /** False for a drawer in another agent's archive room. */

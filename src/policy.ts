@@ -749,6 +749,22 @@ export function captureHeader(text: string): Record<string, string> | undefined 
   );
 }
 
+/** A short one-line preview of a drawer for memory_forget candidates: the text after any capture header. */
+export function drawerPreview(text: string, max = 100): string {
+  const body = text.startsWith(`${HEADER} `) ? text.slice(text.indexOf("\n") + 1 || text.length) : text;
+  return clip(neutralize(body.slice(0, max * 2)).trim(), max);
+}
+
+/**
+ * True for a session that isn't a human chat: a subagent, cron, ACP or heartbeat session, or a
+ * missing key. Tools that delete memory aren't offered there (see memory_forget).
+ */
+export function automationSession(sessionKey: string | undefined): boolean {
+  const key = sessionKey?.trim();
+  if (!key) return true;
+  return isSubagentSessionKey(key) || isCronSessionKey(key) || isAcpSessionKey(key) || /(^|:)heartbeat(:|$)/i.test(key);
+}
+
 /** True when an archived turn (see captureContent) came from the given session. */
 export function fromSession(text: string, sessionKey: string | undefined): boolean {
   return Boolean(sessionKey) && captureHeader(text)?.session === sessionKey;
@@ -789,13 +805,23 @@ export function neutralize(text: string, { keepNewlines = false } = {}): string 
   return out.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim();
 }
 
-export function formatRecallContext(hits: RecallHit[], maxChars = 600, nonce = randomBytes(4).toString("hex")): string {
+/**
+ * The untrusted-data block for recalled hits. `ids` (the memory_recall tool only, never auto-recall)
+ * adds each hit's drawer id, the logical id for a chunked drawer, for memory_forget and memory.get.
+ */
+export function formatRecallContext(
+  hits: RecallHit[],
+  maxChars = 600,
+  nonce = randomBytes(4).toString("hex"),
+  { ids = false }: { ids?: boolean } = {},
+): string {
   if (hits.length === 0) return "";
   const tag = `${RECALL_TAG}-${nonce}`;
   const lines = hits.map((hit, i) => {
     const label = `[${neutralize(hit.wing).slice(0, 80)}/${neutralize(hit.room).slice(0, 80)}]`;
+    const id = ids ? ` (id ${neutralize(hit.id).slice(0, 300)})` : "";
     const origin = hit.shared ? " (from a shared conversation, not the owner)" : "";
-    return `${i + 1}. ${label}${origin} ${clip(neutralize(hit.text.slice(0, maxChars * 2)), maxChars)}`;
+    return `${i + 1}. ${label}${id}${origin} ${clip(neutralize(hit.text.slice(0, maxChars * 2)), maxChars)}`;
   });
   return [
     `<${tag}>`,

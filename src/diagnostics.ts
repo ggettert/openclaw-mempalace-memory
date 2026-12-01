@@ -34,6 +34,12 @@ export type AgentCounters = {
   recall: { injected: number; noHits: number; skipped: Reasons; distance: DistanceTelemetry };
   /** `paired`: queued captures that joined a yielded human turn with its settle reply. */
   capture: { queued: number; paired: number; written: number; alreadyPresent: number; dropped: number; failed: number; skipped: Reasons };
+  /**
+   * memory_forget outcomes: `deleted` drawers, `candidates` (a query listed choices, nothing
+   * deleted), `refused` (an id outside this agent's own notes and captured turns), `notFound`
+   * (no such drawer, or no candidate for a query), `failed` (palace error).
+   */
+  forget: { deleted: number; candidates: number; refused: number; notFound: number; failed: number };
   lastRecallAt?: string;
   lastCaptureAt?: string;
 };
@@ -80,6 +86,7 @@ export class Diagnostics {
           distance: { bestInjected: histogram(), closestDropped: histogram([NONE_DROPPED]) },
         },
         capture: { queued: 0, paired: 0, written: 0, alreadyPresent: 0, dropped: 0, failed: 0, skipped: {} },
+        forget: { deleted: 0, candidates: 0, refused: 0, notFound: 0, failed: 0 },
       };
       this.agents.set(key, counters);
     }
@@ -113,6 +120,10 @@ export class Diagnostics {
     }
     recall.distance.closestDropped[closestDropped === undefined ? NONE_DROPPED : distanceBucket(closestDropped)]!++;
     counters.lastRecallAt = new Date().toISOString();
+  }
+
+  forgot(agentId: string, outcome: keyof AgentCounters["forget"]): void {
+    this.agent(agentId).forget[outcome]++;
   }
 
   captured(agentId: string, existed: boolean): void {
@@ -183,7 +194,7 @@ export function formatStatus(params: {
   const ids = Object.keys(params.agents).sort();
   if (ids.length === 0) lines.push("no recall or capture activity since the plugin loaded");
   for (const id of ids) {
-    const { recall, capture, lastRecallAt, lastCaptureAt } = params.agents[id]!;
+    const { recall, capture, forget, lastRecallAt, lastCaptureAt } = params.agents[id]!;
     lines.push(
       `agent ${id}: memory ${id === OVERFLOW ? "n/a (other agents)" : params.enabled(id) ? "enabled" : "disabled"}`,
       `  recall: ${recall.injected} injected, ${recall.noHits} no hits, last ${lastRecallAt ?? "never"}; skipped: ${reasons(recall.skipped)}`,
@@ -191,6 +202,13 @@ export function formatStatus(params: {
       `  capture: ${capture.queued} queued, ${capture.paired} paired, ${capture.written} written, ${capture.alreadyPresent} already present, ` +
         `${capture.dropped} dropped, ${capture.failed} failed, last ${lastCaptureAt ?? "never"}; skipped: ${reasons(capture.skipped)}`,
     );
+    // Shown once memory_forget has run for the agent, so status stays short where it isn't used.
+    if (forget && Object.values(forget).some((n) => n > 0)) {
+      lines.push(
+        `  forget: ${forget.deleted} deleted, ${forget.candidates} candidate lists, ${forget.refused} refused, ` +
+          `${forget.notFound} not found, ${forget.failed} failed`,
+      );
+    }
   }
   lines.push("Counters reset when the plugin reloads.");
   return lines.join("\n");

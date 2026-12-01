@@ -117,7 +117,7 @@ describe("registration", () => {
     globalThis.fetch = (...args) => (fetches++, realFetch(...args));
     try {
       const api = setup();
-      assert.deepEqual([...api.tools.keys()].sort(), ["memory_recall", "memory_store"]);
+      assert.deepEqual([...api.tools.keys()].sort(), ["memory_forget", "memory_recall", "memory_store"]);
       assert.deepEqual([...api.hooks.keys()].sort(), ["agent_end", "before_prompt_build", "before_reset", "llm_input", "session_end"]);
       assert.equal(api.hooks.get("before_prompt_build").opts.requiresToolAuthority, true);
       assert.deepEqual(api.capabilities[0].recallToolNames, ["memory_recall"]);
@@ -134,6 +134,7 @@ describe("registration", () => {
     entry.register(api);
     assert.equal(tool(api, "memory_recall"), null);
     assert.equal(tool(api, "memory_store", { agentId: "" }), null);
+    assert.equal(tool(api, "memory_forget"), null);
   });
 });
 
@@ -732,7 +733,7 @@ describe("audience", () => {
 
   test("memory tools are not offered outside owner-private sessions", () => {
     const api = setup();
-    for (const name of ["memory_recall", "memory_store"]) {
+    for (const name of ["memory_recall", "memory_store", "memory_forget"]) {
       assert.equal(tool(api, name, { agentId: "main", sessionKey: groupCtx.sessionKey, memoryAudience: groupCtx.memoryAudience }), null);
       assert.equal(tool(api, name, { agentId: "main", sessionKey: groupCtx.sessionKey }), null);
       assert.ok(tool(api, name));

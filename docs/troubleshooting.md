@@ -21,6 +21,7 @@ agent main: memory enabled
   recall: 41 injected, 9 no hits, last 2026-11-23T18:20:43.871Z; skipped: back-off 2, conversation-not-allowed 5, short-query 14, timeout 1
   recall distance: best injected <0.2 6, 0.2-0.3 11, 0.3-0.4 15, 0.4-0.5 7, 0.5-0.6 2; closest dropped 0.6-0.7 21, 0.7-0.8 12, none 17
   capture: 38 queued, 6 paired, 37 written, 1 already present, 0 dropped, 0 failed, last 2026-11-23T18:20:44.090Z; skipped: subagent 12, trigger:heartbeat 30, yielded 6
+  forget: 2 deleted, 1 candidate lists, 1 refused, 0 not found, 0 failed
 Counters reset when the plugin reloads.
 ```
 
@@ -52,6 +53,13 @@ nothing was close enough, then skips by [reason](#skip-reasons).
 their settle reply, `written` new drawers, `already present` drawers the palace already had,
 `dropped` writes refused because the queue was full or stopping, `failed` writes that gave up
 (after 3 attempts, or while stopping) and capture errors, then skips by reason.
+
+**`forget:`** `memory_forget` calls, shown once the agent has used it. `deleted` drawers removed,
+`candidate lists` queries that listed choices and deleted nothing, `refused` ids outside the agent's
+own notes and captured turns (see
+[Deleting memories](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#deleting-memories)),
+`not found` unknown ids and queries with no candidate, `failed` palace errors. These are tool
+outcomes, not skip reasons.
 
 **Limits.** Counters live in memory, per agent: up to 64 agents and 40 reasons each. Anything
 beyond that is grouped as `other`. They reset when the plugin reloads (any config edit). Gateway
@@ -174,6 +182,7 @@ keys.
 | `capture <job> dropped: …` | warn | A write gave up after 3 attempts, or while the plugin was stopping. |
 | `capture queue full or stopped; dropped <job>` | warn | 32 writes were already pending, or the plugin was stopping. |
 | `memory_store failed for agent <id>: …` | warn | A `memory_store` write failed. |
+| `memory_forget failed for agent <id>: …` | warn | A `memory_forget` lookup, search or delete failed. Nothing was deleted unless the palace finished the delete before the error. |
 | `stopped with <n> capture writes unfinished` | warn | Writes still pending after the 4 s drain on shutdown. |
 
 With `logLevel: "debug"`, debug lines appear at `info`, prefixed `[debug]`, including the server's
@@ -221,10 +230,16 @@ shows as `http` (`network error` in the log). Check the hub runs:
 **Recall adds unrelated memories.** Lower `maxDistance`, and keep raw code mirrors in
 `excludeWings`. See [tune the recall cut-off](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-tune-the-recall-cut-off).
 
-**`memory_recall` or `memory_store` is missing.** Both are offered only where the turn's audience
-allows them. `memory_store` exists only in the owner's private chats. In a shared chat,
-`memory_recall` needs a rule with `recall: true`. Also check the tool policy and
-`memory.search.enabled` for the agent.
+**`memory_recall`, `memory_store` or `memory_forget` is missing.** They're offered only where the
+turn's audience allows them. `memory_store` exists only in the owner's private chats, and
+`memory_forget` only in the owner's private chat sessions (not subagent, cron, ACP or heartbeat
+sessions). In a shared chat, `memory_recall` needs a rule with `recall: true`. Also check the tool
+policy and `memory.search.enabled` for the agent.
+
+**`memory_forget` says the memory "can't be forgotten here".** The drawer isn't one of the agent's
+own notes or owner-private captured turns: a shared room, another agent's room or turn, a hand-filed
+drawer in the owner room, or another wing. That's by design; delete it with the MemPalace tools if
+you mean to.
 
 **`memory_recall` says "Memory recall is unavailable right now."** The tool result names why:
 `not-allowed` (access changed since the tool was offered), `wing-out-of-scope` (the `wing`

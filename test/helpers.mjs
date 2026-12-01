@@ -89,7 +89,25 @@ export async function startMockPalace(opts = {}) {
       case "mempalace_get_drawer": {
         const d = state.drawers.get(args.drawer_id) ?? state.searchResults.find((r) => r.drawer_id === args.drawer_id);
         if (!d) return tool({ error: `Drawer not found: ${args.drawer_id}` });
-        return tool({ drawer_id: args.drawer_id, content: d.content ?? d.text, wing: d.wing, room: d.room, metadata: {} });
+        // A stored drawer may carry `metadata` (a chunk's parent_drawer_id) and `chunk_ids` (a logical
+        // drawer split into chunks), like MemPalace's get_drawer payload.
+        return tool({
+          drawer_id: args.drawer_id,
+          content: d.content ?? d.text,
+          wing: d.wing,
+          room: d.room,
+          metadata: d.metadata ?? {},
+          ...(d.chunk_ids ? { chunks: d.chunk_ids.length, chunk_ids: d.chunk_ids } : {}),
+        });
+      }
+      case "mempalace_delete_drawer": {
+        // Like MemPalace: a logical id removes its chunk rows too; a chunk id removes that row only.
+        const d = state.drawers.get(args.drawer_id);
+        if (!d) return tool({ success: false, error: `Drawer not found: ${args.drawer_id}` });
+        const ids = [args.drawer_id, ...(d.chunk_ids ?? [])];
+        for (const id of ids) state.drawers.delete(id);
+        if (Array.isArray(state.searchResults)) state.searchResults = state.searchResults.filter((r) => !ids.includes(r.drawer_id));
+        return tool({ success: true, drawer_id: args.drawer_id, deleted_ids: ids, chunks_deleted: d.chunk_ids?.length ?? 1 });
       }
       case "mempalace_add_drawer": {
         const hash = createHash("sha256").update(`${args.wing}|${args.room}|${args.content}`).digest("hex").slice(0, 24);

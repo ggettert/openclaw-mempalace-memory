@@ -20,6 +20,21 @@ stable release moves it.
 
 ### Added
 
+- `memory_forget` tool, as in OpenClaw's `memory-lancedb` (#39): delete by `memoryId` or by `query`
+  (exactly one). A query searches only the agent's own rooms. If exactly one hit is within cosine
+  distance 0.3 (similarity 0.7 or more) and it's within 0.1 (similarity above 0.9), it's deleted;
+  otherwise up to 5 candidates (id, room, preview) are listed and nothing is deleted. Deletes only
+  the agent's own drawers in `archiveWing`: its notes rooms and topics (current and legacy), and in
+  its owner and automation rooms only turns whose capture header names this agent and an
+  owner-private turn. Shared rooms, other agents' rooms and other wings are refused. Each drawer is
+  fetched and checked before the delete. A chunk id resolves to its drawer, and the whole drawer
+  (every chunk) is deleted. Offered only in owner-private turns of chat sessions: never in shared
+  conversations, subagent, cron, ACP or heartbeat sessions, or when memory is off. Declared
+  side-effecting in the manifest. `/mempalace_status` adds a `forget:` line (deleted, candidate
+  lists, refused, not found, failed) once the tool has run.
+- `memory_recall` results show each hit's drawer id, `(id drawer_…)`: the drawer's own id for a
+  chunked drawer, the same id Gateway `memory.get` and `memory_forget` take. Auto-recall blocks are
+  unchanged.
 - `captureAutomation: { cron, heartbeat, subagents }` (all `false` by default) archives the reply
   of automation runs of those kinds (#2). Only runs whose own host-minted memory audience is
   owner-private are archived. Shared-conversation automation is skipped (`automation-shared`), even

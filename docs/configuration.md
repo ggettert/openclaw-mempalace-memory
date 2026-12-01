@@ -143,6 +143,18 @@ Everything the plugin writes goes to `archiveWing`, in one of four kinds of room
   (for example an `agentRooms` value or a rule `archiveRoom` named `main-cron`), the run isn't
   archived (`room-collision`).
 
+**What `memory_forget` can delete.** Only drawers in `archiveWing` that belong to the agent:
+
+- its notes room and topics, current and legacy (`<agentId>-notes*`), unless another `agentRooms`
+  agent's owner or notes room falls in the same place;
+- its owner room and automation rooms, and there only turns the plugin captured for this agent in
+  an owner-private chat (the drawer's header must say `agent=<this agent>` and `source=private`), so
+  agents that share `archiveRoom` can't delete each other's turns.
+
+Never shared rooms, other agents' rooms or other wings. There's no option for this scope or for the
+query thresholds; see
+[Deleting memories](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#deleting-memories).
+
 ```json5
 config: {
   // ...
@@ -207,9 +219,11 @@ These live elsewhere in `openclaw.json` but affect the plugin.
   - `allowPromptInjection` (default `true`). `false` turns off auto-recall. Auto-capture keeps
     working, except on CLI-backed agents (`claude-cli`): there the plugin needs this hook to tell
     human turns apart, and skips turns as `provenance-unknown` without it.
-- **Tool policy.** If your tool policy uses a strict profile or allow list, allow `memory_recall`
-  and `memory_store` (for example with `tools.alsoAllow`). Auto-recall runs only when the turn's
-  tool policy allows `memory_recall`.
+- **Tool policy.** If your tool policy uses a strict profile or allow list, allow `memory_recall`,
+  `memory_store` and, if you want agents to delete their own memories, `memory_forget` (for example
+  with `tools.alsoAllow`). Auto-recall runs only when the turn's tool policy allows `memory_recall`.
+  `memory_forget` is declared side-effecting, like `memory_store`; deny it to keep agents from
+  deleting anything.
 - **Per-agent switch.** An agent with `memory.search.enabled: false` (in its agent entry, or
   inherited from the top-level `memory.search`) gets no recall, capture or memory tools.
 - **Agent skill.** The manifest declares the shipped skill with `"skills": ["./skills"]`.
@@ -230,7 +244,7 @@ These live elsewhere in `openclaw.json` but affect the plugin.
   - If the edit re-registers the plugin, the new instance logs `disabled until configured (…)` and
     does nothing.
   - If a running instance reads an invalid config (for example, with config reload off),
-    auto-recall, auto-capture, both tools and Gateway `memory.search` / `memory.get` stay off until
+    auto-recall, auto-capture, the memory tools and Gateway `memory.search` / `memory.get` stay off until
     it's valid again. The plugin logs a `warn` naming the problem (at most once per 10 minutes per
     error, never with secrets), and `/mempalace_status` shows `config: INVALID …`.
 - **Turning the plugin entry off** (`enabled: false`) stops recall and capture right away.
