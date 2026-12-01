@@ -162,8 +162,9 @@ gh workflow run security-scan.yml -f ref=main -f fail_on=suspicious   # or a tag
 
 - **NVIDIA SkillSpector** (pinned commit, static only): patterns for MCP least-privilege, tool
   poisoning, prompt leakage, memory poisoning, taint, YARA and supply chain. Fails on an active
-  HIGH/CRITICAL finding (`malicious`: CRITICAL only). Accept reviewed false positives in
-  `.github/skillspector-baseline.yaml`, with a reason.
+  HIGH/CRITICAL finding (`malicious`: CRITICAL only). There's no baseline: ClawHub runs SkillSpector
+  without our suppressions, so fix false positives in the source (rename the identifier, reword the
+  comment) rather than suppressing them.
 - **OpenClaw plugin-inspector**: offline compatibility checks. Report only.
 - **Tencent A.I.G skill-scan** (pinned PyPI version, opt-in): an LLM audit with a
   `normal|suspicious|malicious` verdict, the scanner that flagged `plugin/dist/config.js` on ClawHub.

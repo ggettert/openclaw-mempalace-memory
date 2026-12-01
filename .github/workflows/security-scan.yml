@@ -200,15 +200,13 @@ jobs:
           find "$RUNNER_TEMP/scan" -type f | sed "s#^$RUNNER_TEMP/scan/##" | sort
 
       # Static analysis only (--no-llm): this job never sees SCAN_LLM_API_KEY.
+      # No --baseline: ClawHub runs SkillSpector without our suppressions, so findings are fixed in code.
       - name: Run SkillSpector (static)
         id: scan
         run: |
           set +e -uo pipefail  # record the scanner exit code instead of stopping (bash -e is the default)
-          ARGS=(scan "$RUNNER_TEMP/scan" --no-llm --format sarif --output "$RUNNER_TEMP/skillspector.sarif")
-          if [[ -f .github/skillspector-baseline.yaml ]]; then
-            ARGS+=(--baseline .github/skillspector-baseline.yaml)
-          fi
-          .scanners/skillspector/.venv/bin/skillspector "${ARGS[@]}"
+          .scanners/skillspector/.venv/bin/skillspector scan "$RUNNER_TEMP/scan" --no-llm \
+            --format sarif --output "$RUNNER_TEMP/skillspector.sarif"
           CODE=$?
           echo "SkillSpector exit code: $CODE (0 = score <= 50, 1 = score > 50, 2 = error)"
           echo "exit_code=$CODE" >> "$GITHUB_OUTPUT"
