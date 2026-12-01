@@ -12,7 +12,7 @@ It connects to MemPalace over HTTP (MCP at a `…/mcp` URL).
 
 Package: `@ggettert/openclaw-mempalace-memory` · Plugin id: `mempalace-memory`
 
-> **Status: 2.0 prerelease (`2.0.0-alpha.x`).** Config keys may still change before 2.0.0. See the
+> **Status: 2.0 prerelease (`2.0.0-beta.x`).** Config keys may still change before 2.0.0. See the
 > [CHANGELOG](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md).
 >
 > - **Verified live** on OpenClaw 2026.11.5 with embedded agents: recall, capture,
@@ -21,8 +21,12 @@ Package: `@ggettert/openclaw-mempalace-memory` · Plugin id: `mempalace-memory`
 >   with a Bearer token.
 > - **Verified live** on OpenClaw 2026.11.12 with a Claude CLI agent: auto-recall, auto-capture,
 >   `memory_recall` and `memory_store` (including `agentRooms` notes rooms).
-> - **Published** to npm (from 2.0.0-alpha.6) and ClawHub (from 2.0.0-alpha.6).
-> - **Not yet verified:** shared-conversation rules, and delegated-turn pairing on Claude CLI agents.
+> - **Verified live** on OpenClaw 2026.11.12: a `conversations` rule for a Discord channel (recall
+>   limited to the rule's `recallWings`, turns captured to the `-shared` room, nothing in the
+>   owner's rooms).
+> - **Published** to npm (from 2.0.0-alpha.5) and ClawHub (from 2.0.0-alpha.6).
+> - **Not yet verified live:** `memory_forget`, `captureAutomation`, and delegated-turn pairing on
+>   Claude CLI agents.
 > - **Needs** OpenClaw 2026.11.5 or newer, and MemPalace 3.11 or newer (3.9 works but is
 >   [slow](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md#slow-or-partial-results)).
 >   Node.js is whatever your OpenClaw runs on.
@@ -78,13 +82,13 @@ More in the FAQ:
 
 ```bash
 # From ClawHub (OpenClaw's default source)
-openclaw plugins install @ggettert/openclaw-mempalace-memory@alpha
+openclaw plugins install @ggettert/openclaw-mempalace-memory@beta
 
 # Or from npm
-openclaw plugins install npm:@ggettert/openclaw-mempalace-memory@alpha
+openclaw plugins install npm:@ggettert/openclaw-mempalace-memory@beta
 ```
 
-- While only prereleases exist, pass `@alpha` or an exact version (`@2.0.0-alpha.6`). OpenClaw
+- While only prereleases exist, pass `@beta` or an exact version (`@2.0.0-beta.0`). OpenClaw
   won't install a prerelease without one.
 - An `npm:` install asks you to confirm, because npm isn't a trusted source by default. In scripts,
   review the package and pass `--force`.
@@ -134,7 +138,7 @@ Send your agent a message in a private chat, then send `/mempalace_status` there
 `last connect ok` and counters for the agent:
 
 ```text
-mempalace-memory 2.0.0-alpha.6 (auto-recall on, auto-capture on)
+mempalace-memory 2.0.0-beta.0 (auto-recall on, auto-capture on)
 palace: last connect ok at 2026-11-23T18:00:01.112Z; last ok 2026-11-23T18:20:44.090Z; last error none
 agent main: memory enabled
   recall: 1 injected, 0 no hits, last 2026-11-23T18:20:43.871Z; skipped: none
