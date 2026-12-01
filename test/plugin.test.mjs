@@ -894,7 +894,7 @@ describe("visible skips", () => {
         s.close(() => resolve(port));
       });
     });
-    const hint = `is \`mempalace serve\` running on 127.0.0.1:${port}?`;
+    const hint = "is `mempalace serve` running?";
     const api = createApi({ url: `http://127.0.0.1:${port}/mcp` });
     entry.register(api);
     api.services[0].start();
@@ -903,6 +903,7 @@ describe("visible skips", () => {
     await api.services[0].stop();
     assert.ok(api.logs.some(([level, m]) => level === "warn" && m === `mempalace-memory: warm-up failed, will retry lazily: network error (ECONNREFUSED) (${hint})`));
     assert.ok(api.logs.some(([level, m]) => level === "warn" && m.endsWith(`: network error (ECONNREFUSED) (${hint})`) && m.includes("recall failed")));
+    assert.ok(!api.logs.some(([, m]) => m.includes(`:${port}`) || m.includes("127.0.0.1")), "no host or port in logs");
     assert.match((await status(api)).text, new RegExp(`^palace: last connect failed at .+; last ok never; last error http at \\S+ \\(${hint.replace(/[.?`]/g, "\\$&")}\\)$`, "m"));
   });
 
@@ -917,8 +918,8 @@ describe("visible skips", () => {
     const fail = (url, fetch) => new McpHttpClient({ url, fetch }).callTool("mempalace_status", {}, 200).then(() => assert.fail("expected an error"), (e) => e);
 
     const local = await fail("http://localhost:8765/mcp", refused);
-    assert.equal(local.hint, "is `mempalace serve` running on localhost:8765?");
-    assert.equal(describeError(local), "network error (ECONNREFUSED) (is `mempalace serve` running on localhost:8765?)");
+    assert.equal(local.hint, "is `mempalace serve` running?");
+    assert.equal(describeError(local), "network error (ECONNREFUSED) (is `mempalace serve` running?)");
     for (const [url, fetch] of [
       ["https://palace.example.com/mcp", refused],
       ["http://127.0.0.1:8765/mcp", reset],
@@ -931,7 +932,7 @@ describe("visible skips", () => {
       diag.palaceError(error);
       assert.equal(diag.palace.lastError.hint, undefined);
     }
-    assert.equal(loopbackRefusedHint("http://[::1]/mcp"), "is `mempalace serve` running on [::1]:80?");
+    assert.equal(loopbackRefusedHint("http://[::1]/mcp"), "is `mempalace serve` running?");
     assert.equal(loopbackRefusedHint("https://palace.example.com:8765/mcp"), undefined);
   });
 

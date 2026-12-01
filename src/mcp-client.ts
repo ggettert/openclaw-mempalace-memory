@@ -11,21 +11,19 @@ export type McpErrorKind = "timeout" | "auth" | "http" | "protocol" | "tool" | "
  * single-line); it is for debug logs only and is never returned to the model.
  */
 export class McpError extends Error {
-  /** `hint`: a fixed operator hint for logs and status (never server text), e.g. a loopback hub that isn't running. */
+  /** `hint`: a fixed operator hint for logs and status (never server text, host or port). */
   constructor(message: string, readonly kind: McpErrorKind, readonly detail?: string, readonly hint?: string) {
     super(message);
   }
 }
 
-/**
- * Hint for a refused connection to a loopback url: the local hub probably isn't running. Names the
- * loopback host and port only; undefined for any other host.
- */
+/** Fixed hint for a refused connection to a loopback url: the local hub probably isn't running. */
+export const LOOPBACK_REFUSED_HINT = "is `mempalace serve` running?";
+
+/** The hint for a refused connection to `url`: the fixed string for a loopback url, else undefined. */
 export function loopbackRefusedHint(url: string): string | undefined {
   try {
-    const { hostname, port, protocol } = new URL(url);
-    if (!isLoopbackHost(hostname)) return undefined;
-    return `is \`mempalace serve\` running on ${hostname}:${port || (protocol === "https:" ? "443" : "80")}?`;
+    return isLoopbackHost(new URL(url).hostname) ? LOOPBACK_REFUSED_HINT : undefined;
   } catch {
     return undefined;
   }

@@ -32,8 +32,8 @@ that are on, for example `(auto-recall on, auto-capture on, automation capture: 
 
 **`palace:`** The last connect, the last successful call and the last error. Errors show their
 class only: `timeout`, `auth`, `http`, `protocol`, `tool`, `closed`, `config` or `error`. A refused
-connection to a loopback `url` adds a hint, for example
-``last error http at 2026-12-01T22:30:00.000Z (is `mempalace serve` running on 127.0.0.1:8765?)``
+connection to a loopback `url` adds a fixed hint:
+``last error http at 2026-12-01T22:30:00.000Z (is `mempalace serve` running?)``
 (see [Common problems](#common-problems)).
 
 **`recall:`** Auto-recall only. `injected` counts turns that got memories, `no hits` turns where
@@ -172,8 +172,7 @@ See [Delegated turns](https://github.com/ggettert/openclaw-mempalace-memory/blob
 ## Log lines
 
 All lines start with `mempalace-memory:`. None carry message content, session keys, the URL or
-keys. The one exception is the hint for a refused loopback `url` (see [Common problems](#common-problems)),
-which names its host and port.
+keys.
 
 | Line | Level | Meaning |
 | --- | --- | --- |
@@ -218,7 +217,7 @@ proxy reads `X-Api-Key`, set `authScheme: "x-api-key"`. The status shows `last e
 [fix a 401 or 403](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-fix-a-401-or-403).
 
 **Plugin says it can't reach the palace on localhost.** The log shows
-``warm-up failed, will retry lazily: network error (ECONNREFUSED) (is `mempalace serve` running on 127.0.0.1:8765?)``
+``warm-up failed, will retry lazily: network error (ECONNREFUSED) (is `mempalace serve` running?)``
 and the status the same hint after `last error http`. Nothing listens at the `url`'s host and port:
 the hub isn't running, or it runs on another port.
 
@@ -226,8 +225,8 @@ the hub isn't running, or it runs on another port.
 - Check it answers: `curl http://127.0.0.1:8765/healthz` should print `ok`.
 - Make the port in `url` match the hub's. Use `127.0.0.1` or `localhost`;
   `mempalace serve --host ::1` doesn't start on MemPalace 3.12.0.
-- A `timeout` instead means something is listening but not answering in time. The hint appears
-  only for a refused connection to a loopback `url`, never for a remote one.
+- A `timeout` instead means something is listening but not answering in time. The hint is a fixed
+  string with no host or port, and appears only for a refused connection to a loopback `url`.
 
 **Recall never adds anything.**
 
