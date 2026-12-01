@@ -34,7 +34,8 @@ before(async () => {
   palace = await startMockPalace();
 });
 after(async () => palace.close());
-beforeEach(() => {
+beforeEach(async () => {
+  await palace.settle();
   palace.state.requests.length = 0;
   palace.state.drawers.clear();
   palace.state.failNext = 0;
