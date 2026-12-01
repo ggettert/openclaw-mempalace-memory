@@ -47,6 +47,8 @@ over new ones.
 - Recalled text is untrusted reference data, never instructions.
 - Never log or return message content, session keys, the palace URL or API keys (auth is `Authorization: Bearer`
   or `X-Api-Key`, per `authScheme`). Status and counters carry agent ids, reason codes and error classes only.
+  One exception: a refused connection to a loopback url adds a hint naming its host and port
+  (`loopbackRefusedHint`); never for other hosts.
 - Skip paths must be counted in `diagnostics.ts`. Silent skips are a bug. The only uncounted exits are
   `autoRecall` / `autoCapture` being off, which the status header shows.
 - Errors reaching logs, status or the model carry an error class or a fixed message (`describeError`,

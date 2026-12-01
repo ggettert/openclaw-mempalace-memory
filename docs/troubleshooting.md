@@ -31,7 +31,10 @@ that are on, for example `(auto-recall on, auto-capture on, automation capture: 
 `config: INVALID, memory is off until fixed: …` line follows, with the reason.
 
 **`palace:`** The last connect, the last successful call and the last error. Errors show their
-class only: `timeout`, `auth`, `http`, `protocol`, `tool`, `closed`, `config` or `error`.
+class only: `timeout`, `auth`, `http`, `protocol`, `tool`, `closed`, `config` or `error`. A refused
+connection to a loopback `url` adds a hint, for example
+``last error http at 2026-12-01T22:30:00.000Z (is `mempalace serve` running on 127.0.0.1:8765?)``
+(see [Common problems](#common-problems)).
 
 **`recall:`** Auto-recall only. `injected` counts turns that got memories, `no hits` turns where
 nothing was close enough, then skips by [reason](#skip-reasons).
@@ -169,7 +172,8 @@ See [Delegated turns](https://github.com/ggettert/openclaw-mempalace-memory/blob
 ## Log lines
 
 All lines start with `mempalace-memory:`. None carry message content, session keys, the URL or
-keys.
+keys. The one exception is the hint for a refused loopback `url` (see [Common problems](#common-problems)),
+which names its host and port.
 
 | Line | Level | Meaning |
 | --- | --- | --- |
@@ -213,10 +217,17 @@ proxy reads `X-Api-Key`, set `authScheme: "x-api-key"`. The status shows `last e
 **`last error auth`, or a 401 / 403.** See
 [fix a 401 or 403](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-fix-a-401-or-403).
 
-**`warm-up failed`, or `last error http` / `timeout`, with a local hub.** A refused connection
-shows as `http` (`network error` in the log). Check the hub runs:
-`curl http://127.0.0.1:8765/healthz` should answer `ok`. Use `127.0.0.1` or `localhost` in `url`;
-`mempalace serve --host ::1` doesn't start on MemPalace 3.12.0.
+**Plugin says it can't reach the palace on localhost.** The log shows
+``warm-up failed, will retry lazily: network error (ECONNREFUSED) (is `mempalace serve` running on 127.0.0.1:8765?)``
+and the status the same hint after `last error http`. Nothing listens at the `url`'s host and port:
+the hub isn't running, or it runs on another port.
+
+- Start it: `mempalace serve` (127.0.0.1:8765 by default; `--port` to change it).
+- Check it answers: `curl http://127.0.0.1:8765/healthz` should print `ok`.
+- Make the port in `url` match the hub's. Use `127.0.0.1` or `localhost`;
+  `mempalace serve --host ::1` doesn't start on MemPalace 3.12.0.
+- A `timeout` instead means something is listening but not answering in time. The hint appears
+  only for a refused connection to a loopback `url`, never for a remote one.
 
 **Recall never adds anything.**
 

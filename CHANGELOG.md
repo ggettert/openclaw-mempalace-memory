@@ -12,6 +12,15 @@ stable release moves it.
 
 ## [Unreleased]
 
+### Added
+
+- When a loopback palace refuses the connection (the local hub isn't running), the log line and
+  `/mempalace_status` `last error` add a hint naming the configured host and port, for example
+  ``(is `mempalace serve` running on 127.0.0.1:8765?)``. Remote URLs and other errors are
+  unchanged.
+- README local setup: the plugin is another client of your MemPalace hub, linking MemPalace's
+  shared-brain guide; troubleshooting entry for a palace on localhost that can't be reached.
+
 ### Changed
 
 - **Needs OpenClaw 2026.11.12 or newer** (was 2026.11.5): `peerDependencies` and

@@ -1,4 +1,4 @@
-import type { AuthScheme } from "./config.js";
+import { isLoopbackHost, type AuthScheme } from "./config.js";
 
 const PROTOCOL_VERSION = "2025-06-18";
 /** Response body cap. A search or a get_drawer answer is a few hundred kB at most. */
@@ -11,8 +11,23 @@ export type McpErrorKind = "timeout" | "auth" | "http" | "protocol" | "tool" | "
  * single-line); it is for debug logs only and is never returned to the model.
  */
 export class McpError extends Error {
-  constructor(message: string, readonly kind: McpErrorKind, readonly detail?: string) {
+  /** `hint`: a fixed operator hint for logs and status (never server text), e.g. a loopback hub that isn't running. */
+  constructor(message: string, readonly kind: McpErrorKind, readonly detail?: string, readonly hint?: string) {
     super(message);
+  }
+}
+
+/**
+ * Hint for a refused connection to a loopback url: the local hub probably isn't running. Names the
+ * loopback host and port only; undefined for any other host.
+ */
+export function loopbackRefusedHint(url: string): string | undefined {
+  try {
+    const { hostname, port, protocol } = new URL(url);
+    if (!isLoopbackHost(hostname)) return undefined;
+    return `is \`mempalace serve\` running on ${hostname}:${port || (protocol === "https:" ? "443" : "80")}?`;
+  } catch {
+    return undefined;
   }
 }
 
@@ -127,7 +142,8 @@ export class McpHttpClient {
       }
       // fetch error messages can quote header values (the key); keep only the error code.
       const code = (error as { cause?: { code?: unknown } })?.cause?.code;
-      throw new McpError(`network error (${typeof code === "string" ? debugText(code) : "unknown"})`, "http");
+      const hint = code === "ECONNREFUSED" ? loopbackRefusedHint(this.opts.url) : undefined;
+      throw new McpError(`network error (${typeof code === "string" ? debugText(code) : "unknown"})`, "http", undefined, hint);
     }
     if (res.status >= 300 && res.status < 400) {
       await res.body?.cancel().catch(() => {});

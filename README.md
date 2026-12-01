@@ -61,7 +61,9 @@ mempalace serve        # listens on 127.0.0.1:8765, no token
   openclaw mcp set mempalace '{"url":"http://127.0.0.1:8765/mcp","transport":"streamable-http"}'
   ```
 
-- Setups that run MemPalace only over stdio aren't supported yet
+- The plugin is another client of your hub, as in MemPalace's
+  [shared-brain setup](https://mempalaceofficial.com/guide/shared-brain.html), so agents running
+  `mempalace-mcp` over stdio keep working alongside it. The plugin itself speaks HTTP only
   ([#26](https://github.com/ggettert/openclaw-mempalace-memory/issues/26)).
 
 More in the FAQ:
