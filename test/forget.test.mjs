@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, test } from "node:test";
 import entry from "../dist/index.js";
-import { forgetRoomKind, parseConfig } from "../dist/config.js";
+import { forgetKind, parseConfig, roomOwners } from "../dist/config.js";
 import { FORGET_AUTO_DELETE_MAX_DISTANCE, FORGET_CANDIDATE_MAX_DISTANCE } from "../dist/palace.js";
-import { captureContent } from "../dist/policy.js";
+import { captureContent, noteContent } from "../dist/policy.js";
 import { API_KEY, createApi, hit, humanCtx, startMockPalace, toolAuthority } from "./helpers.mjs";
 
 const WING = "openclaw_conversations";
@@ -93,15 +93,18 @@ describe("memory_forget: by id", () => {
   test("deletes this agent's own note, topic note and legacy notes room", async () => {
     const api = setup({ agentRooms: { main: "assistant" } });
     put("drawer_n1", "assistant-notes", "Grace likes tea");
-    put("drawer_n2", "assistant-notes-travel", "Window seat");
+    put("drawer_n2", "assistant-notes-travel", noteContent("main", "Window seat"));
     put("drawer_n3", "main-notes", "Old note before agentRooms");
+    put("drawer_n4", "assistant-notes-travel", "Aisle seat, stored before notes had a header");
     for (const id of ["drawer_n1", "drawer_n2", "drawer_n3"]) {
       const res = await forget(api, { memoryId: id });
       assert.equal(res.details.action, "deleted", id);
       assert.equal(res.details.id, id);
     }
+    // A topic room matches only by prefix: a headerless note there has no provable owner.
+    assert.equal((await forget(api, { memoryId: "drawer_n4" })).details.action, "refused");
     assert.deepEqual(deletes(), ["drawer_n1", "drawer_n2", "drawer_n3"]);
-    assert.equal(palace.state.drawers.size, 0);
+    assert.equal(palace.state.drawers.size, 1);
   });
 
   test("deletes this agent's own captured turn and automation capture", async () => {
@@ -285,24 +288,38 @@ describe("memory_forget: by query", () => {
 });
 
 describe("memory_forget: rooms and status", () => {
-  test("forgetRoomKind", () => {
+  test("forgetKind", () => {
     const cfg = parseConfig({
       url: "https://p.example/mcp",
       apiKey: "k",
       agentRooms: { main: "assistant", helper: "assistant-notes-helper" },
       conversations: [{ match: "agent:*:discord:channel:1", capture: true, archiveRoom: "assistant-notes-team" }],
     });
-    const kind = (room) => forgetRoomKind(cfg, "main", room);
+    const owners = roomOwners(cfg, "main", ["main", "helper"]);
+    // Headerless: exact rooms only, and only notes (capture rooms need a capture header).
+    const kind = (room) => forgetKind(cfg, owners, room, undefined, { candidate: true });
+    const own = (room, source = "note") => forgetKind(cfg, owners, room, { agent: "main", source });
     assert.equal(kind("assistant"), "capture");
     assert.equal(kind("assistant-cron"), "capture");
     assert.equal(kind("assistant-subagents"), "capture");
     assert.equal(kind("assistant-notes"), "notes");
-    assert.equal(kind("assistant-notes-travel"), "notes");
+    assert.equal(kind("assistant-notes-travel"), undefined, "a topic needs a header");
+    assert.equal(own("assistant-notes-travel"), "notes");
+    assert.equal(own("assistant-notes-travel", "shared"), undefined);
+    assert.equal(own("assistant", "note"), undefined, "a note header doesn't make a capture room's drawer forgettable");
+    assert.equal(own("assistant", "private"), "capture");
+    assert.equal(forgetKind(cfg, owners, "assistant", undefined), undefined, "a headerless drawer in a capture room");
+    assert.equal(forgetKind(cfg, owners, "assistant-notes-travel", { agent: "helper", source: "note" }), undefined);
     assert.equal(kind("main-notes"), "notes", "legacy <agent id>-notes");
     assert.equal(kind("assistant-shared"), undefined);
     assert.equal(kind("assistant-notes-team-shared"), undefined, "a rule's pre-beta.2 shared room inside the notes space");
-    assert.equal(kind("assistant-notes-helper"), undefined, "another agent's owner room");
-    assert.equal(kind("assistant-notes-helper-notes-x"), undefined, "another agent's notes topic");
+    // Another agent's rooms inside main's notes space: only drawers whose header names main.
+    for (const room of ["assistant-notes-helper", "assistant-notes-helper-notes-x"]) {
+      assert.equal(kind(room), undefined, room);
+      assert.equal(own(room), "notes", room);
+      assert.equal(owners.ambiguous(room), true, room);
+    }
+    assert.equal(owners.ambiguous("assistant-notes-travel"), false);
     assert.equal(kind("helper"), undefined);
     assert.equal(kind("main"), undefined, "agentRooms moved the owner room");
   });

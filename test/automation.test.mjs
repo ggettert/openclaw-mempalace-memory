@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, test } from "node:test";
 import entry from "../dist/index.js";
-import { archiveAllowed, archiveScope, automationRoom, automationRoomCollides, parseConfig } from "../dist/config.js";
+import { archiveAllowed, archiveScope, automationRoom, automationRoomCollides, parseConfig, roomIndex } from "../dist/config.js";
 import { automationKind, automationTurn, captureHeader } from "../dist/policy.js";
 import { API_KEY, createApi, emit, hit, startMockPalace, toolAuthority } from "./helpers.mjs";
 
@@ -243,10 +243,10 @@ describe("automation capture", () => {
 
   test("the owner recalls automation rooms; other agents don't", async () => {
     const cfg = parseConfig({ url: "https://p.example/mcp", apiKey: "k" });
-    const own = archiveScope(cfg, "main", { shared: false });
+    const own = archiveScope(cfg, "main", roomIndex(cfg, ["main"]), { shared: false });
     for (const room of ["main-cron", "main-heartbeat", "main-subagents"]) {
       assert.equal(archiveAllowed(own, "openclaw_conversations", room), true, room);
-      assert.equal(archiveAllowed(archiveScope(cfg, "wren", { shared: false }), "openclaw_conversations", room), false, room);
+      assert.equal(archiveAllowed(archiveScope(cfg, "wren", roomIndex(cfg, ["wren"]), { shared: false }), "openclaw_conversations", room), false, room);
     }
     palace.state.searchResults = [hit("drawer_openclaw_conversations_main-cron_1", "openclaw_conversations", 0.2, "Daily report: 3 deploys", "main-cron")];
     const api = setup();

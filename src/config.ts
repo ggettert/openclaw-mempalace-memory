@@ -257,27 +257,27 @@ export function ownNotesRooms(cfg: Pick<PalaceConfig, "agentRooms">, agentId: st
   return [...new Set([notesRoom(cfg, agentId), notesName(agentId)])];
 }
 
+/** The agent-independent part of ownerRooms and allNotesRooms; roomIndex computes it once. */
+type ConfigRooms = { notes: string[]; owners: string[] };
+function configRooms(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">): ConfigRooms {
+  const entries = [...(cfg.agentRooms ?? [])];
+  return {
+    notes: entries.flatMap(([key, room]) => [notesName(room), notesName(key)]),
+    owners: [...entries.map(([, room]) => safeRoom(room)), ...(cfg.archiveRoom ? [safeRoom(cfg.archiveRoom)] : [])],
+  };
+}
+
 /** Every notes room (no topic) the config names: this agent's, and each agentRooms agent's, current and legacy. */
-function allNotesRooms(cfg: Pick<PalaceConfig, "agentRooms">, agentId: string): Set<string> {
-  const rooms = new Set(ownNotesRooms(cfg, agentId));
-  for (const [key, room] of cfg.agentRooms ?? []) {
-    rooms.add(notesName(room));
-    rooms.add(notesName(key));
-  }
-  return rooms;
+function allNotesRooms(cfg: Pick<PalaceConfig, "agentRooms">, agentId: string, base = configRooms(cfg)): Set<string> {
+  return new Set([...ownNotesRooms(cfg, agentId), ...base.notes]);
 }
 
 const isNotesTopic = (notes: Set<string>, room: string) => [...notes].some((n) => room.startsWith(`${n}-`));
 const SHARED_SUFFIX = "-shared";
 
 /** Owner rooms: the agent's own room, every agentRooms room and archiveRoom, and every notes room (see allNotesRooms). */
-function ownerRooms(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">, agentId: string): Set<string> {
-  return new Set([
-    ownerRoom(cfg, agentId),
-    ...allNotesRooms(cfg, agentId),
-    ...[...(cfg.agentRooms?.values() ?? [])].map(safeRoom),
-    ...(cfg.archiveRoom ? [safeRoom(cfg.archiveRoom)] : []),
-  ]);
+function ownerRooms(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">, agentId: string, base = configRooms(cfg)): Set<string> {
+  return new Set([ownerRoom(cfg, agentId), ...allNotesRooms(cfg, agentId, base), ...base.owners]);
 }
 
 /**
@@ -302,12 +302,23 @@ export function sharedRoom(
   agentId: string,
   rule?: Pick<ConversationRule, "archiveRoom" | "match">,
 ): string {
+  const base = configRooms(cfg);
+  return sharedRoomIn(cfg, agentId, rule, allNotesRooms(cfg, agentId, base), ownerRooms(cfg, agentId, base));
+}
+
+/** sharedRoom with the agent's notes and owner rooms already computed (roomClaims reuses them). */
+function sharedRoomIn(
+  cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">,
+  agentId: string,
+  rule: Pick<ConversationRule, "archiveRoom" | "match"> | undefined,
+  notes: Set<string>,
+  owners: Set<string>,
+): string {
   const plain = joinRoom(ownerRoom(cfg, agentId), SHARED_SUFFIX);
-  const notes = allNotesRooms(cfg, agentId);
-  if (!rule) return isOwnerRoom(cfg, agentId, plain) || isNotesTopic(notes, plain) ? joinRoom(plain, SHARED_SUFFIX) : plain;
+  if (!rule) return owners.has(plain) || isNotesTopic(notes, plain) ? joinRoom(plain, SHARED_SUFFIX) : plain;
   const room = rule.archiveRoom ? safeRoom(rule.archiveRoom) : undefined;
   if (room && (notes.has(room) || isNotesTopic(notes, room))) return room;
-  if (room && !isOwnerRoom(cfg, agentId, room) && room !== plain) return room;
+  if (room && !owners.has(room) && room !== plain) return room;
   const hash = createHash("sha256").update(rule.match.toLowerCase()).digest("hex").slice(0, 8);
   return joinRoom(ownerRoom(cfg, agentId), `-${hash}${SHARED_SUFFIX}`);
 }
@@ -375,38 +386,6 @@ export function automationRoomCollides(
   return isOwnerRoom(cfg, agentId, room) || isNotesTopic(allNotesRooms(cfg, agentId), room) || isSharedRoom(cfg, agentId, room);
 }
 
-/**
- * Which of this agent's own archive rooms `memory_forget` may delete from: `notes` (its notes rooms,
- * current and legacy `<agent id>-notes`, and their topics) or `capture` (its owner room and its
- * `-cron` / `-heartbeat` / `-subagents` automation rooms). Anything else is out of scope: shared
- * rooms (the agent's own, any rule's, any other `*-shared` room), other agents' rooms, and a notes
- * room or topic that another configured agent's notes also land in (agentRooms mapping two agents to
- * one room). Capture rooms can still be shared through archiveRoom, so the caller also checks each
- * drawer's capture header (agent and source) before deleting.
- */
-export function forgetRoomKind(
-  cfg: Pick<PalaceConfig, "conversations" | "agentRooms" | "archiveRoom">,
-  agentId: string,
-  room: string,
-): "notes" | "capture" | undefined {
-  const r = room.toLowerCase();
-  if (isSharedRoom(cfg, agentId, r) || r === legacySharedRoom(cfg, agentId)) return undefined;
-  if (r === ownerRoom(cfg, agentId) || automationRooms(cfg, agentId).includes(r)) return "capture";
-  const own = ownNotesRooms(cfg, agentId);
-  if (!own.some((n) => r === n || r.startsWith(`${n}-`))) return undefined;
-  // Another configured agent's owner, notes or notes-topic room that falls inside this agent's notes
-  // space is theirs, not ours.
-  const self = normalizeAgentId(agentId);
-  for (const [key, mapped] of cfg.agentRooms ?? []) {
-    if (key === self) continue;
-    if (r === safeRoom(mapped) || r === ownerRoom(cfg, key)) return undefined;
-    for (const n of [notesName(mapped), notesName(key)]) {
-      if (r === n || r.startsWith(`${n}-`)) return undefined;
-    }
-  }
-  return "notes";
-}
-
 const RULE_KEYS = new Set(["match", "recall", "capture", "recallWings", "archiveRoom"]);
 // Segments are separated by ":". Each is a literal, "*" (exactly one segment) or "**" (any number of
 // segments, including none). Mirrored in openclaw.plugin.json.
@@ -471,45 +450,304 @@ function ruleAppliesTo(rule: ConversationRule, agentId: string): boolean {
   return second === undefined || second === "*" || second === "**" || second === agentId;
 }
 
+// ---------------------------------------------------------------------------------------------------
+// Room ownership. Every read and every memory_forget decision on the archive wing goes through
+// `owns` (archiveAllowed) or `forgetKind` below; nothing else grants access to an archive room.
+// ---------------------------------------------------------------------------------------------------
+
+/**
+ * How an agent's rooms claim an archive room: exactly, or as a notes-topic prefix (`<notes room>-`).
+ * `label` names where the claim comes from: a configured room name as written (before it is
+ * cleaned or cut) or the agent's own id, plus the kind of room. Two agents claiming a room under the
+ * same label share it on purpose (one archiveRoom, agentRooms value or rule archiveRoom); any other
+ * overlap is a collision.
+ */
+type RoomKind = "owner" | "notes" | "topic" | "automation" | "shared";
+type Claim = { room: string; kind: RoomKind; label: string };
+type AgentClaim = Claim & { agent: string };
+
+/**
+ * Every archive room an agent reads, in scope order (owner, notes, automation, shared; the first
+ * rooms get a server-side room filter, palace.ts MAX_ROOM_FANOUT). A `topic` claim is a prefix.
+ */
+function roomClaims(cfg: Pick<PalaceConfig, "conversations" | "agentRooms" | "archiveRoom">, agentId: string, base = configRooms(cfg)): Claim[] {
+  const id = normalizeAgentId(agentId);
+  const mapped = cfg.agentRooms?.get(id);
+  const configured = mapped ?? cfg.archiveRoom;
+  const origin = configured === undefined ? `id:${id}` : `room:${configured}`;
+  const claims: Claim[] = [{ room: ownerRoom(cfg, id), kind: "owner", label: `owner:${origin}` }];
+  // The current notes room, and the legacy `<agent id>-notes` when agentRooms moved it.
+  const notes: [string, string][] = [[notesName(mapped ?? id), mapped === undefined ? `notes:id:${id}` : `notes:room:${mapped}`]];
+  if (mapped !== undefined && notesName(id) !== notes[0]![0]) notes.push([notesName(id), `notes:id:${id}`]);
+  for (const [room, label] of notes) claims.push({ room, kind: "notes", label });
+  for (const kind of AUTOMATION_KINDS) claims.push({ room: automationRoom(cfg, id, kind), kind: "automation", label: `${kind}:${origin}` });
+  const allNotes = allNotesRooms(cfg, id, base);
+  const owners = ownerRooms(cfg, id, base);
+  claims.push({ room: sharedRoomIn(cfg, id, undefined, allNotes, owners), kind: "shared", label: `shared:default:${origin}` });
+  const legacy = legacySharedRoom(cfg, id);
+  if (legacy) claims.push({ room: legacy, kind: "shared", label: `shared:legacy:${origin}` });
+  for (const convRule of cfg.conversations) {
+    if (!convRule.capture || !ruleAppliesTo(convRule, id)) continue;
+    const room = sharedRoomIn(cfg, id, convRule, allNotes, owners);
+    const named = convRule.archiveRoom !== undefined && room === safeRoom(convRule.archiveRoom);
+    const label = named ? `shared:rule-room:${convRule.archiveRoom}` : `shared:rule-hash:${id}:${convRule.match.toLowerCase()}`;
+    claims.push({ room, kind: "shared", label });
+  }
+  for (const [room, label] of notes) claims.push({ room: `${room}-`, kind: "topic", label: `topic-${label}` });
+  return claims;
+}
+
+const covers = (claim: Claim, room: string) => (claim.kind === "topic" ? room.startsWith(claim.room) : room === claim.room);
+const MAX_CACHED_CLAIMS = 512;
+
+/** Who claims an archive room, from one agent's point of view (see roomIndex). */
+export type RoomOwners = {
+  readonly self: string;
+  /** This agent's rooms (roomClaims order); a `topic` room is a `<notes room>-` prefix. */
+  readonly rooms: readonly { room: string; kind: RoomKind }[];
+  /** False when the Gateway's agent list couldn't be read: headerless drawers are then no one's. */
+  readonly known: boolean;
+  /** One of this agent's exact rooms (owner, automation, notes or shared), not a notes topic. */
+  exact(room: string): boolean;
+  /** Another known agent claims the room under a different label (a collision). */
+  ambiguous(room: string): boolean;
+  /** Another known agent claims the room, even under the same label (a deliberate share). */
+  claimedByOthers(room: string): boolean;
+  /** `agentId` (known or not) claims the room under one of this agent's labels for it. */
+  sharesWith(room: string, agentId: string): boolean;
+};
+
+/** Every agent's room claims for one config, built lazily and cached per agent. */
+export type RoomIndex = {
+  readonly known: boolean;
+  owners(agentId: string): RoomOwners;
+  /** Agent pairs whose rooms overlap under different labels (empty when nothing collides). */
+  collisions(): { pairs: number; samples: string[] };
+};
+
+/** Cache key for roomIndex: every input the claims depend on. */
+export const roomIndexKey = (
+  cfg: Pick<PalaceConfig, "conversations" | "agentRooms" | "archiveRoom">,
+  agentIds: readonly string[] | undefined,
+) =>
+  JSON.stringify([
+    agentIds ?? null,
+    [...(cfg.agentRooms ?? [])],
+    cfg.archiveRoom ?? null,
+    cfg.conversations.map((r) => [r.match, r.capture, r.archiveRoom ?? null]),
+  ]);
+
+/**
+ * Room claims of every known agent: the Gateway's agent list (`agentIds`, required; undefined when
+ * it couldn't be read) plus every agentRooms key. Claims are compared after names are cleaned and
+ * cut. Callers keep one index per roomIndexKey; building it is the expensive part.
+ */
+export function roomIndex(cfg: Pick<PalaceConfig, "conversations" | "agentRooms" | "archiveRoom">, agentIds: readonly string[] | undefined): RoomIndex {
+  const known = agentIds !== undefined;
+  const agents = [...new Set([...(agentIds ?? []), ...(cfg.agentRooms?.keys() ?? [])].map(normalizeAgentId))].sort();
+  const base = configRooms(cfg);
+  const claimCache = new Map<string, Claim[]>();
+  const claimsOf = (agentId: string): Claim[] => {
+    const id = normalizeAgentId(agentId);
+    const cached = claimCache.get(id);
+    if (cached) return cached;
+    const claims = roomClaims(cfg, id, base);
+    if (claimCache.size < MAX_CACHED_CLAIMS) claimCache.set(id, claims);
+    return claims;
+  };
+  // Exact rooms and topic prefixes (each ends in "-"), keyed by room.
+  let table: { exact: Map<string, AgentClaim[]>; prefix: Map<string, AgentClaim[]> } | undefined;
+  const lookup = () => {
+    if (table) return table;
+    table = { exact: new Map(), prefix: new Map() };
+    for (const agent of agents) {
+      for (const claim of claimsOf(agent)) {
+        const map = claim.kind === "topic" ? table.prefix : table.exact;
+        map.set(claim.room, [...(map.get(claim.room) ?? []), { ...claim, agent }]);
+      }
+    }
+    return table;
+  };
+  /** Topic claims whose prefix the room starts with: only prefixes ending at one of its dashes. */
+  const prefixesOf = (room: string): AgentClaim[] => {
+    const found: AgentClaim[] = [];
+    for (let i = room.indexOf("-"); i >= 0; i = room.indexOf("-", i + 1)) found.push(...(lookup().prefix.get(room.slice(0, i + 1)) ?? []));
+    return found;
+  };
+  const covering = (room: string): AgentClaim[] => [...(lookup().exact.get(room) ?? []), ...prefixesOf(room)];
+  const ownersCache = new Map<string, RoomOwners>();
+  const owners = (agentId: string): RoomOwners => {
+    const self = normalizeAgentId(agentId);
+    const cached = ownersCache.get(self);
+    if (cached) return cached;
+    const labels = (claims: Claim[], room: string) => claims.filter((c) => covers(c, room)).map((c) => c.label);
+    const others = (room: string) => covering(room).filter((c) => c.agent !== self);
+    const result: RoomOwners = {
+      self,
+      rooms: claimsOf(self).map(({ room, kind }) => ({ room, kind })),
+      known,
+      exact: (room) => claimsOf(self).some((c) => c.kind !== "topic" && c.room === room.toLowerCase()),
+      ambiguous: (room) => {
+        const r = room.toLowerCase();
+        const theirs = others(r).map((c) => c.label);
+        return theirs.length > 0 && new Set([...labels(claimsOf(self), r), ...theirs]).size > 1;
+      },
+      claimedByOthers: (room) => others(room.toLowerCase()).length > 0,
+      sharesWith: (room, agentId) => {
+        const r = room.toLowerCase();
+        const mine = new Set(labels(claimsOf(self), r));
+        return labels(claimsOf(agentId), r).some((label) => mine.has(label));
+      },
+    };
+    if (ownersCache.size < MAX_CACHED_CLAIMS) ownersCache.set(self, result);
+    return result;
+  };
+  let found: { pairs: number; samples: string[] } | undefined;
+  const collisions = () => {
+    if (found) return found;
+    const { exact, prefix } = lookup();
+    const pairs = new Map<string, Set<string>>();
+    const show = (c: Claim) => (c.kind === "topic" ? `${c.room}*` : c.room);
+    const note = (x: AgentClaim, y: AgentClaim, room: string) => {
+      if (x.agent === y.agent || x.label === y.label) return;
+      const key = `${JSON.stringify(x.agent < y.agent ? x.agent : y.agent)} and ${JSON.stringify(x.agent < y.agent ? y.agent : x.agent)}`;
+      const rooms = pairs.get(key) ?? new Set<string>();
+      if (rooms.size < 3) rooms.add(JSON.stringify(room));
+      pairs.set(key, rooms);
+    };
+    for (const [room, claims] of exact) {
+      const all = [...claims, ...prefixesOf(room)];
+      for (const x of all) for (const y of all) note(x, y, room);
+    }
+    // Two notes-topic spaces, one inside (or equal to) the other.
+    for (const [room, claims] of prefix) {
+      const all = [...claims, ...prefixesOf(room.slice(0, -1))];
+      for (const x of claims) for (const y of all) note(x, y, show(x));
+    }
+    const samples = [...pairs].sort(([a], [b]) => a.localeCompare(b)).map(([agentsKey, rooms]) => `${agentsKey} (${[...rooms].join(", ")})`);
+    found = { pairs: pairs.size, samples };
+    return found;
+  };
+  return { known, owners, collisions };
+}
+
+/** Uncached owners of one agent's rooms, for one-off checks and tests. */
+export const roomOwners = (
+  cfg: Pick<PalaceConfig, "conversations" | "agentRooms" | "archiveRoom">,
+  agentId: string,
+  agentIds: readonly string[] | undefined,
+) => roomIndex(cfg, agentIds).owners(agentId);
+
+/** At most this many agent pairs are named in the collision warning and status line. */
+const MAX_COLLISION_SAMPLES = 3;
+
+/** The collision warning (one line), or undefined when no agent rooms overlap. */
+export function roomCollisionWarning(index: RoomIndex, { shareArchiveAcrossAgents = false } = {}): string | undefined {
+  const { pairs, samples } = index.collisions();
+  if (pairs === 0) return undefined;
+  const more = pairs > MAX_COLLISION_SAMPLES ? `, and ${pairs - MAX_COLLISION_SAMPLES} more` : "";
+  const scope = shareArchiveAcrossAgents ? "memory_forget" : "recall and memory_forget";
+  return (
+    `${pairs} pair${pairs === 1 ? " of agents has" : "s of agents have"} overlapping archive rooms: ` +
+    `${samples.slice(0, MAX_COLLISION_SAMPLES).join("; ")}${more}. There ${scope} use only drawers whose plugin header names the agent; ` +
+    "give one agent of each pair an agentRooms entry"
+  );
+}
+
+/** Plugin header fields that ownership depends on (see captureHeader in policy.ts). */
+export type OwnerHeader = { agent?: string; source?: string };
+
+/**
+ * The ownership rule, in one place. A drawer in one of the agent's archive rooms is its own when:
+ * - its plugin header names this agent; or
+ * - its header names another agent that claims the room under the same label (a deliberate share
+ *   such as one archiveRoom), and it isn't a note (notes are never shared); or
+ * - it has no header, sits in one of the agent's exact rooms (never a notes topic, matched only by
+ *   prefix), the Gateway's agent list is known, and no known agent claims the room differently.
+ */
+function owns(owners: RoomOwners, room: string, exact: boolean, header: OwnerHeader | undefined): boolean {
+  if (header?.agent) {
+    const agent = normalizeAgentId(header.agent);
+    if (agent === owners.self) return true;
+    return header.source !== "note" && owners.sharesWith(room, agent);
+  }
+  return exact && owners.known && !owners.ambiguous(room);
+}
+
+/**
+ * Which of this agent's own archive rooms a room is for `memory_forget` (from its cached claims):
+ * `notes` (its notes rooms, current and legacy `<agent id>-notes`, and their topics) or `capture`
+ * (its owner room and its `-cron` / `-heartbeat` / `-subagents` automation rooms). Shared rooms and
+ * other agents' rooms are neither.
+ */
+function forgetRoomKind(cfg: Pick<PalaceConfig, "conversations">, owners: RoomOwners, room: string): "notes" | "capture" | undefined {
+  const r = room.toLowerCase();
+  const kinds = owners.rooms.filter((c) => (c.kind === "topic" ? r.startsWith(c.room) : r === c.room)).map((c) => c.kind);
+  if (kinds.length === 0 || kinds.includes("shared")) return undefined;
+  if (kinds.includes("owner") || kinds.includes("automation")) return "capture";
+  // Up to 2.0.0-beta.1 a rule archiveRoom naming a notes room captured to `<room>-shared`.
+  if (cfg.conversations.some((c) => c.archiveRoom && joinRoom(safeRoom(c.archiveRoom), SHARED_SUFFIX) === r)) return undefined;
+  return "notes";
+}
+
+/**
+ * The whole memory_forget decision for one drawer: its room kind (forgetRoomKind) and its header.
+ * A header must name this agent: an owner-private turn in a capture room, a note or owner-private
+ * turn in a notes room. A headerless drawer qualifies only in an exact notes room no other known
+ * agent claims; `candidate` (listing search hits, whose later chunks carry no header) also accepts
+ * one in an exact capture room no other agent claims, since the whole drawer is checked again by id
+ * before anything is removed.
+ */
+export function forgetKind(
+  cfg: Pick<PalaceConfig, "conversations" | "agentRooms" | "archiveRoom">,
+  owners: RoomOwners,
+  room: string,
+  header: OwnerHeader | undefined,
+  { candidate = false } = {},
+): "notes" | "capture" | undefined {
+  const kind = forgetRoomKind(cfg, owners, room);
+  if (!kind) return undefined;
+  if (header?.agent) {
+    if (normalizeAgentId(header.agent) !== owners.self) return undefined;
+    const sources = kind === "capture" ? ["private"] : ["note", "private"];
+    return sources.includes(header.source ?? "") ? kind : undefined;
+  }
+  if (!owners.known || !owners.exact(room) || owners.claimedByOthers(room)) return undefined;
+  return kind === "notes" || candidate ? kind : undefined;
+}
+
 /** Archive rooms an agent may recall when the archive isn't shared across agents. */
-export type ArchiveScope = { wing: string; rooms: Set<string>; notesPrefixes: string[] };
+export type ArchiveScope = { wing: string; rooms: Set<string>; notesPrefixes: string[]; owners: RoomOwners };
+
+function scopeOf(cfg: PalaceConfig, agentId: string, index: RoomIndex, shared: boolean): ArchiveScope {
+  const owners = index.owners(agentId);
+  // Automation rooms hold owner-private captures only (the capture path requires that audience).
+  const rooms = owners.rooms.filter((r) => r.kind !== "topic" && (shared || r.kind !== "shared")).map((r) => r.room);
+  const notesPrefixes = owners.rooms.filter((r) => r.kind === "topic").map((r) => r.room);
+  return { wing: cfg.archiveWing, rooms: new Set(rooms), notesPrefixes, owners };
+}
 
 /** `shared: false` leaves out the agent's shared-conversation rooms (owner-private reads by default). */
-export function archiveScope(cfg: PalaceConfig, agentId: string, { shared = true } = {}): ArchiveScope | undefined {
-  if (cfg.shareArchiveAcrossAgents) return undefined;
-  // Order matters: the first rooms get a server-side room filter (palace.ts MAX_ROOM_FANOUT).
-  const notes = ownNotesRooms(cfg, agentId);
-  // Automation rooms hold owner-private captures only (the capture path requires that audience).
-  const rooms = new Set([ownerRoom(cfg, agentId), ...notes, ...automationRooms(cfg, agentId)]);
-  if (shared) {
-    rooms.add(sharedRoom(cfg, agentId));
-    const legacy = legacySharedRoom(cfg, agentId);
-    if (legacy) rooms.add(legacy);
-    for (const rule of cfg.conversations) {
-      if (rule.capture && ruleAppliesTo(rule, agentId)) rooms.add(sharedRoom(cfg, agentId, rule));
-    }
-  }
-  return { wing: cfg.archiveWing, rooms, notesPrefixes: notes.map((n) => `${n}-`) };
+export function archiveScope(cfg: PalaceConfig, agentId: string, index: RoomIndex, { shared = true } = {}): ArchiveScope | undefined {
+  return cfg.shareArchiveAcrossAgents ? undefined : scopeOf(cfg, agentId, index, shared);
 }
 
 /**
  * Archive rooms `memory_forget` searches by query: the agent's own owner, notes (and topics) and
- * automation rooms, never its shared rooms. Each hit is still checked with forgetRoomKind.
+ * automation rooms, never its shared rooms. Each hit is still checked with forgetKind.
  */
-export function forgetScope(cfg: PalaceConfig, agentId: string): ArchiveScope {
-  const notes = ownNotesRooms(cfg, agentId);
-  return {
-    wing: cfg.archiveWing,
-    rooms: new Set([ownerRoom(cfg, agentId), ...notes, ...automationRooms(cfg, agentId)]),
-    notesPrefixes: notes.map((n) => `${n}-`),
-  };
-}
+export const forgetScope = (cfg: PalaceConfig, agentId: string, index: RoomIndex): ArchiveScope => scopeOf(cfg, agentId, index, false);
 
-/** False for a drawer in another agent's archive room. */
-export function archiveAllowed(scope: ArchiveScope | undefined, wing: string, room: string): boolean {
+/**
+ * False for a drawer outside the scope's archive rooms or not this agent's own there (see owns).
+ * `header` is the drawer's plugin header (captureHeader), undefined when it has none.
+ */
+export function archiveAllowed(scope: ArchiveScope | undefined, wing: string, room: string, header: OwnerHeader | undefined): boolean {
   if (!scope || canon(wing) !== canon(scope.wing)) return true;
   const r = room.toLowerCase();
-  return scope.rooms.has(r) || scope.notesPrefixes.some((prefix) => r.startsWith(prefix));
+  const exact = scope.rooms.has(r);
+  if (!exact && !scope.notesPrefixes.some((prefix) => r.startsWith(prefix))) return false;
+  return owns(scope.owners, r, exact, header);
 }
 
 /** Hosts a MemPalace server on this machine listens on; the only ones where apiKey may be omitted. */

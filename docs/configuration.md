@@ -145,8 +145,9 @@ Everything the plugin writes goes to `archiveWing`, in one of four kinds of room
 
 **What `memory_forget` can delete.** Only drawers in `archiveWing` that belong to the agent:
 
-- its notes room and topics, current and legacy (`<agentId>-notes*`), unless another `agentRooms`
-  agent's owner or notes room falls in the same place;
+- its notes room, current and legacy (`<agentId>-notes`), and its note topics
+  (`<agentId>-notes-*`). In a topic, or a room another agent's rooms overlap, only notes whose
+  header names this agent (`agent=<id> source=note`);
 - its owner room and automation rooms, and there only turns the plugin captured for this agent in
   an owner-private chat (the drawer's header must say `agent=<this agent>` and `source=private`), so
   agents that share `archiveRoom` can't delete each other's turns.

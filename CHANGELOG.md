@@ -12,6 +12,25 @@ stable release moves it.
 
 ## [Unreleased]
 
+### Security
+
+- Overlapping agent rooms could leak or delete another agent's memory: agent `main` treated every
+  `main-notes-*` room as its own notes topic, including the rooms of agent `main-notes-finance`.
+  A room name prefix no longer grants access. In a notes topic, or in any room two agents claim
+  differently (checked across every agent the Gateway lists, shared and conversation rooms
+  included), recall, `memory.search` / `memory.get` and `memory_forget` use only drawers whose
+  plugin header names the agent. Without the Gateway's agent list, headerless drawers are skipped.
+  Overlaps are logged and shown in `/mempalace_status`. Headers aren't signed, and the raw
+  `mempalace_*` MCP tools bypass all of this.
+
+### Changed
+
+- `memory_store` notes start with a header naming the agent (`agent=<id> source=note`), and a
+  topic that overlaps another agent's room is refused (`room-collision`).
+- Headerless notes from earlier versions in topic rooms (`<notes room>-*`) or overlapping rooms are
+  no longer recalled or deletable through the plugin; see
+  [Agent isolation](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#agent-isolation).
+
 ## [2.0.0-beta.2] - 2026-12-01
 
 Security fix: a shared conversation's recall now reads only its own rule's room plus the rule's own

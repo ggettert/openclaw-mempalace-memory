@@ -737,7 +737,13 @@ export function captureContent(params: {
   ].join("\n\n");
 }
 
-/** Header fields of a captured drawer; only meaningful for drawers in the archive wing. */
+/**
+ * A `memory_store` note as the plugin writes it: a header naming the owning agent, then the text
+ * (already passed through escapeHeader, so the text can't forge a header).
+ */
+export const noteContent = (agentId: string, text: string) => `${HEADER} agent=${agentId.replace(/\s+/g, "_")} source=note\n\n${text}`;
+
+/** Header fields of a captured drawer or note; only meaningful for drawers in the archive wing. */
 export function captureHeader(text: string): Record<string, string> | undefined {
   const header = text.split("\n", 1)[0]!;
   if (!header.startsWith(`${HEADER} `)) return undefined;
@@ -747,6 +753,11 @@ export function captureHeader(text: string): Record<string, string> | undefined 
       return eq > 0 ? [field.slice(0, eq), field.slice(eq + 1)] : [field, ""];
     }),
   );
+}
+
+/** A note's text without its header (see noteContent); any other text unchanged. */
+export function shownText(text: string): string {
+  return captureHeader(text)?.source === "note" ? text.slice(text.indexOf("\n") + 1).replace(/^\n/, "") : text;
 }
 
 /** A short one-line preview of a drawer for memory_forget candidates: the text after any capture header. */
@@ -821,7 +832,7 @@ export function formatRecallContext(
     const label = `[${neutralize(hit.wing).slice(0, 80)}/${neutralize(hit.room).slice(0, 80)}]`;
     const id = ids ? ` (id ${neutralize(hit.id).slice(0, 300)})` : "";
     const origin = hit.shared ? " (from a shared conversation, not the owner)" : "";
-    return `${i + 1}. ${label}${id}${origin} ${clip(neutralize(hit.text.slice(0, maxChars * 2)), maxChars)}`;
+    return `${i + 1}. ${label}${id}${origin} ${clip(neutralize(shownText(hit.text.slice(0, maxChars * 2))), maxChars)}`;
   });
   return [
     `<${tag}>`,

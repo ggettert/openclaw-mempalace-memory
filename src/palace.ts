@@ -2,6 +2,7 @@ import {
   type ArchiveScope,
   type ConversationRule,
   type PalaceConfig,
+  type RoomIndex,
   archiveAllowed,
   archiveScope,
   canon,
@@ -10,7 +11,7 @@ import {
   wingAllowed,
 } from "./config.js";
 import { McpError, type McpHttpClient } from "./mcp-client.js";
-import { type RecallHit, sharedOrigin } from "./policy.js";
+import { type RecallHit, captureHeader, sharedOrigin } from "./policy.js";
 
 export { safeRoom };
 
@@ -67,11 +68,12 @@ export type SearchScope = Pick<PalaceConfig, "recallWings" | "excludeWings" | "m
 export function agentScope(
   cfg: PalaceConfig,
   agentId: string,
+  index: RoomIndex,
   { hideShared }: { hideShared: boolean },
 ): SearchScope {
   return {
     ...cfg,
-    archive: archiveScope(cfg, agentId, { shared: !hideShared }),
+    archive: archiveScope(cfg, agentId, index, { shared: !hideShared }),
     ...(hideShared ? { exclude: (hit: RecallHit) => sharedOrigin(cfg, agentId, hit) } : {}),
   };
 }
@@ -87,6 +89,7 @@ export function conversationScope(
   agentId: string,
   rule: ConversationRule,
   reserved: (room: string) => boolean,
+  index: RoomIndex,
 ): SearchScope {
   const room = sharedRoom(cfg, agentId, rule);
   const own = rule.capture && !reserved(room) && wingAllowed({ recallWings: rule.recallWings, excludeWings: [] }, cfg.archiveWing);
@@ -94,14 +97,15 @@ export function conversationScope(
     ...cfg,
     // The archive wing once: a second entry for it would repeat the room search.
     recallWings: [...(own ? [cfg.archiveWing] : []), ...(rule.recallWings ?? []).filter((w) => !own || canon(w) !== canon(cfg.archiveWing))],
-    archive: { wing: cfg.archiveWing, rooms: new Set(own ? [room] : []), notesPrefixes: [] },
+    // Same ownership rule as private recall: another agent's captures in an overlapping room stay out.
+    archive: { wing: cfg.archiveWing, rooms: new Set(own ? [room] : []), notesPrefixes: [], owners: index.owners(agentId) },
     conversation: true,
   };
 }
 
 /** The per-hit scope check searchCandidates applies, for re-checking hits against a newer scope. */
 export const hitInScope = (scope: SearchScope, hit: RecallHit) =>
-  wingAllowed(scope, hit.wing) && archiveAllowed(scope.archive, hit.wing, hit.room);
+  wingAllowed(scope, hit.wing) && archiveAllowed(scope.archive, hit.wing, hit.room, captureHeader(hit.text));
 
 function toHits(payload: any): RecallHit[] {
   const results = Array.isArray(payload?.results) ? payload.results.slice(0, MAX_RESULTS) : [];

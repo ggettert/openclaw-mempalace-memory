@@ -16,6 +16,7 @@ import {
   ownerRoom,
   parseConfig,
   reservedRoom,
+  roomIndex,
   roomNameWarnings,
   safeRoom,
   sharedRoom,
@@ -362,20 +363,25 @@ describe("agentRooms", () => {
 
   test("the owner still recalls notes stored under <agent id>-notes before the mapping applied", () => {
     const cfg = parseConfig({ ...base, agentRooms: { "bot-a5e4": "vesper" } });
-    const scope = archiveScope(cfg, "bot-a5e4", { shared: false });
+    const scope = archiveScope(cfg, "bot-a5e4", roomIndex(cfg, ["bot-a5e4"]), { shared: false });
     assert.deepEqual([...scope.rooms].slice(0, 2), ["vesper", "vesper-notes"], "the current rooms get the server-side filter");
-    for (const room of ["vesper", "vesper-notes", "vesper-notes-ops", "bot-a5e4-notes", "bot-a5e4-notes-ops"]) {
+    for (const room of ["vesper", "vesper-notes", "bot-a5e4-notes"]) {
       assert.equal(archiveAllowed(scope, "openclaw_conversations", room), true, room);
+    }
+    // A notes topic matches only by prefix: its notes must carry the owner's header.
+    for (const room of ["vesper-notes-ops", "bot-a5e4-notes-ops"]) {
+      assert.equal(archiveAllowed(scope, "openclaw_conversations", room, { agent: "bot-a5e4", source: "note" }), true, room);
+      assert.equal(archiveAllowed(scope, "openclaw_conversations", room), false, `headerless ${room}`);
     }
     for (const room of ["bot-a5e4", "wren-notes", "vesper-notesx", "main-notes-ops"]) {
       assert.equal(archiveAllowed(scope, "openclaw_conversations", room), false, room);
     }
-    const other = archiveScope(cfg, "wren", { shared: false });
+    const other = archiveScope(cfg, "wren", roomIndex(cfg, ["wren"]), { shared: false });
     for (const room of ["vesper-notes", "bot-a5e4-notes-ops"]) {
       assert.equal(archiveAllowed(other, "openclaw_conversations", room), false, `wren can't see ${room}`);
     }
     assert.deepEqual(
-      [...archiveScope(parseConfig(base), "main").rooms],
+      [...archiveScope(parseConfig(base), "main", roomIndex(parseConfig(base), ["main"])).rooms],
       ["main", "main-notes", "main-cron", "main-heartbeat", "main-subagents", "main-shared"],
     );
   });
@@ -481,8 +487,8 @@ describe("long room names", () => {
         const r = notesRoom(cfgCase, id, topic);
         assert.ok(r.startsWith(`${notesRoom(cfgCase, id)}-`), `${topic}: ${r}`);
         assert.ok(valid(r), r);
-        const scope = archiveScope(cfgCase, id, { shared: false });
-        assert.equal(archiveAllowed(scope, "openclaw_conversations", r), true, `the owner recalls ${r}`);
+        const scope = archiveScope(cfgCase, id, roomIndex(cfgCase, [id]), { shared: false });
+        assert.equal(archiveAllowed(scope, "openclaw_conversations", r, { agent: id, source: "note" }), true, `the owner recalls ${r}`);
       }
     }
   });
@@ -528,12 +534,12 @@ describe("long room names", () => {
   test("an owner room over 53 characters still recalls shared turns stored under the old uncut name", () => {
     const cfg = parseConfig({ ...base, agentRooms: { main: long(58) } });
     const legacy = `${long(58)}-shared`;
-    const scope = archiveScope(cfg, "main");
+    const scope = archiveScope(cfg, "main", roomIndex(cfg, ["main"]));
     assert.equal(archiveAllowed(scope, "openclaw_conversations", sharedRoom(cfg, "main")), true);
     assert.equal(archiveAllowed(scope, "openclaw_conversations", legacy), true);
-    assert.equal(archiveAllowed(archiveScope(cfg, "main", { shared: false }), "openclaw_conversations", legacy), false);
+    assert.equal(archiveAllowed(archiveScope(cfg, "main", roomIndex(cfg, ["main"]), { shared: false }), "openclaw_conversations", legacy), false);
     assert.equal(isSharedRoom(cfg, "main", legacy), true);
-    assert.equal(archiveAllowed(archiveScope(cfg, "wren"), "openclaw_conversations", legacy), false);
+    assert.equal(archiveAllowed(archiveScope(cfg, "wren", roomIndex(cfg, ["wren"])), "openclaw_conversations", legacy), false);
   });
 
   test("a shared room that still lands on a configured room is not written (fail closed)", async () => {

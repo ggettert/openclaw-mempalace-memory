@@ -4,8 +4,9 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, test } from "node:test";
 import entry from "../dist/index.js";
-import { parseConfig, sharedRoom } from "../dist/config.js";
+import { parseConfig, roomIndex, sharedRoom } from "../dist/config.js";
 import { conversationScope, hitInScope } from "../dist/palace.js";
+import { noteContent } from "../dist/policy.js";
 import { API_KEY, createApi, hit, humanCtx, startMockPalace, toolAuthority, turn } from "./helpers.mjs";
 
 const ARCHIVE = "openclaw_conversations";
@@ -42,7 +43,7 @@ function seed({ roomA, roomB }) {
   return [
     ...chunked("drawer_owner", "main", priv(), "owner private"),
     hit("drawer_notes", ARCHIVE, 0.06, "owner note about deploy", "main-notes"),
-    hit("drawer_topic", ARCHIVE, 0.06, "owner topic note about deploy", "main-notes-travel"),
+    hit("drawer_topic", ARCHIVE, 0.06, noteContent("main", "owner topic note about deploy"), "main-notes-travel"),
     ...chunked("drawer_cron", "main-cron", priv("main", " automation=cron"), "cron report"),
     ...chunked("drawer_old", "main-shared", shared("main", A), "old default room"),
     ...chunked("drawer_a", roomA, shared("main", A), "conversation A"),
@@ -229,7 +230,7 @@ describe("shared-conversation recall scope", () => {
   test("an archiveRoom naming the owner room or the old <owner>-shared room never reads main-shared", async () => {
     for (const archiveRoom of ["main", "MAIN", "main-shared"]) {
       const cfg = parseConfig(config({ conversations: [ruleA({ archiveRoom })] }));
-      assert.deepEqual([...conversationScope(cfg, "main", cfg.conversations[0], () => false).archive.rooms], [RA], archiveRoom);
+      assert.deepEqual([...conversationScope(cfg, "main", cfg.conversations[0], () => false, roomIndex(cfg, ["main"])).archive.rooms], [RA], archiveRoom);
       const all = [...chunked("drawer_old", "main-shared", shared("main", B), "old default room"), ...chunked("drawer_a", RA, shared("main", A), "conversation A")];
       palace.state.searchResults = all;
       palace.state.ignoreSearchFilters = true;
@@ -306,7 +307,7 @@ describe("shared-conversation recall scope", () => {
       conversations: [ruleA({ archiveRoom: "team-a", recallWings: [ARCHIVE, "projects"] }), ruleB({ archiveRoom: "team-b" })],
     });
     const none = () => false;
-    const scope = conversationScope(cfg, "main", cfg.conversations[0], none);
+    const scope = conversationScope(cfg, "main", cfg.conversations[0], none, roomIndex(cfg, ["main"]));
     const all = seed({ roomA: "team-a", roomB: "team-b" });
     const check = (h) => hitInScope(scope, { id: h.drawer_id, wing: h.wing, room: h.room, text: h.text });
     assert.deepEqual(all.filter(check).map((h) => h.drawer_id).sort(), [...OWN_A, "drawer_projects"]);
@@ -316,7 +317,7 @@ describe("shared-conversation recall scope", () => {
     assert.equal(raw("team-b"), false);
     assert.equal(raw("x", "family"), false, "global recallWings never applies");
     // A rule that doesn't capture, or whose room is reserved, has no archive room at all.
-    for (const s of [conversationScope(cfg, "main", { ...cfg.conversations[0], capture: false }, none), conversationScope(cfg, "main", cfg.conversations[0], () => true)]) {
+    for (const s of [conversationScope(cfg, "main", { ...cfg.conversations[0], capture: false }, none, roomIndex(cfg, ["main"])), conversationScope(cfg, "main", cfg.conversations[0], () => true, roomIndex(cfg, ["main"]))]) {
       assert.equal(s.archive.rooms.size, 0);
       assert.equal(hitInScope(s, { id: "drawer_z", wing: ARCHIVE, room: "team-a", text: "x" }), false);
     }
@@ -332,7 +333,9 @@ describe("shared-conversation recall scope", () => {
       const res = await setup({ shareArchiveAcrossAgents, conversations: rules }).tools.get("memory_recall")(owner).execute("t", { query: "deploy", limit: 10 });
       const ownerOnly = [
         "drawer_cron_chunk_000000", "drawer_cron_chunk_000001", "drawer_decisions", "drawer_family", "drawer_notes",
-        "drawer_owner_chunk_000000", "drawer_owner_chunk_000001", "drawer_projects", "drawer_topic",
+        "drawer_owner_chunk_000000", "drawer_owner_chunk_000001", "drawer_projects",
+        // A headerless note in a topic room has no provable owner while the archive is per agent.
+        ...(shareArchiveAcrossAgents ? ["drawer_topic"] : []),
       ];
       assert.deepEqual(ids(res), ownerOnly);
       // memory_recall returns at most 10: keep the shared drawers and one note.
