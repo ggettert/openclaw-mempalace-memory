@@ -12,6 +12,12 @@ stable release moves it.
 
 ## [Unreleased]
 
+## [2.0.0-beta.3] - 2026-12-01
+
+Security fix: overlapping agent room names no longer let one agent recall or delete another
+agent's memories. Notes saved before this release in topic rooms must be re-saved. Published under
+the `beta` dist-tag on npm and ClawHub.
+
 ### Security
 
 - Overlapping agent rooms could leak or delete another agent's memory: agent `main` treated every
@@ -560,7 +566,8 @@ Not published. Its changes first ship in 2.0.0-alpha.2.
 - Public release setup: MIT license, `package-lock.json`, CI with version-sync and
   package-contents checks, and release, npm (trusted publishing) and ClawHub workflows.
 
-[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0-beta.2...HEAD
+[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0-beta.3...HEAD
+[2.0.0-beta.3]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-beta.3
 [2.0.0-beta.2]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-beta.2
 [2.0.0-beta.1]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-beta.1
 [2.0.0-beta.0]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-beta.0
