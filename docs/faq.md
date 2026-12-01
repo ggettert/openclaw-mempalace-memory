@@ -379,7 +379,7 @@ them on), and shared chats with no rule are never saved.
 openclaw plugins update mempalace-memory
 ```
 
-OpenClaw keeps the release line you installed from (`@alpha` stays on alpha). Read the
+OpenClaw keeps the release line you installed from (`@beta` stays on beta; coming from `@alpha`, reinstall with `@beta`). Read the
 [CHANGELOG](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md) first:
 during the 2.0 prerelease, config keys may still change. Coming from 2.0.0-alpha.3 or earlier with
 a server that reads `X-Api-Key`? Set `authScheme: "x-api-key"` right after

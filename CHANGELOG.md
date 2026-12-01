@@ -12,6 +12,13 @@ stable release moves it.
 
 ## [Unreleased]
 
+## [2.0.0-beta.0] - 2026-12-01
+
+First beta. Adds `memory_forget` (parity with OpenClaw's `memory-lancedb`) and opt-in capture of
+automation runs, and corrects recall skip reasons. Verified live on OpenClaw 2026.11.12 with a
+Claude CLI agent, including a `conversations` rule in a Discord channel. Published under the `beta`
+dist-tag on npm and ClawHub.
+
 ### Changed
 
 - Skill: sharing recalled memories in a shared conversation now depends on who can read the reply,
@@ -501,7 +508,8 @@ Not published. Its changes first ship in 2.0.0-alpha.2.
 - Public release setup: MIT license, `package-lock.json`, CI with version-sync and
   package-contents checks, and release, npm (trusted publishing) and ClawHub workflows.
 
-[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0-alpha.6...HEAD
+[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0-beta.0...HEAD
+[2.0.0-beta.0]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-beta.0
 [2.0.0-alpha.6]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-alpha.6
 [2.0.0-alpha.5]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-alpha.5
 [2.0.0-alpha.4]: https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md#200-alpha4---2026-11-24
