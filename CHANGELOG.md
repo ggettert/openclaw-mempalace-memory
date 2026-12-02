@@ -12,6 +12,11 @@ stable release moves it.
 
 ## [Unreleased]
 
+## [2.0.0-rc.1] - 2026-12-02
+
+Fixes `/mempalace_why` as a Discord slash command. Published under the `rc` dist-tag on npm and
+ClawHub.
+
 ### Fixed
 
 - `/mempalace_why` as a Discord slash command in the owner's private chat always answered
@@ -612,7 +617,8 @@ Not published. Its changes first ship in 2.0.0-alpha.2.
 - Public release setup: MIT license, `package-lock.json`, CI with version-sync and
   package-contents checks, and release, npm (trusted publishing) and ClawHub workflows.
 
-[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0-rc.0...HEAD
+[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0-rc.1...HEAD
+[2.0.0-rc.1]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-rc.1
 [2.0.0-rc.0]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-rc.0
 [2.0.0-beta.3]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-beta.3
 [2.0.0-beta.2]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-beta.2
