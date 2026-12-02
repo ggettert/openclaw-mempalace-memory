@@ -390,7 +390,7 @@ them on), and shared chats with no rule are never saved.
 openclaw plugins update mempalace-memory
 ```
 
-OpenClaw keeps the release line you installed from (`@beta` stays on beta; coming from `@alpha`, reinstall with `@beta`). Read the
+OpenClaw keeps the release line you installed from (`@beta` stays on beta; to try the release candidate, reinstall with `@rc`). Read the
 [CHANGELOG](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md) first:
 during the 2.0 prerelease, config keys may still change. Coming from 2.0.0-alpha.3 or earlier with
 a server that reads `X-Api-Key`? Set `authScheme: "x-api-key"` right after
@@ -403,7 +403,7 @@ No config keys were renamed or removed. Details are in the
 [CHANGELOG](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md).
 
 - **Update OpenClaw first.** The plugin needs OpenClaw 2026.11.12 or newer (was 2026.11.5).
-- **Coming from `@alpha`:** reinstall with `@beta`.
+- **Coming from `@alpha` or `@beta`:** reinstall with `@rc` to try the release candidate.
 - **Tool allow list:** `memory_forget` is new (2.0.0-beta.0). With a strict tool profile or allow
   list, allow it next to `memory_recall` and `memory_store`.
 - **`conversations` rules** (2.0.0-beta.2):

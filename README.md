@@ -90,13 +90,13 @@ More in the FAQ:
 
 ```bash
 # From ClawHub (OpenClaw's default source)
-openclaw plugins install @ggettert/openclaw-mempalace-memory@beta
+openclaw plugins install @ggettert/openclaw-mempalace-memory@rc
 
 # Or from npm
-openclaw plugins install npm:@ggettert/openclaw-mempalace-memory@beta
+openclaw plugins install npm:@ggettert/openclaw-mempalace-memory@rc
 ```
 
-- While only prereleases exist, pass `@beta` or an exact version (`@2.0.0-beta.3`). OpenClaw
+- While only prereleases exist, pass `@rc` or an exact version (`@2.0.0-rc.0`). OpenClaw
   won't install a prerelease without one.
 - An `npm:` install asks you to confirm, because npm isn't a trusted source by default. In scripts,
   review the package and pass `--force`.
@@ -146,7 +146,7 @@ Send your agent a message in a private chat, then send `/mempalace_status` there
 `last connect ok` and counters for the agent:
 
 ```text
-mempalace-memory 2.0.0-beta.3 (auto-recall on, auto-capture on)
+mempalace-memory 2.0.0-rc.0 (auto-recall on, auto-capture on)
 palace: last connect ok at 2026-11-23T18:00:01.112Z; last ok 2026-11-23T18:20:44.090Z; last error none
 agent main: memory enabled
   recall: 1 injected, 0 no hits, last 2026-11-23T18:20:43.871Z; skipped: none
@@ -159,7 +159,7 @@ agent main: memory enabled
 - `last error auth` means the server refused the key. See
   [fix a 401](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-fix-a-401-or-403).
 - `/mempalace_why` in the same private chat lists what auto-recall added on your last turn, with
-  distances, or why it added nothing. It's owner-only: anyone else gets `Not available in this chat.`
+  distances, or why it added nothing. It's owner-only: anyone else is refused.
 
 More in [Troubleshooting](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md).
 
@@ -170,7 +170,7 @@ More in [Troubleshooting](https://github.com/ggettert/openclaw-mempalace-memory/
 - **Auto-recall.** Before each of your messages, it searches the palace and adds the closest
   memories (3 by default) to the prompt, marked as untrusted reference data.
 - **Auto-capture.** After each successful turn you sent, it saves your message and the reply, with
-  secrets redacted, to the wing `openclaw_conversations`, in a room named after the agent.
+  common secret formats redacted, to the wing `openclaw_conversations`, in a room named after the agent.
 - **Tools.** Agents get `memory_recall`, `memory_store` and `memory_forget` (deletes only the
   agent's own notes and captured turns). Gateway `memory.search`, `memory.get`,
   `memory.status` and Active Memory work too.
