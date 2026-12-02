@@ -12,6 +12,11 @@ stable release moves it.
 
 ## [Unreleased]
 
+## [2.0.0-rc.0] - 2026-12-02
+
+Release candidate for 2.0.0: config keys are final. Makes `/mempalace_why` owner-only and needs
+OpenClaw 2026.11.12 or newer. Published under the `rc` dist-tag on npm and ClawHub.
+
 ### Security
 
 - `/mempalace_why` answers only when OpenClaw marks the sender as the owner (`senderIsOwner`), so
@@ -599,7 +604,8 @@ Not published. Its changes first ship in 2.0.0-alpha.2.
 - Public release setup: MIT license, `package-lock.json`, CI with version-sync and
   package-contents checks, and release, npm (trusted publishing) and ClawHub workflows.
 
-[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0-beta.3...HEAD
+[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0-rc.0...HEAD
+[2.0.0-rc.0]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-rc.0
 [2.0.0-beta.3]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-beta.3
 [2.0.0-beta.2]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-beta.2
 [2.0.0-beta.1]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-beta.1

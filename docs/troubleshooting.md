@@ -15,7 +15,7 @@ A read-only chat command for owners. Gateway clients need `operator.read`. It do
 palace; it reports what the plugin has seen since it loaded.
 
 ```text
-mempalace-memory 2.0.0-beta.3 (auto-recall on, auto-capture on)
+mempalace-memory 2.0.0-rc.0 (auto-recall on, auto-capture on)
 palace: last connect ok at 2026-11-23T18:00:01.112Z; last ok 2026-11-23T18:20:44.090Z; last error timeout at 2026-11-23T18:05:12.400Z
 agent main: memory enabled
   recall: 41 injected, 9 no hits, last 2026-11-23T18:20:43.871Z; skipped: back-off 2, conversation-not-allowed 5, short-query 14, timeout 1
@@ -245,8 +245,8 @@ can be sent to the proxy, which can't reach your hub. Add `127.0.0.1,localhost` 
 - `no hits` high and `closest dropped` buckets just above your cut-off: raise `maxDistance` in
   steps of 0.05.
 - For one turn: `/mempalace_why` in the owner's private chat shows what was recalled, with
-  distances, or the skip reason (for example `nothing recalled: skipped (short-query).`). Anywhere
-  else it answers `Not available in this chat.`
+  distances, or the skip reason (for example `nothing recalled: skipped (short-query).`). Anyone
+  else is refused.
 - No recall line at all for the agent: check `hooks.allowPromptInjection` isn't `false`, and that
   `autoRecall` is on.
 
