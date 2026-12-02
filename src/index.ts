@@ -524,7 +524,28 @@ function registerPlugin(api: OpenClawPluginApi): void {
     for (const key of [...lastRecall.keys()]) if (key.endsWith(`\u0000${sessionKey}`)) lastRecall.delete(key);
   };
   const WHY_REFUSED = "Not available in this chat. /mempalace_why answers only in the agent owner's private chat, after a turn there.";
-  const whyText = (ctx: { agentId?: string; sessionKey?: string; sessionId?: string; senderIsOwner?: boolean }): string => {
+  // The session incarnation a command runs in. Some native command paths (Discord slash commands)
+  // pass agentId and sessionKey but no sessionId, so ask the host's session store for the current
+  // id of that same agent and session key. A missing lookup, a missing entry or a failed read gives
+  // undefined, which never matches a record that has a sessionId: it fails closed.
+  const currentSessionId = async (ctx: { sessionId?: string }, agentId: string, sessionKey: string): Promise<string | undefined> => {
+    if (ctx.sessionId) return ctx.sessionId;
+    const read = api.runtime?.agent?.session?.getSessionEntryAsync;
+    if (typeof read !== "function") return undefined;
+    try {
+      const entry = await read({ agentId, sessionKey, readConsistency: "latest" });
+      return typeof entry?.sessionId === "string" && entry.sessionId ? entry.sessionId : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const whyText = async (ctx: {
+    agentId?: string;
+    sessionKey?: string;
+    sessionId?: string;
+    senderIsOwner?: boolean;
+    assertOwnerCurrent?: () => void;
+  }): Promise<string> => {
     // Owners only. The record is keyed by session, and under the default dmScope "main" an
     // allowlisted non-owner's DM (or a group routed there) can share the owner's session, so the
     // record alone doesn't prove who's asking. A missing flag counts as not the owner.
@@ -533,7 +554,18 @@ function registerPlugin(api: OpenClawPluginApi): void {
     if (!agentId || !ctx.sessionKey) return WHY_REFUSED;
     const record = lastRecall.get(whyKey(agentId, ctx.sessionKey));
     // A record exists only for an owner-private turn; it also has to be this session incarnation.
-    if (!record || (record.sessionId !== undefined && record.sessionId !== ctx.sessionId)) return WHY_REFUSED;
+    // The incarnation comes from ctx.sessionId, or from the host's session store for this same
+    // agent and session key when the command path doesn't pass one; it never comes from the record.
+    if (!record) return WHY_REFUSED;
+    if (record.sessionId !== undefined && record.sessionId !== (await currentSessionId(ctx, agentId, ctx.sessionKey))) return WHY_REFUSED;
+    // The lookup may have awaited: the record must still be the current one (a reset or session end
+    // in between removed it), and the host's owner authority must still hold.
+    if (lastRecall.get(whyKey(agentId, ctx.sessionKey)) !== record) return WHY_REFUSED;
+    try {
+      ctx.assertOwnerCurrent?.();
+    } catch {
+      return WHY_REFUSED;
+    }
     const d = (n: number) => n.toFixed(3);
     const query = record.queryChars !== undefined ? ` (query ${record.queryChars} chars)` : "";
     const cut = [
@@ -558,7 +590,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
     description: "Show what MemPalace auto-recall added on the last turn in this chat",
     requireAuth: true,
     requiredScopes: ["operator.read"],
-    handler: (ctx) => ({ text: whyText(ctx) }),
+    handler: async (ctx) => ({ text: await whyText(ctx) }),
   });
 
   type Kind = "recall" | "store" | "forget";

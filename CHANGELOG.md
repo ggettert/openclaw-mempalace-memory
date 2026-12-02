@@ -12,6 +12,14 @@ stable release moves it.
 
 ## [Unreleased]
 
+### Fixed
+
+- `/mempalace_why` as a Discord slash command in the owner's private chat always answered
+  `Not available in this chat.`; typed as a message it worked. Discord's native command path
+  passes no session id, and the plugin treated a missing id as a different session. It now reads
+  the session's current id from OpenClaw's session store for the same agent and session key and
+  still refuses when that id differs, can't be read, or the sender isn't the owner.
+
 ## [2.0.0-rc.0] - 2026-12-02
 
 Release candidate for 2.0.0: config keys are final. Makes `/mempalace_why` owner-only and needs
