@@ -194,9 +194,10 @@ answer).
     the query or full text). At most 200 sessions, cleared on reset and reload, never logged. It
     answers only a sender OpenClaw marks as the owner (`senderIsOwner`), in that same session, for
     that agent. "Same session" means the same incarnation: when a command arrives without a
-    session id (Discord slash commands), the plugin reads that session's current id from
-    OpenClaw's session store and refuses if it differs or can't be read. Anyone else, including an allowlisted non-owner who shares the owner's session
-    under `dmScope: "main"`, and any group, conversation with a `conversations` rule, or other
+    session id (native slash commands, such as Discord's), the plugin reads only that session's
+    current id from OpenClaw's session store and refuses if it differs or can't be read. Anyone
+    else, including an allowlisted non-owner who shares the owner's session under
+    `dmScope: "main"`, and any group, conversation with a `conversations` rule, or other
     sender's DM, gets `Not available in this chat.` and nothing else.
 - **The API key** is read from your SecretRef on first use and held in memory. It's sent only to
   `url`, in the header `authScheme` picks, and never logged or shown in error messages. The plugin
