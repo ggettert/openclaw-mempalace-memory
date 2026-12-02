@@ -162,6 +162,8 @@ describe("/mempalace_why", () => {
     assert.equal(calls.length, 1);
     assert.equal(calls[0].agentId, "main");
     assert.equal(calls[0].sessionKey, humanCtx.sessionKey);
+    // "latest" is what makes a reset that just happened visible to the lookup.
+    assert.equal(calls[0].readConsistency, "latest");
     // A typed command carries its own sessionId and never reads the store.
     assert.match(await why(api), /drawer_decisions_r_1/);
     assert.equal(calls.length, 1);
@@ -184,6 +186,18 @@ describe("/mempalace_why", () => {
     withStore(api, () => ({ sessionId: humanCtx.sessionId }));
     assert.match(await native(api, { sessionId: "" }), /drawer_decisions_r_1/);
     assert.equal(await why(api, { sessionId: "s2" }), REFUSED, "a passed sessionId still wins");
+  });
+
+  test("native command without sessionId: the lookup and the record use the same normalized agent id", async () => {
+    const api = setup();
+    const calls = withStore(api, () => ({ sessionId: humanCtx.sessionId }));
+    await recall(api);
+    assert.match(await native(api, { agentId: " Main " }), /drawer_decisions_r_1/);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].agentId, "main");
+    // Another agent has no record for this session, so its store is never read.
+    assert.equal(await native(api, { agentId: "ops" }), REFUSED);
+    assert.equal(calls.length, 1);
   });
 
   test("native command without sessionId: non-owners, other sessions, resets and lost authority are refused", async () => {
