@@ -159,7 +159,7 @@ agent main: memory enabled
 - `last error auth` means the server refused the key. See
   [fix a 401](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-fix-a-401-or-403).
 - `/mempalace_why` in the same private chat lists what auto-recall added on your last turn, with
-  distances, or why it added nothing.
+  distances, or why it added nothing. It's owner-only: anyone else gets `Not available in this chat.`
 
 More in [Troubleshooting](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md).
 
@@ -209,14 +209,17 @@ What the plugin adds on top of MCP:
   With MCP alone, the model has to remember to search and to save, and how often it does depends on
   the model and the prompt.
 - **It knows who is in the chat.** Memory is owner-only by default. Each group or channel is opted
-  in with its own wing list, and anything said there is saved to separate `-shared` rooms, so it can
-  never pass as the owner's own notes. MCP tools see every wing the server's key allows, in any chat.
-- **Recalled text can't steer the agent.** It's marked as untrusted reference data. Secrets are
-  redacted before saving, and `memory_forget` deletes only the agent's own notes and captured turns.
+  in with its own wing list, and anything said there is saved to separate `-shared` rooms and
+  labelled, so the agent can tell it apart from the owner's notes. MCP tools see every wing the
+  server's key allows, in any chat.
+- **Recalled text is marked as untrusted reference data**, so the agent treats it as context, not
+  instructions. Common secret formats are redacted before saving, and `memory_forget` deletes only
+  the agent's own notes and captured turns.
 - **It never blocks a chat.** A slow or unreachable palace skips recall for that turn instead of
   stalling the reply.
 - **It's OpenClaw's memory.** It fills the memory slot, so Gateway `memory.search` / `memory.get`,
-  Active Memory and `/mempalace_status` work, and each agent's saved conversations stay its own.
+  Active Memory and `/mempalace_status` work, and saved conversations stay with each agent unless
+  you set `shareArchiveAcrossAgents`.
 
 MCP alone is enough for one person and one agent in private chats, if you're fine with the agent
 saving and searching only when it thinks to.

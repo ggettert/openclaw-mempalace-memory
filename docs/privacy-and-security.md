@@ -192,9 +192,10 @@ answer).
   - for `/mempalace_why`: the last auto-recall of each owner-private session (time, query length,
     and per memory its wing, room, distance, drawer id and an 80-character redacted preview; never
     the query or full text). At most 200 sessions, cleared on reset and reload, never logged. It
-    answers only the owner (or an `operator.read` client) in that same session, for that agent;
-    in a group, a conversation with a `conversations` rule, or another sender's DM it says
-    `Not available in this chat.` and shows nothing.
+    answers only a sender OpenClaw marks as the owner (`senderIsOwner`), in that same session, for
+    that agent. Anyone else, including an allowlisted non-owner who shares the owner's session
+    under `dmScope: "main"`, and any group, conversation with a `conversations` rule, or other
+    sender's DM, gets `Not available in this chat.` and nothing else.
 - **The API key** is read from your SecretRef on first use and held in memory. It's sent only to
   `url`, in the header `authScheme` picks, and never logged or shown in error messages. The plugin
   never follows HTTP redirects (a 3xx answer is an error), so the key and your conversation can't be

@@ -12,6 +12,12 @@ stable release moves it.
 
 ## [Unreleased]
 
+### Security
+
+- `/mempalace_why` answers only when OpenClaw marks the sender as the owner (`senderIsOwner`), so
+  an allowlisted non-owner sharing the owner's session (default `dmScope: "main"`) can't see the
+  owner's last recall (wing, room, drawer id, 80-character previews).
+
 ### Added
 
 - `/mempalace_why`: in the owner's private chat, shows what auto-recall added on the last turn
