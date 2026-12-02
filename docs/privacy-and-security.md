@@ -6,6 +6,7 @@ Who gets memory, what is stored, and where the limits are.
 - [Agent isolation](#agent-isolation)
 - [Shared conversations](#shared-conversations)
 - [What the plugin stores](#what-the-plugin-stores)
+- [Search queries](#search-queries)
 - [How turns are checked](#how-turns-are-checked)
 - [Delegated turns (beta)](#delegated-turns-beta)
 - [Automation runs](#automation-runs)
@@ -173,7 +174,8 @@ answer).
 - **`memory_store` notes** (owner-private turns only). Text the agent chooses to save (up to 4,000
   characters), in `<agentId>-notes` or `<agentId>-notes-<topic>`, under a header naming the agent
   (`agent=<id> source=note`).
-- **Secret redaction.** Before anything is written, credential-shaped strings become
+- **Secret redaction.** Before anything is written, and before a
+  [search query](#search-queries) is sent, credential-shaped strings become
   `[REDACTED]`. That covers private keys (also a pasted key with no `END` line), `sk-…`-style API
   keys, Stripe `sk_live_` / `rk_live_` keys, GitHub, GitLab, npm, Hugging Face, Slack, Discord and
   Telegram bot tokens, AWS access key ids, Google API keys and OAuth tokens, SendGrid keys, `age`
@@ -206,6 +208,26 @@ answer).
 - **Errors.** Logs and tool results carry an error class (`timeout`, `http`, `auth`, …) or a fixed
   message, never text from the palace's response. Server error details appear only with
   `logLevel: "debug"`, cut to one line.
+
+## Search queries
+
+Every search sends a query to `url`, whether or not capture is on:
+
+- auto-recall sends your current message before each turn, with recall blocks and media
+  placeholders removed, whitespace collapsed, up to 250 characters;
+- `memory_recall`, `memory_forget` and Gateway `memory.search` send the query they're given.
+
+`autoCapture: false` doesn't stop these; `autoRecall: false` stops auto-recall's searches. Whether
+the server (or a proxy in front of it) logs queries depends on how it's run.
+
+Every query gets the same [secret redaction](#what-the-plugin-stores) as stored text, in the one
+search path all of these share. Redaction runs before the query is cut to 250 characters, so a
+secret at the cut is replaced whole rather than sent as a fragment. A query with no words left
+after redaction isn't sent, and auto-recall skips a message left with fewer than 3 words
+(`redacted` in `/mempalace_status`). Queries without secrets are sent as before.
+
+Redaction is pattern-based: it covers common secret formats and can't guarantee that every secret
+is removed. Keep secrets out of chat where you can.
 
 ## How turns are checked
 

@@ -52,6 +52,7 @@ import {
   deleteDrawer,
   getDrawer,
   hitInScope,
+  recallSkipReason,
   searchCandidates,
   searchPalace,
   selectHits,
@@ -62,7 +63,6 @@ import {
   type RecallHit,
   type RunInput,
   type SentTask,
-  MIN_QUERY_WORDS,
   MAX_INTERIM,
   MAX_RUN_ENDS,
   automationKind,
@@ -79,7 +79,6 @@ import {
   noteContent,
   fromSession,
   neutralize,
-  queryWords,
   inspectTurn,
   pairedHuman,
   redactSecrets,
@@ -936,8 +935,10 @@ function registerPlugin(api: OpenClawPluginApi): void {
       const query = cleanUserText(raw ?? "");
       if (!query) return skip(agentId, "no-text");
       queryChars = query.length;
-      // "ok", "status?", "yes please": too little meaning to search, and they pull in noise.
-      if (queryWords(query) < MIN_QUERY_WORDS) return skip(agentId, "short-query");
+      // short-query: "ok", "status?", "yes please" pull in noise. redacted: enough words, but not
+      // once secrets are redacted (searchPalace redacts the query again before anything is sent).
+      const tooShort = recallSkipReason(query);
+      if (tooShort) return skip(agentId, tooShort);
       const access = memoryAccess(ctx, agentId, current);
       if (!access.recall) return skip(agentId, audienceReason(access.audience), access);
       if (cooldown(agentId)) return skip(agentId, "back-off", access);

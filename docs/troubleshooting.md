@@ -110,6 +110,7 @@ counted under `other`.
 | --- | --- |
 | `no-text` | The message has no text (for example, image only). |
 | `short-query` | Fewer than 3 words (see [tune the recall cut-off](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-tune-the-recall-cut-off)). |
+| `redacted` | At least 3 words, but fewer than 3 once secrets were redacted from the search query, so nothing was sent (see [search queries](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#search-queries)). |
 | `timeout`, `error` | This search failed. A timeout or a connection, auth or protocol error also starts a 60 s back-off for the agent. Errors the palace returns for one request (for example, a rejected wing name) don't. |
 | `back-off` | A recent palace failure; recall is paused for this agent for up to 60 s. |
 | `scope-changed` | A conversation's rule changed while the palace answered: hits the live rule doesn't allow were dropped, or, when another rule (or none) now matches, the whole recall (`memory_recall` then returns `scope-changed`). |

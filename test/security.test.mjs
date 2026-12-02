@@ -4,6 +4,7 @@ import { after, before, beforeEach, describe, test } from "node:test";
 import entry from "../dist/index.js";
 import { conversationRule, parseConfig, sharedRoom } from "../dist/config.js";
 import { MAX_BODY_BYTES, McpHttpClient } from "../dist/mcp-client.js";
+import { normalizeQuery, recallSkipReason, searchText } from "../dist/palace.js";
 import { captureContent, cleanUserText, formatRecallContext, inspectTurn, lastExchange, noteContent, redactSecrets } from "../dist/policy.js";
 import { API_KEY, createApi, hit, humanCtx, startMockPalace, toolAuthority, turn } from "./helpers.mjs";
 
@@ -223,6 +224,114 @@ describe("redaction (M5, M7)", () => {
     for (const label of ["Discord bot token", "npm token", "Stripe sk_live_"]) assert.ok(!written.includes(shapes[label]), label);
   });
 
+  // Search queries go to the palace whether or not capture is on: every search path redacts them
+  // (searchCandidates), before the 250-character cut.
+  const valueOf = (secret) => secret.split(/[\s:@=]/).sort((a, b) => b.length - a.length)[0];
+  const searches = () => palace.toolCalls("mempalace_search");
+  // The whole JSON-RPC request as recorded by the mock, not just the query field.
+  const sent = () => JSON.stringify(searches());
+  const assertNotSent = (secret, label = secret) => {
+    const value = valueOf(secret);
+    assert.ok(searches().length > 0, `${label}: searched`);
+    assert.ok(!sent().includes(value), `${label}: full value sent`);
+    // Nor a fragment of it: a clipped secret is still a leak.
+    assert.ok(!sent().includes(value.slice(0, 10)), `${label}: fragment sent`);
+  };
+
+  for (const [label, secret] of Object.entries(shapes)) {
+    test(`auto-recall with autoCapture off never sends ${label} in a search query`, async () => {
+      const api = setup({ autoCapture: false });
+      await recall(api, `what did we decide about the deploy window? here is ${secret} thanks`);
+      assertNotSent(secret, label);
+      assert.ok(searches().every((c) => c.args.query.includes("[REDACTED]")), label);
+      assert.equal(palace.toolCalls("mempalace_add_drawer").length, 0);
+    });
+  }
+
+  test("a credential straddling the 250-character query cut is redacted whole", async () => {
+    const secret = `ghp_${r(36)}`;
+    const lead = "deploy window decision notes ".repeat(10).slice(0, 244);
+    const api = setup({ autoCapture: false });
+    await recall(api, `${lead} ${secret} trailing words here`);
+    assertNotSent(secret);
+    for (const c of searches()) {
+      assert.ok(c.args.query.length <= 250);
+      assert.ok(!c.args.query.includes("ghp_"), c.args.query);
+    }
+    // The cut would have split it: without redaction first, a fragment would go out.
+    assert.ok(`${lead} ${secret}`.indexOf(secret) < 250 && `${lead} ${secret}`.length > 250);
+  });
+
+  test("a credential cut by the redaction window is dropped, not sent as a fragment", () => {
+    const secret = `ghp_${r(36)}`;
+    // Whitespace padding puts the 4,000-character redaction window's end inside the token while
+    // the token still lands within the first 250 characters once whitespace is collapsed.
+    const text = `deploy window decision${" ".repeat(3_960)}${secret} later`;
+    assert.ok(text.indexOf(secret) < 4_000 && text.indexOf(secret) + secret.length > 4_000);
+    const query = normalizeQuery(text);
+    assert.equal(query, "deploy window decision");
+  });
+
+  test("memory_recall, memory_forget and Gateway memory.search redact the query", async () => {
+    const secret = `sk_live_${r(24)}`;
+    const api = setup({ autoCapture: false });
+    await tool(api, "memory_recall").execute("t", { query: `deploy window key ${secret}` });
+    assertNotSent(secret, "memory_recall");
+    palace.state.requests.length = 0;
+    await tool(api, "memory_forget").execute("t", { query: `deploy window key ${secret}` });
+    assertNotSent(secret, "memory_forget");
+    palace.state.requests.length = 0;
+    const { provider } = await api.capabilities[0].providerRuntime.open({
+      cfg: {},
+      agentId: "main",
+      context: { authority: { kind: "operator", scopes: ["operator.read"] }, assertCurrent() {} },
+    });
+    await provider.search({ query: `deploy window key ${secret}`, maxResults: 5 });
+    assertNotSent(secret, "memory.search");
+  });
+
+  test("a query that is only credentials is never sent", async () => {
+    const secret = `ghp_${r(36)}`;
+    const api = setup({ autoCapture: false });
+    const res = await tool(api, "memory_recall").execute("t", { query: `  ${secret}  ${shapes["npm token"]} ` });
+    assert.equal(res.details.count, 0);
+    const { provider } = await api.capabilities[0].providerRuntime.open({
+      cfg: {},
+      agentId: "main",
+      context: { authority: { kind: "operator", scopes: ["operator.read"] }, assertCurrent() {} },
+    });
+    assert.deepEqual((await provider.search({ query: shapes["Stripe sk_live_"] })).hits, []);
+    assert.equal(searches().length, 0);
+  });
+
+  test("auto-recall skips as redacted when too few words are left after redaction", async () => {
+    const api = setup({ autoCapture: false });
+    // Three words, so not short-query; one word once both tokens are redacted.
+    await recall(api, `use ${shapes["GitHub ghp_"]} ${shapes["npm token"]}`);
+    assert.equal(searches().length, 0);
+    assert.match(status(api), /skipped: redacted 1$/m);
+    assert.equal(recallSkipReason(`use ${shapes["GitHub ghp_"]} ${shapes["npm token"]}`), "redacted");
+    assert.equal(recallSkipReason("deploy window decision"), undefined);
+    assert.equal(recallSkipReason("ok"), "short-query");
+    // Enough words left: searched, with the secret redacted.
+    await recall(api, `deploy window decision ${shapes["GitHub ghp_"]}`);
+    assertNotSent(shapes["GitHub ghp_"]);
+  });
+
+  test("queries without secrets are sent as before", () => {
+    const before = (q) => q.replace(/\s+/g, " ").trim().slice(0, 250);
+    for (const q of [
+      "What did we decide about the deploy window?",
+      "  tokens:\n we use 3 of them  ",
+      "See https://example.com/docs/a.b.c for details",
+      "risk-management ".repeat(40),
+      "?",
+      "部署の窓について",
+    ]) {
+      assert.deepEqual(searchText(q), { query: before(q), redacted: false }, q);
+    }
+  });
+
   test("100 kB adversarial inputs run in linear time", () => {
     const n = 100_000;
     const inputs = {
@@ -244,6 +353,8 @@ describe("redaction (M5, M7)", () => {
     for (const [label, input] of Object.entries(inputs)) {
       const started = performance.now();
       redactSecrets(input);
+      normalizeQuery(input);
+      recallSkipReason(input);
       captureContent({ agentId: "main", source: "private", sessionKey: "k", exchange: { user: input, assistant: input } });
       const elapsed = performance.now() - started;
       assert.ok(elapsed < 200, `${label}: ${elapsed.toFixed(0)} ms`);

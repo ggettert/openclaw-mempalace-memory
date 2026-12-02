@@ -43,15 +43,21 @@ const SECRET_PATTERNS: RegExp[] = [
   /(:\/\/[^\s:/@]{1,256}:)[^\s@/]{1,256}(@)/g,
 ];
 
-/** Replaces credential-shaped substrings with [REDACTED]. Conservative by design. */
+/** What redactSecrets puts in place of a credential. */
+export const REDACTED = "[REDACTED]";
+
+/**
+ * Replaces credential-shaped substrings with [REDACTED]. Conservative by design. Applied to the text
+ * the plugin sends to the palace: captures, memory_store notes and search queries (palace.ts searchText).
+ */
 export function redactSecrets(text: string): string {
   let out = text;
   for (const pattern of SECRET_PATTERNS) {
     out = out.replace(pattern, (match, prefix?: unknown, suffix?: unknown) => {
-      if (typeof prefix === "string" && /^(Bearer|Basic)$/i.test(prefix)) return `${prefix} [REDACTED]`;
-      if (typeof prefix === "string" && typeof suffix === "string") return `${prefix}[REDACTED]${suffix}`;
-      if (typeof prefix === "string" && match.startsWith(prefix)) return `${prefix}[REDACTED]`;
-      return "[REDACTED]";
+      if (typeof prefix === "string" && /^(Bearer|Basic)$/i.test(prefix)) return `${prefix} ${REDACTED}`;
+      if (typeof prefix === "string" && typeof suffix === "string") return `${prefix}${REDACTED}${suffix}`;
+      if (typeof prefix === "string" && match.startsWith(prefix)) return `${prefix}${REDACTED}`;
+      return REDACTED;
     });
   }
   return out;
