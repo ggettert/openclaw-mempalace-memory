@@ -1,5 +1,6 @@
 // /mempalace_why: shows the last auto-recall of this agent in this session, only where the turn's
-// host-minted audience was owner-private; refuses everywhere else without revealing anything.
+// host-minted audience was owner-private, and only to a sender the host marks as the owner;
+// refuses everywhere else without revealing anything.
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, test } from "node:test";
 import entry from "../dist/index.js";
@@ -37,6 +38,7 @@ const why = (api, ctx = {}) =>
     commandBody: "/mempalace_why",
     channel: "discord",
     isAuthorizedSender: true,
+    senderIsOwner: true,
     agentId: "main",
     sessionKey: humanCtx.sessionKey,
     sessionId: humanCtx.sessionId,
@@ -70,6 +72,32 @@ describe("/mempalace_why", () => {
     assert.ok(!text.includes("deploy window decision"), "never the query text");
     assert.ok(!text.includes("far away"));
     assert.ok(!api.logs.some(([, m]) => m.includes("drawer_decisions_r_1") || m.includes("Deploy window")), "nothing logged");
+  });
+
+  test("owner only: a non-owner sharing the owner's main session gets the refusal and no data", async () => {
+    const api = setup();
+    await recall(api);
+    assert.match(why(api), /Deploy window is Tuesday/, "the owner gets the explanation");
+    // dmScope "main": an allowlisted non-owner's DM lands in the owner's session key and incarnation.
+    const nonOwner = why(api, { senderId: "456", senderIsOwner: false });
+    assert.equal(nonOwner, REFUSED);
+    for (const leak of ["Deploy window", "Grace prefers", "drawer_", "decisions/", "grace/", "cut-off"]) {
+      assert.ok(!nonOwner.includes(leak), `no ${leak}`);
+    }
+    // A missing or non-boolean owner flag counts as not the owner.
+    assert.equal(why(api, { senderIsOwner: undefined }), REFUSED);
+    assert.equal(why(api, { senderIsOwner: "true" }), REFUSED);
+    assert.equal(why(api, { senderIsOwner: 1 }), REFUSED);
+    assert.equal(
+      api.commands.get("mempalace_why").handler({
+        commandBody: "/mempalace_why", channel: "discord", isAuthorizedSender: true,
+        agentId: "main", sessionKey: humanCtx.sessionKey, sessionId: humanCtx.sessionId,
+      }).text,
+      REFUSED,
+      "no senderIsOwner field at all",
+    );
+    // Refusing doesn't consume the record; the owner can still ask.
+    assert.match(why(api), /drawer_decisions_r_1/);
   });
 
   test("a group, a conversation rule with recall, or another sender's DM: refused with no data", async () => {

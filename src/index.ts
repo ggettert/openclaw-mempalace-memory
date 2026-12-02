@@ -524,7 +524,11 @@ function registerPlugin(api: OpenClawPluginApi): void {
     for (const key of [...lastRecall.keys()]) if (key.endsWith(`\u0000${sessionKey}`)) lastRecall.delete(key);
   };
   const WHY_REFUSED = "Not available in this chat. /mempalace_why answers only in the agent owner's private chat, after a turn there.";
-  const whyText = (ctx: { agentId?: string; sessionKey?: string; sessionId?: string }): string => {
+  const whyText = (ctx: { agentId?: string; sessionKey?: string; sessionId?: string; senderIsOwner?: boolean }): string => {
+    // Owners only. The record is keyed by session, and under the default dmScope "main" an
+    // allowlisted non-owner's DM (or a group routed there) can share the owner's session, so the
+    // record alone doesn't prove who's asking. A missing flag counts as not the owner.
+    if (ctx.senderIsOwner !== true) return WHY_REFUSED;
     const agentId = ctx.agentId?.trim() ? normalizeAgentId(ctx.agentId) : undefined;
     if (!agentId || !ctx.sessionKey) return WHY_REFUSED;
     const record = lastRecall.get(whyKey(agentId, ctx.sessionKey));
@@ -547,7 +551,8 @@ function registerPlugin(api: OpenClawPluginApi): void {
       ...(cut ? [`${cut}.`] : []),
     ].join("\n");
   };
-  // Same authorization as /mempalace_status; the record check above decides what it shows.
+  // Same authorization as /mempalace_status, plus the owner check in whyText; the record check
+  // there decides what it shows.
   api.registerCommand({
     name: "mempalace_why",
     description: "Show what MemPalace auto-recall added on the last turn in this chat",
