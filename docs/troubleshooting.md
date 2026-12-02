@@ -228,6 +228,13 @@ the hub isn't running, or it runs on another port.
 - A `timeout` instead means something is listening but not answering in time. The hint is a fixed
   string with no host or port, and appears only for a refused connection to a loopback `url`.
 
+**Local hub fails behind a proxy.** For example, the log shows `HTTP 502` and the status
+`last error http`. The plugin uses Node's built-in
+`fetch` and doesn't read proxy variables itself. If the Gateway's `fetch` goes through
+`HTTP_PROXY` / `HTTPS_PROXY` (for example with `NODE_USE_ENV_PROXY=1`), calls to a loopback `url`
+can be sent to the proxy, which can't reach your hub. Add `127.0.0.1,localhost` to `NO_PROXY`
+(and `no_proxy`) in the Gateway's environment.
+
 **Recall never adds anything.**
 
 - `skipped: tool-policy` or `no-tool-authority`: the turn could recall, but its tool policy

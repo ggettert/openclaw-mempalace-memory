@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ggettert/openclaw-mempalace-memory/main/assets/icon.png" alt="MemPalace Memory for OpenClaw" width="160">
+</p>
+
 # openclaw-mempalace-memory
 
 [![npm version](https://img.shields.io/npm/v/@ggettert/openclaw-mempalace-memory.svg)](https://www.npmjs.com/package/@ggettert/openclaw-mempalace-memory)
@@ -16,27 +20,22 @@ It connects to MemPalace over HTTP (MCP at a `…/mcp` URL).
 
 Package: `@ggettert/openclaw-mempalace-memory` · Plugin id: `mempalace-memory`
 
-> **Status: 2.0 prerelease (`2.0.0-beta.x`).** Config keys may still change before 2.0.0. See the
-> [CHANGELOG](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md).
->
-> - **Verified live** on OpenClaw 2026.11.5 with embedded agents: recall, capture,
->   `/mempalace_status`, and delegated-turn pairing (beta) with `trustSettleAudience`.
-> - **Verified** against the official MemPalace 3.12.0 `mempalace serve`: local with no token, and
->   with a Bearer token.
-> - **Verified live** on OpenClaw 2026.11.12 with a Claude CLI agent: auto-recall, auto-capture,
->   `memory_recall` and `memory_store` (including `agentRooms` notes rooms).
-> - **Verified live** on OpenClaw 2026.11.12: a `conversations` rule for a Discord channel (recall
->   limited to the rule's `recallWings`, turns captured to the `-shared` room, nothing in the
->   owner's rooms).
-> - **Verified live** on OpenClaw 2026.11.12 with a Claude CLI agent, installed from npm
->   (2.0.0-beta.0): `memory_forget` by id and by exact text, and its refusal outside the agent's
->   own rooms.
-> - **Published** to npm (from 2.0.0-alpha.5) and ClawHub (from 2.0.0-alpha.6).
-> - **Not yet verified live:** `captureAutomation`, and delegated-turn pairing on
->   Claude CLI agents.
-> - **Needs** OpenClaw 2026.11.12 or newer, and MemPalace 3.11 or newer (3.9 works but is
->   [slow](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md#slow-or-partial-results)).
->   Node.js is whatever your OpenClaw runs on.
+> **Status: 2.0 prerelease.** Config keys may still change before 2.0.0; see the
+> [CHANGELOG](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md) and
+> [upgrading from the 2.0 alphas and betas](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#upgrading-from-the-20-alphas-and-betas).
+
+## Tested with
+
+- **OpenClaw** 2026.11.12 (the minimum), plus `latest` and `beta`: CI runs the typecheck and tests
+  against all three on every pull request and weekly.
+- **MemPalace** 3.11 or newer; tested with 3.12. 3.9 works but is
+  [slow](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md#slow-or-partial-results).
+- **Node.js:** whatever your OpenClaw runs on.
+- **`captureAutomation`** (off by default) is covered by tests.
+
+Known limitation: delegated-turn pairing doesn't happen for CLI-backed agents (`claude-cli`).
+Their delegated turns count as `no-reply`. See
+[archive delegated turns](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-archive-delegated-turns).
 
 ## Quick start
 
@@ -166,6 +165,8 @@ More in [Troubleshooting](https://github.com/ggettert/openclaw-mempalace-memory/
 
 ## How it works
 
+![Flow: your message, audience check, recall, model reply, capture; a chat that isn't allowed gets no recall and no capture](https://raw.githubusercontent.com/ggettert/openclaw-mempalace-memory/main/assets/how-it-works.svg)
+
 - **Auto-recall.** Before each of your messages, it searches the palace and adds the closest
   memories (3 by default) to the prompt, marked as untrusted reference data.
 - **Auto-capture.** After each successful turn you sent, it saves your message and the reply, with
@@ -178,8 +179,7 @@ More in [Troubleshooting](https://github.com/ggettert/openclaw-mempalace-memory/
   saved conversations unless you share them.
 - **Never blocks a chat.** Loading never fails and makes no network calls. A slow or unreachable palace skips
   recall for that turn instead of stalling it.
-- **Small.** About 2,100 lines of TypeScript, modeled on OpenClaw's bundled `memory-lancedb`, so it
-  behaves like a first-party memory plugin.
+- **Familiar.** Follows the patterns of OpenClaw's bundled `memory-lancedb`.
 
 ## Documentation
 

@@ -23,6 +23,10 @@ stable release moves it.
   no host or port. Remote URLs and other errors are unchanged.
 - README local setup: the plugin is another client of your MemPalace hub, linking MemPalace's
   shared-brain guide; troubleshooting entry for a palace on localhost that can't be reached.
+- README: icon, a how-it-works diagram, and a short "Tested with" section in place of the long
+  status list. FAQ: upgrading from the 2.0 alphas and betas. Troubleshooting: a local hub behind
+  `HTTP_PROXY` / `HTTPS_PROXY` needs `127.0.0.1,localhost` in `NO_PROXY`. The images live in
+  `assets/`, which isn't shipped in the package.
 
 ### Changed
 

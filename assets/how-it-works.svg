@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="948" height="300" viewBox="0 0 948 300" role="img" aria-labelledby="title desc">
+  <title id="title">How MemPalace Memory for OpenClaw handles a message</title>
+  <desc id="desc">Your message goes to an audience check (owner-private? allowed chat?). If allowed: recall searches the palace and adds the closest memories as untrusted reference, the model replies, and capture redacts secrets and saves the exchange to the agent's room. If not allowed: no recall and no capture.</desc>
+  <defs>
+    <marker id="arrow-cyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#39d0d8"/>
+    </marker>
+    <marker id="arrow-coral" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#f0524f"/>
+    </marker>
+  </defs>
+  <rect width="948" height="300" rx="12" fill="#0d1117"/>
+  <g font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" text-anchor="middle" fill="#ffffff">
+    <!-- 1. Your message -->
+    <rect x="16" y="40" width="164" height="130" rx="14" fill="#161b22" stroke="#39d0d8" stroke-width="2"/>
+    <text x="98" y="111" font-size="17" font-weight="700">Your message</text>
+
+    <!-- 2. Audience check -->
+    <rect x="204" y="40" width="164" height="130" rx="14" fill="#161b22" stroke="#f0524f" stroke-width="2"/>
+    <text x="286" y="84" font-size="17" font-weight="700">Audience check</text>
+    <text x="286" y="112" font-size="14">owner-private?</text>
+    <text x="286" y="134" font-size="14">allowed chat?</text>
+
+    <!-- 3. Recall -->
+    <rect x="392" y="40" width="164" height="130" rx="14" fill="#161b22" stroke="#39d0d8" stroke-width="2"/>
+    <text x="474" y="72" font-size="17" font-weight="700" fill="#39d0d8">Recall</text>
+    <text x="474" y="98" font-size="14">search palace, add</text>
+    <text x="474" y="120" font-size="14">closest memories as</text>
+    <text x="474" y="142" font-size="14">untrusted reference</text>
+
+    <!-- 4. Model reply -->
+    <rect x="580" y="40" width="164" height="130" rx="14" fill="#161b22" stroke="#39d0d8" stroke-width="2"/>
+    <text x="662" y="111" font-size="17" font-weight="700">Model reply</text>
+
+    <!-- 5. Capture -->
+    <rect x="768" y="40" width="164" height="130" rx="14" fill="#161b22" stroke="#39d0d8" stroke-width="2"/>
+    <text x="850" y="72" font-size="17" font-weight="700" fill="#39d0d8">Capture</text>
+    <text x="850" y="98" font-size="14">redact secrets, save</text>
+    <text x="850" y="120" font-size="14">exchange to the</text>
+    <text x="850" y="142" font-size="14">agent's room</text>
+
+    <!-- Main flow arrows -->
+    <g stroke="#39d0d8" stroke-width="2.5" fill="none">
+      <line x1="181" y1="105" x2="201" y2="105" marker-end="url(#arrow-cyan)"/>
+      <line x1="369" y1="105" x2="389" y2="105" marker-end="url(#arrow-cyan)"/>
+      <line x1="557" y1="105" x2="577" y2="105" marker-end="url(#arrow-cyan)"/>
+      <line x1="745" y1="105" x2="765" y2="105" marker-end="url(#arrow-cyan)"/>
+    </g>
+
+    <!-- Side branch: not allowed -->
+    <line x1="286" y1="171" x2="286" y2="221" stroke="#f0524f" stroke-width="2.5" stroke-dasharray="6 4" marker-end="url(#arrow-coral)"/>
+    <text x="296" y="201" font-size="14" text-anchor="start" fill="#f0524f">not allowed</text>
+    <rect x="176" y="224" width="220" height="50" rx="14" fill="#161b22" stroke="#f0524f" stroke-width="2" stroke-dasharray="6 4"/>
+    <text x="286" y="254" font-size="15" font-weight="700">no recall, no capture</text>
+  </g>
+</svg>

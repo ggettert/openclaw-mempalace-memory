@@ -396,6 +396,32 @@ during the 2.0 prerelease, config keys may still change. Coming from 2.0.0-alpha
 a server that reads `X-Api-Key`? Set `authScheme: "x-api-key"` right after
 you upgrade (older versions reject the key, so it can't go in first).
 
+### Upgrading from the 2.0 alphas and betas
+
+What to check when coming from 2.0.0-alpha.5 (the first published release) or a later prerelease.
+No config keys were renamed or removed. Details are in the
+[CHANGELOG](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md).
+
+- **Update OpenClaw first.** The plugin needs OpenClaw 2026.11.12 or newer (was 2026.11.5).
+- **Coming from `@alpha`:** reinstall with `@beta`.
+- **Tool allow list:** `memory_forget` is new (2.0.0-beta.0). With a strict tool profile or allow
+  list, allow it next to `memory_recall` and `memory_store`.
+- **`conversations` rules** (2.0.0-beta.2):
+  - A rule without `recallWings` now recalls no other wings (it used to fall back to the global
+    list). Give the rule its own `recallWings` if the chat should recall more than its own room.
+  - A rule without `archiveRoom` captures to its own `<owner room>-<hash of match>-shared` room.
+    Groups no longer recall older captures in `<owner room>-shared`. They stay in the owner's
+    scope (recalled in private chats only with `recallSharedInPrivate: true`).
+  - A rule `archiveRoom` naming a notes room stops archiving (`room-collision`). One naming an
+    owner room or `<owner room>-shared` uses the derived room instead.
+- **Notes from before 2.0.0-beta.3:** with `shareArchiveAcrossAgents: false` (the default), notes
+  without the plugin's agent header in topic rooms (`<notes room>-*`) or in rooms two agents claim
+  are no longer recalled. Re-save them with `memory_store` to recall them. They can no longer be
+  deleted through the plugin either. A `memory_store` topic that overlaps another agent's room is
+  refused (`room-collision`).
+- **New opt-in:** `captureAutomation` (2.0.0-beta.0) is off by default; nothing changes unless you
+  set it.
+
 **Uninstall.**
 
 ```bash
