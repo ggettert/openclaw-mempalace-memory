@@ -228,8 +228,9 @@ ones are hidden.
 - **Short messages are never searched.** Auto-recall skips messages under 3 words (`ok`,
   `status?`, `yes please`). For scripts written without spaces (Chinese, Japanese, Thai, Lao,
   Khmer, Myanmar), every two characters count as one word, so a question needs about 5 characters.
-  Words are runs of letters and digits; emoji and punctuation don't count. The `memory_recall` tool
-  has no minimum.
+  Words are runs of letters and digits; emoji and punctuation don't count. A message that has 3
+  words only thanks to secrets (API keys, tokens) is skipped as `redacted`. The `memory_recall`
+  tool has no minimum, but a query that is nothing but secrets isn't sent.
 
 ### Calibrate with your own questions
 
@@ -300,8 +301,8 @@ isolation, over-fetch and short-message rule) at several cut-offs and recommends
 The script only calls `mempalace_search`. It never writes, deletes or reads whole drawers. It
 prints drawer ids and distances, but no drawer text and no questions unless you pass `--show`.
 Each question is searched once, at the widest cut-off plus auto-recall's 0.2 probe margin, and
-each cut-off is then applied exactly as the plugin does. Messages under 3 words are reported as not
-searched.
+each cut-off is then applied exactly as the plugin does. Messages under 3 words (counted after
+secret redaction, as auto-recall does) are reported as not searched.
 
 ## How do I turn off memory for one agent?
 

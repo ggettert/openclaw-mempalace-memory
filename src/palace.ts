@@ -11,11 +11,16 @@ import {
   wingAllowed,
 } from "./config.js";
 import { McpError, type McpHttpClient } from "./mcp-client.js";
-import { type RecallHit, captureHeader, sharedOrigin } from "./policy.js";
+import { MIN_QUERY_WORDS, REDACTED, type RecallHit, captureHeader, queryWords, redactSecrets, sharedOrigin } from "./policy.js";
 
 export { safeRoom };
 
 const MAX_QUERY_CHARS = 250;
+/**
+ * Query text redacted before the MAX_QUERY_CHARS cut. Much longer than the cut, so a credential
+ * that straddles the cut is still whole when redactSecrets sees it; bounded, so redaction stays linear.
+ */
+const QUERY_REDACT_CHARS = 4_000;
 const MAX_WING_FANOUT = 8;
 const OVERFETCH = 40;
 /** Own archive rooms searched with a server-side room filter (the rest rely on the over-fetch). */
@@ -123,8 +128,54 @@ function toHits(payload: any): RecallHit[] {
     .filter((hit: RecallHit) => Number.isFinite(hit.distance));
 }
 
-export function normalizeQuery(query: string): string {
-  return query.replace(/\s+/g, " ").trim().slice(0, MAX_QUERY_CHARS);
+/**
+ * The query text a search sends to MemPalace, and whether redaction changed it.
+ *
+ * Search queries go to the palace whether or not auto-capture is on, so they get the same
+ * pattern-based secret redaction as captured text (redactSecrets), in this order:
+ *   1. bound the input (QUERY_REDACT_CHARS); if that cut falls inside a token, drop the token,
+ *      since it may be the start of a longer secret the patterns would no longer recognize;
+ *   2. redact secrets;
+ *   3. only then collapse whitespace and cut to MAX_QUERY_CHARS, so a credential straddling the
+ *      cut was already replaced and can't be clipped into an unrecognizable fragment. A
+ *      [REDACTED] marker the cut splits is dropped.
+ * When redaction leaves no words outside [REDACTED] markers, the query is "" and nothing is sent.
+ */
+export function searchText(raw: string): { query: string; redacted: boolean } {
+  let bounded = raw.slice(0, QUERY_REDACT_CHARS);
+  if (raw.length > QUERY_REDACT_CHARS && /\S/.test(raw[QUERY_REDACT_CHARS]!)) {
+    let end = bounded.length;
+    while (end > 0 && !/\s/.test(bounded[end - 1]!)) end--;
+    bounded = bounded.slice(0, end);
+  }
+  const clean = redactSecrets(bounded);
+  const redacted = clean !== bounded;
+  const collapsed = clean.replace(/\s+/g, " ").trim();
+  let query = collapsed.slice(0, MAX_QUERY_CHARS);
+  if (redacted && collapsed.length > MAX_QUERY_CHARS) {
+    const open = query.lastIndexOf("[");
+    if (open >= 0 && REDACTED.startsWith(query.slice(open))) query = query.slice(0, open).trimEnd();
+  }
+  if (redacted && queryWords(withoutRedactions(query), 1) === 0) query = "";
+  return { query, redacted };
+}
+
+/** The query a search sends (see searchText): redacted, normalized, at most MAX_QUERY_CHARS. */
+export const normalizeQuery = (raw: string) => searchText(raw).query;
+
+const withoutRedactions = (text: string) => text.replaceAll(REDACTED, " ");
+
+/**
+ * Why auto-recall doesn't search a cleaned message (cleanUserText), if it doesn't: `short-query`
+ * for fewer than MIN_QUERY_WORDS words, `redacted` when the message had enough words but fewer
+ * than that are left once secrets are redacted (see searchText).
+ */
+export function recallSkipReason(cleaned: string): "short-query" | "redacted" | undefined {
+  // "ok", "status?", "yes please": too little meaning to search, and they pull in noise.
+  if (queryWords(cleaned) < MIN_QUERY_WORDS) return "short-query";
+  const { query, redacted } = searchText(cleaned);
+  if (redacted && queryWords(withoutRedactions(query)) < MIN_QUERY_WORDS) return "redacted";
+  return undefined;
 }
 
 /**
@@ -137,6 +188,10 @@ export function normalizeQuery(query: string): string {
  * With an archive scope, the archive wing is searched with a room filter for the agent's own
  * rooms (server-side, so other agents' archives can't crowd them out), and every hit in the archive
  * wing is post-filtered to the agent's rooms.
+ *
+ * Every search the plugin makes goes through here (auto-recall, memory_recall, memory_forget,
+ * Gateway memory.search), so this is where the query is redacted: only the searchText result is
+ * ever sent, and a query that redaction leaves empty sends nothing.
  */
 export async function searchCandidates(
   client: McpHttpClient,
@@ -146,7 +201,8 @@ export async function searchCandidates(
   timeoutMs: number,
   { wing, serverMaxDistance = scope.maxDistance, probe = false }: { wing?: string; serverMaxDistance?: number; probe?: boolean } = {},
 ): Promise<RecallHit[]> {
-  const query = normalizeQuery(rawQuery);
+  // Secrets redacted before the length cut; "" when nothing but redacted secrets was left.
+  const { query } = searchText(rawQuery);
   if (!query) return [];
   const probing = probe && serverMaxDistance > scope.maxDistance;
   const wide = Math.min(100, Math.max(OVERFETCH, limit * 8));

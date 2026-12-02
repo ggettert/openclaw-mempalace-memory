@@ -168,7 +168,9 @@ More in [Troubleshooting](https://github.com/ggettert/openclaw-mempalace-memory/
 ![Flow: your message, audience check, recall, model reply, capture; a chat that isn't allowed gets no recall and no capture](https://raw.githubusercontent.com/ggettert/openclaw-mempalace-memory/main/assets/how-it-works.svg)
 
 - **Auto-recall.** Before each of your messages, it searches the palace and adds the closest
-  memories (3 by default) to the prompt, marked as untrusted reference data.
+  memories (3 by default) to the prompt, marked as untrusted reference data. The search query is
+  your message, with common secret formats redacted; it's sent even with auto-capture off
+  ([details](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#search-queries)).
 - **Auto-capture.** After each successful turn you sent, it saves your message and the reply, with
   common secret formats redacted, to the wing `openclaw_conversations`, in a room named after the agent.
 - **Tools.** Agents get `memory_recall`, `memory_store` and `memory_forget` (deletes only the

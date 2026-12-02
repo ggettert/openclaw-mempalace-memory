@@ -10,8 +10,8 @@ import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
 import { ConfigError, canon, isLoopbackHost, parseConfig, roomIndex, validApiKey } from "../dist/config.js";
 import { describeError } from "../dist/diagnostics.js";
 import { McpHttpClient } from "../dist/mcp-client.js";
-import { PROBE_MARGIN, agentScope, searchCandidates, selectHits } from "../dist/palace.js";
-import { MIN_QUERY_WORDS, cleanUserText, neutralize, queryWords } from "../dist/policy.js";
+import { PROBE_MARGIN, agentScope, recallSkipReason, searchCandidates, selectHits } from "../dist/palace.js";
+import { MIN_QUERY_WORDS, cleanUserText, neutralize } from "../dist/policy.js";
 
 const USAGE = `Usage: openclaw-mempalace-calibrate <questions.jsonl> [options]
 
@@ -182,7 +182,8 @@ export async function calibrate({ client, cfg, agentId, questions, cutoffs, time
   const results = [];
   for (const q of questions) {
     const query = cleanUserText(q.query);
-    const short = queryWords(query) < MIN_QUERY_WORDS;
+    // Skipped like auto-recall: too few words, or too few once secrets are redacted.
+    const short = recallSkipReason(query) !== undefined;
     const candidates = short ? [] : await searchCandidates(reader, scope, query, limit, timeoutMs, { serverMaxDistance });
     const injected = new Map(cutoffs.map((c) => [c, selectHits(candidates, c, limit).hits.slice(0, cfg.recallLimit)]));
     results.push({ ...q, short, injected });

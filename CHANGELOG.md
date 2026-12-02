@@ -12,6 +12,16 @@ stable release moves it.
 
 ## [Unreleased]
 
+### Security
+
+- Search queries are now redacted like captured text. Auto-recall sent the current message to the
+  palace as its search query without secret redaction, also with `autoCapture: false`; so did
+  `memory_recall`, `memory_forget` and Gateway `memory.search`. Every search now goes through the
+  same pattern-based redaction (`redactSecrets`), applied before the query is cut to 250
+  characters so a secret at the cut isn't sent as a fragment. A query left with no words isn't
+  sent, and auto-recall skips a message left with fewer than 3 words as `redacted`. Queries
+  without secrets are sent as before. Reported by the ClawHub security scan.
+
 ## [2.0.0-rc.1] - 2026-12-02
 
 Fixes `/mempalace_why` as a Discord slash command. Published under the `rc` dist-tag on npm and
