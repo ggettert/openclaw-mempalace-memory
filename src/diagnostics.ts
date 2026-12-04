@@ -43,7 +43,14 @@ export type AgentCounters = {
   lastRecallAt?: string;
   lastCaptureAt?: string;
 };
-export type PalaceHealth = { lastConnect?: { at: string; ok: boolean }; lastOkAt?: string; lastError?: { at: string; class: string; hint?: string } };
+export type PalaceHealth = {
+  lastConnect?: { at: string; ok: boolean };
+  lastOkAt?: string;
+  /** `reason`: a tool error's fixed reason code (toolReason). */
+  lastError?: { at: string; class: string; hint?: string; reason?: string };
+  /** Tool errors per fixed reason code, since the plugin loaded. */
+  toolErrors?: Reasons;
+};
 export type ConfigHealth = { invalidChecks: number; lastInvalidAt?: string };
 
 /** Error class for status output and the model: never the message, which may echo server text or a key. */
@@ -143,7 +150,12 @@ export class Diagnostics {
   palaceError(error: unknown, connect = false): void {
     const at = new Date().toISOString();
     const hint = error instanceof McpError ? error.hint : undefined;
-    this.palace.lastError = { at, class: errorClass(error), ...(hint ? { hint } : {}) };
+    const reason = error instanceof McpError && error.kind === "tool" ? (error.reason ?? "unknown") : undefined;
+    this.palace.lastError = { at, class: errorClass(error), ...(hint ? { hint } : {}), ...(reason ? { reason } : {}) };
+    if (reason) {
+      const counts = (this.palace.toolErrors ??= {});
+      counts[reason] = (counts[reason] ?? 0) + 1;
+    }
     if (connect) this.palace.lastConnect = { at, ok: false };
   }
 
@@ -194,8 +206,9 @@ export function formatStatus(params: {
       : []),
     ...(params.roomCollision ? [`room collision: ${params.roomCollision}`] : []),
     `palace: last connect ${palace.lastConnect ? `${palace.lastConnect.ok ? "ok" : "failed"} at ${palace.lastConnect.at}` : "not yet"}; ` +
-      `last ok ${palace.lastOkAt ?? "never"}; last error ${palace.lastError ? `${palace.lastError.class} at ${palace.lastError.at}` : "none"}` +
+      `last ok ${palace.lastOkAt ?? "never"}; last error ${palace.lastError ? `${palace.lastError.class}${palace.lastError.reason ? ` (${palace.lastError.reason})` : ""} at ${palace.lastError.at}` : "none"}` +
       `${palace.lastError?.hint ? ` (${palace.lastError.hint})` : ""}`,
+    ...(palace.toolErrors ? [`palace tool errors: ${reasons(palace.toolErrors)}`] : []),
   ];
   const ids = Object.keys(params.agents).sort();
   if (ids.length === 0) lines.push("no recall or capture activity since the plugin loaded");

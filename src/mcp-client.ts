@@ -6,13 +6,39 @@ export const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
 export type McpErrorKind = "timeout" | "auth" | "http" | "protocol" | "tool" | "closed";
 
+/** Fixed reason codes for a tool-level error (`kind: "tool"`); docs/troubleshooting.md lists them. */
+export const TOOL_REASONS = ["invalid-argument", "not-found", "timeout", "storage", "rate-limited", "internal", "unknown"] as const;
+export type ToolReason = (typeof TOOL_REASONS)[number];
+
+/**
+ * First match wins. Fixed alternations of literal words, each anchored on word boundaries; they run
+ * on debugText output (one line, at most 200 characters), so scanning stays linear.
+ */
+const TOOL_REASON_PATTERNS: [ToolReason, RegExp][] = [
+  ["timeout", /\b(?:timed out|time ?outs?|deadline exceeded)\b/i],
+  ["rate-limited", /\b(?:rate[- ]?limit(?:ed|s|ing)?|too many requests|throttl(?:ed|ing)|quota|429)\b/i],
+  ["not-found", /\b(?:not found|does not exist|doesn't exist|no such (?:drawer|wing|room|source|palace)|unknown (?:drawer|wing|room|tool))\b/i],
+  ["storage", /\b(?:sqlite3?|chroma(?:db)?|database|disk|i\/o|corrupt(?:ed|ion)?|integrity|locked|no space left|hnsw|(?:vector|diverged) index|collections?)\b/i],
+  ["invalid-argument", /\b(?:invalid|must be|must not|is required|requires|expected|not supported|does not support|unsupported|cannot be combined|out of range|malformed|too (?:long|short|many|large))\b/i],
+  ["internal", /\b(?:internal|exception|traceback|unexpected)\b/i],
+];
+
+/** The fixed reason code for a tool error's server text. Only the code ever leaves the client. */
+export function toolReason(text: string): ToolReason {
+  const clipped = debugText(text);
+  return TOOL_REASON_PATTERNS.find(([, pattern]) => pattern.test(clipped))?.[0] ?? "unknown";
+}
+
 /**
  * Error with a fixed, content-free message. `detail` may hold server-supplied text (truncated,
  * single-line); it is for debug logs only and is never returned to the model.
  */
 export class McpError extends Error {
-  /** `hint`: a fixed operator hint for logs and status (never server text, host or port). */
-  constructor(message: string, readonly kind: McpErrorKind, readonly detail?: string, readonly hint?: string) {
+  /**
+   * `hint`: a fixed operator hint for logs and status (never server text, host or port).
+   * `reason`: a tool error's fixed reason code (toolReason), also part of `message`.
+   */
+  constructor(message: string, readonly kind: McpErrorKind, readonly detail?: string, readonly hint?: string, readonly reason?: ToolReason) {
     super(message);
   }
 }
@@ -223,7 +249,9 @@ export class McpHttpClient {
       }
     }
     if (result?.isError || (payload && typeof payload === "object" && typeof payload.error === "string")) {
-      throw new McpError(`${name}: tool error`, "tool", debugText(payload?.error ?? payload?.text ?? ""));
+      const detail = debugText(payload?.error ?? payload?.text ?? "");
+      const reason = toolReason(detail);
+      throw new McpError(`${name}: tool error (${reason})`, "tool", detail, undefined, reason);
     }
     return payload;
   }
