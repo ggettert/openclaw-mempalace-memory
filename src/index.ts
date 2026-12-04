@@ -929,6 +929,16 @@ function registerPlugin(api: OpenClawPluginApi): void {
         const access = memoryAccess(ctx, agentId, current);
         return skip(agentId, access.recall ? "tool-policy" : audienceReason(access.audience), access);
       }
+      // A turn the host started (exec completion, sessions_send message, settle or announce wake,
+      // other system input) would search on host text, not on what a person asked: skip it unless
+      // recallOnHostTurns. Same classification as capture (runOrigin), including its unknown case.
+      // memory_recall stays available on these turns.
+      if (!current.recallOnHostTurns) {
+        const seen = ctx.runId ? runInputs.get(ctx.runId) : undefined;
+        const origin = runOrigin(ctx.runId, ctx.inputProvenance, seen?.sessionKey === ctx.sessionKey ? seen : undefined);
+        if (origin === "host") return skip(agentId, "not-human");
+        if (origin === "unknown" && !stampsMessageProvenance(ctx)) return skip(agentId, "provenance-unknown");
+      }
       // An empty currentUserMessage means the turn has no text (e.g. image only); never fall back to
       // the prepared prompt, which carries channel metadata. Only legacy hosts omit the field.
       const raw = typeof event.currentUserMessage === "string" ? event.currentUserMessage : event.prompt;

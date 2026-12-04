@@ -47,6 +47,11 @@ export type PalaceConfig = {
   /** When false (default), owner-private reads never see turns captured in shared conversations. */
   recallSharedInPrivate: boolean;
   /**
+   * When false (default), auto-recall skips turns the host started (exec completions, sessions_send
+   * messages, settle and announce wakes): their input isn't what a person asked. memory_recall still works.
+   */
+  recallOnHostTurns: boolean;
+  /**
    * When true, a settle run's `conversation` audience rooted at the owner's own session counts as
    * owner-private for pairing a delegated turn (docs/privacy-and-security.md, "Delegated turns").
    * Off by default: it trusts every Gateway client with `operator.write` not to forge settle runs.
@@ -74,6 +79,7 @@ export const DEFAULTS = {
   archiveWing: "openclaw_conversations",
   shareArchiveAcrossAgents: false,
   recallSharedInPrivate: false,
+  recallOnHostTurns: false,
   trustSettleAudience: false,
   logLevel: "info" as LogLevel,
 };
@@ -83,7 +89,7 @@ const automationOff = (): Record<AutomationKind, boolean> => ({ cron: false, hea
 const KEYS = new Set([
   "url", "apiKey", "authScheme", "autoRecall", "autoCapture", "recallLimit", "recallTimeoutMs", "getTimeoutMs", "maxDistance",
   "recallWings", "excludeWings", "archiveWing", "archiveRoom", "agentRooms", "conversations", "shareArchiveAcrossAgents",
-  "recallSharedInPrivate", "trustSettleAudience", "captureAutomation", "logLevel",
+  "recallSharedInPrivate", "recallOnHostTurns", "trustSettleAudience", "captureAutomation", "logLevel",
 ]);
 // Mirrored as `pattern` in openclaw.plugin.json; test/schema.test.mjs keeps them in sync.
 export const NAME = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$/;
@@ -807,6 +813,7 @@ export function parseConfig(input: unknown): PalaceConfig {
     conversations: conversations(input),
     shareArchiveAcrossAgents: bool(input, "shareArchiveAcrossAgents", DEFAULTS.shareArchiveAcrossAgents),
     recallSharedInPrivate: bool(input, "recallSharedInPrivate", DEFAULTS.recallSharedInPrivate),
+    recallOnHostTurns: bool(input, "recallOnHostTurns", DEFAULTS.recallOnHostTurns),
     trustSettleAudience: bool(input, "trustSettleAudience", DEFAULTS.trustSettleAudience),
     captureAutomation: captureAutomation(input),
     logLevel: logLevel as LogLevel,

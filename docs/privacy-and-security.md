@@ -238,6 +238,9 @@ is removed. Keep secrets out of chat where you can.
   `before_prompt_build`, and from the provenance the embedded runtime stamps on injected messages.
   CLI-backed agents report it only to `before_prompt_build`; a CLI run whose provenance the plugin
   never saw is skipped (`provenance-unknown`). Host-started `announce:…` runs are always refused.
+- **Auto-recall** runs only on turns a person sent, by the same check: a host-started turn (exec
+  completion, `sessions_send` message, settle or announce wake) is skipped as `not-human` unless
+  `recallOnHostTurns` is on. `memory_recall` works on those turns either way.
 - **Recall** adds memories only where the audience allows recall. They're wrapped in a
   `<mempalace-recall-…>` block, with a random suffix each turn, that tells the model they are
   untrusted reference data. Angle brackets, control characters and line breaks in recalled text and

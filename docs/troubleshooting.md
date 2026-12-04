@@ -108,6 +108,8 @@ counted under `other`.
 
 | Reason | Meaning |
 | --- | --- |
+| `not-human` | The host started the turn, not a person: an exec completion, a `sessions_send` message from another agent, a settle or announce wake (`announce:…` run id) or other system input. The host says so in the run's input provenance. Its text isn't what anyone asked, so it isn't searched. `memory_recall` still works on these turns; `recallOnHostTurns: true` turns auto-recall on for them. |
+| `provenance-unknown` | The host didn't report who started the turn, and the runtime doesn't stamp it on messages either (CLI-backed agents). Skipped rather than guessed, as for capture. |
 | `no-text` | The message has no text (for example, image only). |
 | `short-query` | Fewer than 3 words (see [tune the recall cut-off](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-tune-the-recall-cut-off)). |
 | `redacted` | At least 3 words, but fewer than 3 once secrets were redacted from the search query, so nothing was sent (see [search queries](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#search-queries)). |

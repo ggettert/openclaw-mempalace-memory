@@ -61,6 +61,7 @@ The server must offer MCP over streamable HTTP with the `mempalace_search`, `mem
 | Key | Default | Accepts | What it does |
 | --- | --- | --- | --- |
 | `autoRecall` | `true` | boolean | Add relevant memories to each eligible prompt. |
+| `recallOnHostTurns` | `false` | boolean | `false`: auto-recall runs only on turns a person sent. Turns the host starts (exec completions, `sessions_send` messages from other agents, settle and announce wakes, other system input) are skipped as `not-human`: their text isn't what anyone asked, so it pulls in loosely related memories. `true`: auto-recall runs on them too, which can help when another agent's `sessions_send` carries real task content. The `memory_recall` tool works on those turns either way. |
 | `recallLimit` | `3` | integer 1–10 | Memories auto-recall adds per prompt. The `memory_recall` tool has its own `limit` argument (default 5, max 10). |
 | `maxDistance` | `0.6` | number 0.05–2 | Cosine-distance cut-off. Lower is stricter. Sent to the server and checked again by the plugin. The right value depends on your palace; see [tune the recall cut-off](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-tune-the-recall-cut-off). |
 | `recallTimeoutMs` | `3000` | integer 200–30000 | Search timeout in ms, for auto-recall, `memory_recall` and Gateway `memory.search`. A timeout or connection error skips recall for that turn and starts a 60 s back-off for that agent. |

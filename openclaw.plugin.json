@@ -95,6 +95,11 @@
       "help": "Default: all off; only turns a person sent are archived. Opt in per kind: cron (cron jobs), heartbeat (heartbeat runs) and subagents (subagent sessions). Only runs whose host-minted memory audience is owner-private are archived, as the run's reply with a label (never its prompt), in <owner room>-cron, -heartbeat or -subagents. The owner's recall sees these rooms.",
       "advanced": true
     },
+    "recallOnHostTurns": {
+      "label": "Auto-recall on host-started turns",
+      "help": "Default off: auto-recall runs only on turns a person sent. Turns the host starts (exec completions, sessions_send messages from other agents, settle and announce wakes, other system input) are skipped as not-human, because their text isn't what anyone asked and pulls in loosely related memories. Turn on to auto-recall on them too. The memory_recall tool works on those turns either way.",
+      "advanced": true
+    },
     "recallSharedInPrivate": {
       "label": "Recall shared chats in private chats",
       "help": "Default off: the owner's private chats (auto-recall, memory_recall, memory.search / memory.get) never see turns captured in shared conversations. Turn on to recall them there, labeled as coming from a shared conversation. A shared conversation recalls only its own rule's room either way.",
@@ -236,6 +241,10 @@
         "default": false
       },
       "recallSharedInPrivate": {
+        "type": "boolean",
+        "default": false
+      },
+      "recallOnHostTurns": {
         "type": "boolean",
         "default": false
       },

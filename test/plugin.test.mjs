@@ -226,6 +226,60 @@ describe("auto-recall", () => {
     assert.ok(api.logs.some(([level, m]) => level === "warn" && /backing off 60s/.test(m)));
   });
 
+  test("host-started turns are not auto-recalled (not-human), but memory_recall still works", async () => {
+    const api = setup();
+    const why = async () =>
+      (await api.commands.get("mempalace_why").handler({ senderIsOwner: true, agentId: "main", sessionKey: humanCtx.sessionKey, sessionId: "s1" })).text;
+    const execWake = "Exec completed (abc123, code 0) deploy window runbook. Treat each completion result above as an internal continuation.";
+    const hosts = [
+      ["exec", { inputProvenance: { kind: "internal_system", sourceTool: "exec" } }],
+      ["send", { inputProvenance: { kind: "inter_session", sourceTool: "sessions_send", sourceSessionKey: "agent:other:main" } }],
+      ["settle", { inputProvenance: { kind: "inter_session", sourceTool: "subagent_settle" } }],
+      ["announce", { runId: "announce:sessions-send:r9:completion", inputProvenance: undefined }],
+    ];
+    for (const [name, ctx] of hosts) {
+      assert.equal(await recall(api, execWake, { runId: `host-${name}`, ...ctx }, { currentUserMessage: execWake }), undefined, name);
+    }
+    assert.equal(palace.toolCalls("mempalace_search").length, 0, "no search on host text");
+    const status = (await api.commands.get("mempalace_status").handler({})).text;
+    assert.match(status, /skipped: .*not-human 4/);
+    assert.match(await why(), /nothing recalled: skipped \(not-human\)/);
+    // The explicit tool is unaffected on the same kind of turn.
+    const res = await tool(api, "memory_recall", {
+      agentId: "main",
+      sessionKey: humanCtx.sessionKey,
+      memoryAudience: humanCtx.memoryAudience,
+      inputProvenance: { kind: "internal_system", sourceTool: "exec" },
+    }).execute("t", { query: "deploy window" });
+    assert.equal(res.details.count, 2);
+  });
+
+  test("recallOnHostTurns: true auto-recalls an inter-session message", async () => {
+    const ctx = { runId: "send-1", inputProvenance: { kind: "inter_session", sourceTool: "sessions_send" } };
+    assert.equal(await recall(setup(), "deploy window decision", ctx), undefined, "off by default");
+    assert.equal(palace.toolCalls("mempalace_search").length, 0);
+    const on = await recall(setup({ recallOnHostTurns: true }), "deploy window decision", ctx);
+    assert.match(on.prependContext, /Deploy window is Tuesday/);
+    assert.equal(parseConfig({ url: palace.url, apiKey: API_KEY }).recallOnHostTurns, false);
+  });
+
+  test("human turns recall as before; unknown provenance follows capture's rule", async () => {
+    const api = setup();
+    // A channel message: the prompt build reports inputProvenance undefined, or external_user.
+    assert.ok((await recall(api, "deploy window decision", { runId: "h1", inputProvenance: undefined })).prependContext);
+    assert.ok((await recall(api, "deploy window decision", { runId: "h2", inputProvenance: { kind: "external_user" } })).prependContext);
+    // No provenance reported at all: a runtime that stamps message provenance (sandboxed) recalls.
+    assert.ok((await recall(api, "deploy window decision", { runId: "h3" })).prependContext);
+    // ...one that doesn't (CLI) can't tell who started the run: skipped, as capture does.
+    const { sandboxed: _, ...cli } = humanCtx;
+    const searches = palace.toolCalls("mempalace_search").length;
+    const res = await api.hooks.get("before_prompt_build").handler({ prompt: "deploy window decision", messages: [] }, { ...cli, runId: "h4", toolAuthority });
+    assert.equal(res, undefined);
+    assert.equal(palace.toolCalls("mempalace_search").length, searches);
+    const status = (await api.commands.get("mempalace_status").handler({})).text;
+    assert.match(status, /skipped: provenance-unknown 1\b/);
+  });
+
   test("auth failures do not throw and do not leak the key", async () => {
     const api = createApi({ url: palace.url, apiKey: "wrong-key-xyz" });
     entry.register(api);
