@@ -11,6 +11,16 @@ newest release candidate, because npm always needs a `latest`.
 
 ## [Unreleased]
 
+### Changed
+
+- Auto-recall now skips turns the host started: exec and process completion wakes, `sessions_send`
+  messages from other agents, settle and announce wakes, and other system input. It searched on
+  their host text, which pulled loosely related memories into every internal wake. These turns are
+  classified the same way capture classifies them and counted as `not-human` (a turn whose origin
+  can't be told on a CLI-backed agent as `provenance-unknown`), also in `/mempalace_why`. The new
+  `recallOnHostTurns` option (default `false`) turns auto-recall back on for them. The
+  `memory_recall` tool still works on these turns. (#66)
+
 ## [2.0.0-rc.2] - 2026-12-02
 
 Redacts secrets in search queries. Published under the `rc` dist-tag on npm and ClawHub.

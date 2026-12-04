@@ -86,6 +86,8 @@ test("the manifest schema accepts exactly what parseConfig accepts", () => {
     { shareArchiveAcrossAgents: "yes" },
     { recallSharedInPrivate: true },
     { recallSharedInPrivate: 1 },
+    { recallOnHostTurns: true },
+    { recallOnHostTurns: "no" },
     { conversations: [{ match: "agent:*:discord:channel:123:**", capture: true, archiveRoom: "team-chat" }] },
     { conversations: [{ match: "agent:*:discord:channel:123*" }] },
     { conversations: [{ match: "agent::x" }] },
@@ -126,6 +128,7 @@ test("every config key has a schema entry, and uiHints name only real keys", () 
   assert.equal(parseConfig({ url: "https://p.example/mcp", apiKey: "k" }).shareArchiveAcrossAgents, false);
   assert.ok(props.includes("recallSharedInPrivate"));
   assert.equal(parseConfig({ url: "https://p.example/mcp", apiKey: "k" }).recallSharedInPrivate, false);
+  assert.equal(manifest.configSchema.properties.recallOnHostTurns.default, parseConfig({ url: "https://p.example/mcp", apiKey: "k" }).recallOnHostTurns);
   assert.deepEqual(parseConfig({ url: "https://p.example/mcp", apiKey: "k" }).captureAutomation, { cron: false, heartbeat: false, subagents: false });
   for (const [kind, prop] of Object.entries(manifest.configSchema.properties.captureAutomation.properties)) assert.equal(prop.default, false, kind);
   assert.equal(manifest.configSchema.properties.authScheme.default, parseConfig({ url: "https://p.example/mcp", apiKey: "k" }).authScheme);

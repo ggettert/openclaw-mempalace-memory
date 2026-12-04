@@ -253,7 +253,7 @@ describe("automation capture", () => {
     const api = setup();
     const result = await api.hooks.get("before_prompt_build").handler(
       { prompt: "how many deploys yesterday", messages: [] },
-      { agentId: "main", sessionKey: "agent:main:discord:direct:123", sessionId: "s1", runId: "r", trigger: "user", memoryAudience: OWNER, toolAuthority },
+      { agentId: "main", sessionKey: "agent:main:discord:direct:123", sessionId: "s1", runId: "r", trigger: "user", inputProvenance: undefined, memoryAudience: OWNER, toolAuthority },
     );
     assert.match(result.prependContext, /openclaw_conversations\/main-cron/);
   });
