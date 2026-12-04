@@ -97,6 +97,13 @@ const WRITE_TIMEOUT_MS = 30_000;
 const STOP_DRAIN_MS = 4_000;
 const MAX_STORE_CHARS = 4000;
 const CONFIG_WARN_INTERVAL_MS = 10 * 60_000;
+/**
+ * The start-up warm-up search: a fixed, content-free query whose result is dropped unread. It makes
+ * the server load its embedding model and vector index before the first real recall, which would
+ * otherwise time out (issue #67). Nobody waits on it, so it gets a longer deadline.
+ */
+const WARM_UP_QUERY = "openclaw warm-up";
+const WARM_UP_MIN_TIMEOUT_MS = 15_000;
 /** Distinct cut-room-name warnings logged per registration. */
 const MAX_ROOM_WARNINGS = 64;
 const LEVELS: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
@@ -1288,9 +1295,24 @@ function registerPlugin(api: OpenClawPluginApi): void {
       } catch {
         // A startup warning only; capture and recall check every room themselves.
       }
-      // Background warm-up only; startup never waits on the network.
+      // Background warm-up only; startup never waits on the network. After the session, one search
+      // warms the server's search path; its outcome is counted, never its query or result. It never
+      // starts a recall back-off.
+      const warmSearch = async () => {
+        if (stopped) return diag.warmUp("stopped");
+        try {
+          await getClient().callTool("mempalace_search", { query: WARM_UP_QUERY, limit: 1 }, Math.max(cfg.recallTimeoutMs, WARM_UP_MIN_TIMEOUT_MS));
+          diag.palaceOk();
+          diag.warmUp("ok");
+          log("debug", "warm-up search done");
+        } catch (error) {
+          diag.warmUp(errorClass(error));
+          log("info", `warm-up search failed, the first recall may be slow: ${describeError(error)}`);
+          logDetail("warm-up search detail", error);
+        }
+      };
       getClient().connect(cfg.recallTimeoutMs).then(
-        () => (diag.palaceOk(true), log("info", "connected")),
+        () => (diag.palaceOk(true), log("info", "connected"), warmSearch()),
         (error) => (diag.palaceError(error, true), log("warn", `warm-up failed, will retry lazily: ${describeError(error)}`)),
       );
     },

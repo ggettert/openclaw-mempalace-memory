@@ -31,6 +31,13 @@ newest release candidate, because npm always needs a `latest`.
   server's message after it's cut to 200 characters; the message itself stays in debug logs
   only, and tool results still say only `tool`. The codes are listed in
   [troubleshooting](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md#tool-error-reasons). (#68)
+- The first recall after a Gateway start no longer times out on a cold server. The start-up
+  warm-up ran only the MCP handshake, so the first real search paid for loading the server's
+  embedding model and index, timed out at `recallTimeoutMs` and started the 60 s back-off. After
+  connecting, the warm-up now also runs one search with a fixed, content-free query and a 15 s
+  deadline, and drops its result unread. Its outcome is counted (`warm-up search` on the
+  `/mempalace_status` palace line); its query and results are never logged. A failed warm-up
+  doesn't start a back-off. (#67)
 
 ## [2.0.0-rc.2] - 2026-12-02
 

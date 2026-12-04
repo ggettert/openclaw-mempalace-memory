@@ -147,7 +147,7 @@ Send your agent a message in a private chat, then send `/mempalace_status` there
 
 ```text
 mempalace-memory 2.0.0-rc.2 (auto-recall on, auto-capture on)
-palace: last connect ok at 2026-11-23T18:00:01.112Z; last ok 2026-11-23T18:20:44.090Z; last error none
+palace: last connect ok at 2026-11-23T18:00:01.112Z; last ok 2026-11-23T18:20:44.090Z; last error none; warm-up search ok 1
 agent main: memory enabled
   recall: 1 injected, 0 no hits, last 2026-11-23T18:20:43.871Z; skipped: none
   ...

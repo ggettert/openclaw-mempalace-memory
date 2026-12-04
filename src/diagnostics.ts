@@ -50,6 +50,8 @@ export type PalaceHealth = {
   lastError?: { at: string; class: string; hint?: string; reason?: string };
   /** Tool errors per fixed reason code, since the plugin loaded. */
   toolErrors?: Reasons;
+  /** Start-up warm-up search outcomes: `ok`, `stopped` or an error class. Never its query or result. */
+  warmUp?: Reasons;
 };
 export type ConfigHealth = { invalidChecks: number; lastInvalidAt?: string };
 
@@ -159,6 +161,12 @@ export class Diagnostics {
     if (connect) this.palace.lastConnect = { at, ok: false };
   }
 
+  /** Counts a start-up warm-up search outcome. Not a recall: no agent, no back-off, no lastError. */
+  warmUp(outcome: string): void {
+    const counts = (this.palace.warmUp ??= {});
+    counts[outcome] = (counts[outcome] ?? 0) + 1;
+  }
+
   configInvalid(): void {
     this.config.invalidChecks++;
     this.config.lastInvalidAt = new Date().toISOString();
@@ -207,7 +215,8 @@ export function formatStatus(params: {
     ...(params.roomCollision ? [`room collision: ${params.roomCollision}`] : []),
     `palace: last connect ${palace.lastConnect ? `${palace.lastConnect.ok ? "ok" : "failed"} at ${palace.lastConnect.at}` : "not yet"}; ` +
       `last ok ${palace.lastOkAt ?? "never"}; last error ${palace.lastError ? `${palace.lastError.class}${palace.lastError.reason ? ` (${palace.lastError.reason})` : ""} at ${palace.lastError.at}` : "none"}` +
-      `${palace.lastError?.hint ? ` (${palace.lastError.hint})` : ""}`,
+      `${palace.lastError?.hint ? ` (${palace.lastError.hint})` : ""}` +
+      `${palace.warmUp ? `; warm-up search ${reasons(palace.warmUp)}` : ""}`,
     ...(palace.toolErrors ? [`palace tool errors: ${reasons(palace.toolErrors)}`] : []),
   ];
   const ids = Object.keys(params.agents).sort();

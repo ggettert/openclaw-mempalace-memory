@@ -16,7 +16,7 @@ palace; it reports what the plugin has seen since it loaded.
 
 ```text
 mempalace-memory 2.0.0-rc.2 (auto-recall on, auto-capture on)
-palace: last connect ok at 2026-11-23T18:00:01.112Z; last ok 2026-11-23T18:20:44.090Z; last error timeout at 2026-11-23T18:05:12.400Z
+palace: last connect ok at 2026-11-23T18:00:01.112Z; last ok 2026-11-23T18:20:44.090Z; last error timeout at 2026-11-23T18:05:12.400Z; warm-up search ok 1
 agent main: memory enabled
   recall: 41 injected, 9 no hits, last 2026-11-23T18:20:43.871Z; skipped: back-off 2, conversation-not-allowed 5, short-query 14, timeout 1
   recall distance: best injected <0.2 6, 0.2-0.3 11, 0.3-0.4 15, 0.4-0.5 7, 0.5-0.6 2; closest dropped 0.6-0.7 21, 0.7-0.8 12, none 17
@@ -30,8 +30,9 @@ counted per turn; the header shows it. With `captureAutomation`, the header ends
 that are on, for example `(auto-recall on, auto-capture on, automation capture: cron, subagents)`. If the live config is invalid, a
 `config: INVALID, memory is off until fixed: …` line follows, with the reason.
 
-**`palace:`** The last connect, the last successful call and the last error. Errors show their
-class only: `timeout`, `auth`, `http`, `protocol`, `tool`, `closed`, `config` or `error`. A `tool`
+**`palace:`** The last connect, the last successful call and the last error, then the outcomes of
+the start-up warm-up search once it has run (for example `warm-up search ok 1`, or `timeout 1`).
+Errors show their class only: `timeout`, `auth`, `http`, `protocol`, `tool`, `closed`, `config` or `error`. A `tool`
 error (the palace answered, but the tool reported an error) adds its
 [reason code](#tool-error-reasons), for example `last error tool (storage) at …`, and a
 `palace tool errors: storage 2, unknown 1` line counts tool errors per code since the plugin loaded. A refused
@@ -185,6 +186,7 @@ keys.
 | `registered (provider mempalace-memory, lazy connect)` | info | The plugin loaded with a valid config. |
 | `connected` | info | The background warm-up reached the palace. |
 | `warm-up failed, will retry lazily: …` | warn | The palace didn't answer at start. The first real call tries again. |
+| `warm-up search failed, the first recall may be slow: …` | info | The start-up warm-up search (see [Slow or partial results](#slow-or-partial-results)) didn't finish. Nothing else changes: no back-off starts, and the first real search pays the server's cold start instead. |
 | `disabled until configured (…)` | warn | The config is missing or invalid at load. The plugin does nothing else. |
 | `live config is invalid; recall, capture and memory tools are off until it is fixed: …` | warn | A running instance read an invalid config. Repeats at most every 10 minutes per error. |
 | `recall failed for agent <id>, backing off 60s: …` | warn | Recall failed and the agent's recall is paused for 60 s. Without "backing off", the palace rejected only that request, for example `mempalace_search: tool error (storage)` (see [Tool error reasons](#tool-error-reasons)). |
@@ -323,8 +325,13 @@ tools that write. Restart it without the flag.
   use a 30 s timeout. At shutdown the capture queue drains for 4 s (the host gives plugin services
   5 s on reload). A write still running then is abandoned by the plugin, but may still complete on
   the server.
-- **Search latency.** A warm `mempalace_search` takes 0.3–0.8 s. The first request after start
-  includes the MCP `initialize` handshake. A background warm-up runs when the plugin starts.
+- **Search latency.** A warm `mempalace_search` takes 0.3–0.8 s. The first search a server handles
+  after a quiet period is much slower, because it loads its embedding model and vector index. So when
+  the plugin starts, a background warm-up runs the MCP `initialize` handshake and then one search with
+  a fixed query (`limit: 1`, its result dropped unread) and a deadline of 15 s, or `recallTimeoutMs`
+  if longer. It only counts the outcome (`warm-up search` in `/mempalace_status`) and never logs
+  the query or results. Its failure doesn't start a back-off. A recall that arrives while the
+  warm-up is still running can still time out.
 - **Fewer memories than `recallLimit`.** With `prefix*` patterns or more than 8 exact
   `recallWings`, the plugin runs one search over all wings (up to 100 candidates) and filters the
   results itself. If most close matches are out of scope, fewer come back.
