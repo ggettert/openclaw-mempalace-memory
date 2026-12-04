@@ -18,7 +18,7 @@ palace; it reports what the plugin has seen since it loaded.
 mempalace-memory 2.0.0-rc.2 (auto-recall on, auto-capture on)
 palace: last connect ok at 2026-11-23T18:00:01.112Z; last ok 2026-11-23T18:20:44.090Z; last error timeout at 2026-11-23T18:05:12.400Z; warm-up search ok 1
 agent main: memory enabled
-  recall: 41 injected, 9 no hits, last 2026-11-23T18:20:43.871Z; skipped: back-off 2, conversation-not-allowed 5, short-query 14, timeout 1
+  recall: 41 injected, 9 no hits, last 2026-11-23T18:20:43.871Z; skipped: back-off 2, conversation-not-allowed 5, short-query 14, timeout 3
   recall distance: best injected <0.2 6, 0.2-0.3 11, 0.3-0.4 15, 0.4-0.5 7, 0.5-0.6 2; closest dropped 0.6-0.7 21, 0.7-0.8 12, none 17
   capture: 38 queued, 6 paired, 37 written, 1 already present, 0 dropped, 0 failed, last 2026-11-23T18:20:44.090Z; skipped: subagent 12, trigger:heartbeat 30, yielded 6
   forget: 2 deleted, 1 candidate lists, 1 refused, 0 not found, 0 failed
@@ -67,6 +67,18 @@ own notes and captured turns (see
 [Deleting memories](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#deleting-memories)),
 `not found` unknown ids and queries with no candidate, `failed` palace errors. These are tool
 outcomes, not skip reasons.
+
+**`recall back-off:`** Shown only while the agent has recall failures since its last successful
+search. It gives the state of the agent's recall breaker, the number of failures in a row and the
+error class of the latest one (a reason code, never server text):
+
+- `not yet, 2 failures in a row, last timeout`: below the threshold. Each turn still searches.
+- `backing off 20s after 5 failures in a row, last timeout`: recall is paused for this agent, and
+  turns skip as `back-off`, for about the time shown.
+- `window over, next recall retries, after 5 failures in a row, last timeout`: the pause is over and
+  the next search for this agent tries again.
+
+See [Recall back-off](#recall-back-off) for how it works.
 
 **Limits.** Counters live in memory, per agent: up to 64 agents and 40 reasons each. Anything
 beyond that is grouped as `other`. They reset when the plugin reloads (any config edit). Gateway
@@ -117,9 +129,38 @@ counted under `other`.
 | `no-text` | The message has no text (for example, image only). |
 | `short-query` | Fewer than 3 words (see [tune the recall cut-off](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-tune-the-recall-cut-off)). |
 | `redacted` | At least 3 words, but fewer than 3 once secrets were redacted from the search query, so nothing was sent (see [search queries](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#search-queries)). |
-| `timeout`, `error` | This search failed. A timeout or a connection, auth or protocol error also starts a 60 s back-off for the agent. Errors the palace returns for one request (for example, a rejected wing name) don't. |
-| `back-off` | A recent palace failure; recall is paused for this agent for up to 60 s. |
+| `timeout`, `error` | This search failed, and only this turn skips. A timeout or a connection, auth or protocol error counts toward the agent's [recall back-off](#recall-back-off); the third in a row starts it. Errors the palace returns for one request (for example, a rejected wing name) don't count. |
+| `back-off` | Recall failed several times in a row, so it is paused for this agent: 5 s at first, doubling up to 60 s while failures continue (see [Recall back-off](#recall-back-off)). |
 | `scope-changed` | A conversation's rule changed while the palace answered: hits the live rule doesn't allow were dropped, or, when another rule (or none) now matches, the whole recall (`memory_recall` then returns `scope-changed`). |
+
+### Recall back-off
+
+Each agent has a recall breaker, so one slow or cold search doesn't leave the agent without memory
+for a minute, while a palace that keeps failing isn't asked again on every turn.
+
+- **What counts.** A search that times out or fails with a connection, HTTP, auth, protocol or
+  config error (`timeout`, `http`, `auth`, `closed`, `protocol`, `config`). An error the palace
+  returns for one request (`tool`, for example a rejected wing name) neither counts nor resets the
+  count.
+- **Below the threshold.** The first and second failure in a row skip only their own turn (counted
+  as `timeout` or `error`). The next turn searches again.
+- **Trip.** The third failure in a row pauses search for the agent for 5 s. Each further failure
+  doubles the pause, up to 60 s: 5, 10, 20, 40, 60, 60 … s. Each pause has equal jitter: half of it
+  is fixed and half is random, so it lasts between half and all of that step (for example 2.5–5 s for
+  the first). While paused, auto-recall skips as `back-off`, `memory_recall` and `memory_forget` by
+  query return `back-off`, `memory.search` fails with `back-off`, and `memory.status` reports
+  `degraded`.
+- **Retry.** When a pause ends, the next search for the agent goes to the palace. If it fails, the
+  next, longer pause starts. If it succeeds, the breaker closes.
+- **Reset.** Any successful search for the agent (auto-recall, `memory_recall`, `memory_forget` by
+  query or `memory.search`) resets the count and the pause.
+- **Shared.** All of those paths use the same breaker for an agent, so they pause and recover
+  together. Other agents aren't affected. A failed `memory_forget` search counts as a `forget`
+  failure only, not toward the breaker, as before. `memory.get`, captures and `memory_store` don't
+  use it.
+- **Visible.** The `recall back-off:` line in `/mempalace_status` and the log lines `recall failed 3
+  times in a row …` (warn, once when it trips) and `recall recovered …` (info, once when it closes).
+  The state lives in memory and resets when the plugin reloads.
 
 ### Capture: not a human turn
 
@@ -189,7 +230,10 @@ keys.
 | `warm-up search failed, the first recall may be slow: …` | info | The start-up warm-up search (see [Slow or partial results](#slow-or-partial-results)) didn't finish. Nothing else changes: no back-off starts, and the first real search pays the server's cold start instead. |
 | `disabled until configured (…)` | warn | The config is missing or invalid at load. The plugin does nothing else. |
 | `live config is invalid; recall, capture and memory tools are off until it is fixed: …` | warn | A running instance read an invalid config. Repeats at most every 10 minutes per error. |
-| `recall failed for agent <id>, backing off 60s: …` | warn | Recall failed and the agent's recall is paused for 60 s. Without "backing off", the palace rejected only that request, for example `mempalace_search: tool error (storage)` (see [Tool error reasons](#tool-error-reasons)). |
+| `recall failed for agent <id>, will back off after 3 in a row: …` | info | The first failed search of a streak for this agent (timeout, connection, auth or protocol error). Only that turn skips. Further failures of the same streak go to debug. |
+| `recall failed 3 times in a row for agent <id>, backing off <n>s (doubling up to 60s while it keeps failing): …` | warn | The agent's recall breaker tripped: recall, `memory_recall`, `memory_forget` by query and `memory.search` pause for this agent (see [Recall back-off](#recall-back-off)). Logged once per streak, not for each later failure. |
+| `recall recovered for agent <id> after <n> failures in a row; back-off cleared` | info | A search succeeded after the breaker had tripped; recall is back to normal. |
+| `recall failed for agent <id>: …` | warn | The palace rejected only this request (a tool error, such as a rejected wing name). The line ends with the error's reason code, for example `mempalace_search: tool error (storage)` (see [Tool error reasons](#tool-error-reasons)). It doesn't count toward the back-off. |
 | `<key> is longer than 60 characters as a room name and is cut to "<room>"` | warn | A configured room name (`archiveRoom`, an `agentRooms` value or a rule `archiveRoom`) is over the room limit and is cut. Logged once per name. |
 | `<n> pairs of agents have overlapping archive rooms: "<a>" and "<b>" (…)` | warn | Two agents claim a room differently (for example agent `main-notes-x` and `main`'s note topics, or two long ids cut to one name). There each agent recalls and forgets only drawers whose header names it. Give one agent of each pair an `agentRooms` entry. Names at most 3 pairs; also shown as `room collision:` in `/mempalace_status`. |
 | `could not read the Gateway's agent list (…)` | warn | Room overlaps can't be checked, so headerless archive drawers are skipped until the agent list reads again. |
@@ -293,8 +337,8 @@ you mean to.
 
 **`memory_recall` says "Memory recall is unavailable right now."** The tool result names why:
 `not-allowed` (access changed since the tool was offered), `wing-out-of-scope` (the `wing`
-argument is invalid or outside `recallWings` / `excludeWings`), `back-off` (a recent palace
-failure), or an error class.
+argument is invalid or outside `recallWings` / `excludeWings`), `back-off` (recall failed several
+times in a row and is paused, see [Recall back-off](#recall-back-off)), or an error class.
 
 **Nothing in a group chat.** Expected. Shared conversations need a `conversations` rule. Look for
 `conversation-not-allowed` in the status.
@@ -330,8 +374,9 @@ tools that write. Restart it without the flag.
   the plugin starts, a background warm-up runs the MCP `initialize` handshake and then one search with
   a fixed query (`limit: 1`, its result dropped unread) and a deadline of 15 s, or `recallTimeoutMs`
   if longer. It only counts the outcome (`warm-up search` in `/mempalace_status`) and never logs
-  the query or results. Its failure doesn't start a back-off. A recall that arrives while the
-  warm-up is still running can still time out.
+  the query or results. Its failure doesn't count toward the back-off. A recall that arrives while
+  the warm-up is still running can still time out, but one timeout only skips that turn (see
+  [Recall back-off](#recall-back-off)).
 - **Fewer memories than `recallLimit`.** With `prefix*` patterns or more than 8 exact
   `recallWings`, the plugin runs one search over all wings (up to 100 candidates) and filters the
   results itself. If most close matches are out of scope, fewer come back.

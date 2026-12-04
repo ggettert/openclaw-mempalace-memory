@@ -140,7 +140,8 @@ describe("transport (M3, M4, L1, L2)", () => {
       assert.equal(result.details.unavailable, true);
       const seen = JSON.stringify([api.logs, result]);
       assert.ok(!seen.includes("LEAKME"), seen);
-      assert.ok(api.logs.some(([level, m]) => level === "warn" && /SecretRef value contains whitespace or control characters/.test(m)));
+      // The fixed config message is logged (the first failure of a streak at info, below the breaker threshold).
+      assert.ok(api.logs.some(([level, m]) => level === "info" && /SecretRef value contains whitespace or control characters/.test(m)));
     } finally {
       delete process.env.MEMPALACE_TEST_BAD_KEY;
     }

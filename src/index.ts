@@ -8,6 +8,7 @@ import {
 } from "openclaw/plugin-sdk/plugin-entry";
 import { isIncognitoSessionKey, normalizeAgentId } from "openclaw/plugin-sdk/routing";
 import { textResult } from "openclaw/plugin-sdk/tool-results";
+import { BREAKER_MAX_MS, RecallBreaker } from "./breaker.js";
 import { CaptureQueue } from "./capture-queue.js";
 import { Diagnostics, describeError, errorClass, formatStatus } from "./diagnostics.js";
 import {
@@ -90,7 +91,6 @@ import {
 import { PROVIDER_ID, createProviderRuntime } from "./provider-runtime.js";
 
 const ID = "mempalace-memory";
-const COOLDOWN_MS = 60_000;
 // mempalace_add_drawer runs a duplicate scan server-side (~10s measured on 3.9.0).
 const WRITE_TIMEOUT_MS = 30_000;
 // The host allows plugin services 5s to stop during a hot reload.
@@ -111,7 +111,7 @@ const LEVELS: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error:
 // currency error (reset, delete, reassignment, pending reset) means the turn must not be captured.
 const RELEASED = "memory audience was released by its owner";
 const UNAVAILABLE = "memory audience currency is unavailable";
-/** Error classes that start the per-agent recall back-off: the palace or the link is unhealthy. */
+/** Error classes that count toward the per-agent recall breaker: the palace or the link is unhealthy. */
 const BACK_OFF_CLASSES = new Set(["timeout", "http", "auth", "closed", "protocol", "config"]);
 const MAX_WRITTEN_SESSIONS = 256;
 const MAX_WRITTEN_PER_SESSION = 64;
@@ -374,24 +374,48 @@ function registerPlugin(api: OpenClawPluginApi): void {
     return client;
   };
 
-  const cooldowns = new Map<string, { until: number; error: string }>();
-  const cooldown = (agentId: string): string | undefined => {
-    const entry = cooldowns.get(agentId);
-    if (entry && entry.until > Date.now()) return entry.error;
-    cooldowns.delete(agentId);
-    return undefined;
-  };
+  // One breaker per registration, shared by every search path of an agent (auto-recall, memory_recall,
+  // memory_forget by query, memory.search), so they all back off and recover together.
+  const breaker = new RecallBreaker();
+  const cooldown = (agentId: string): string | undefined => breaker.blocked(agentId);
   const recordFailure = (agentId: string, cause: unknown) => {
     diag.palaceError(cause);
     const kind = errorClass(cause);
-    // A tool-level error (e.g. the server rejecting an argument) says nothing about palace health.
-    if (BACK_OFF_CLASSES.has(kind)) {
-      cooldowns.set(agentId, { until: Date.now() + COOLDOWN_MS, error: kind });
-      log("warn", `recall failed for agent ${agentId}, backing off ${COOLDOWN_MS / 1000}s: ${describeError(cause)}`);
-    } else {
+    // A tool-level error (e.g. the server rejecting an argument) says nothing about palace health:
+    // it neither counts toward the breaker nor resets it.
+    if (!BACK_OFF_CLASSES.has(kind)) {
       log("warn", `recall failed for agent ${agentId}: ${describeError(cause)}`);
+      logDetail("recall failure detail", cause);
+      return;
+    }
+    // Status lists the breaker under the agent's counters.
+    diag.agent(agentId);
+    const outcome = breaker.failure(agentId, kind);
+    // One info line for the first failure of a streak (its fixed text keeps hints such as a refused
+    // loopback or a bad key visible), one warn when the breaker trips; the rest go to debug.
+    if (outcome.failures === 1 && !outcome.open) {
+      log("info", `recall failed for agent ${agentId}, will back off after ${breaker.threshold} in a row: ${describeError(cause)}`);
+    } else if (outcome.tripped) {
+      log(
+        "warn",
+        `recall failed ${outcome.failures} times in a row for agent ${agentId}, backing off ${Math.ceil(outcome.delayMs! / 1000)}s ` +
+          `(doubling up to ${BREAKER_MAX_MS / 1000}s while it keeps failing): ${describeError(cause)}`,
+      );
+    } else {
+      log(
+        "debug",
+        outcome.open
+          ? `recall failed for agent ${agentId} (${outcome.failures} in a row), backing off ${Math.ceil(outcome.delayMs! / 1000)}s: ${describeError(cause)}`
+          : `recall failed for agent ${agentId} (${outcome.failures} of ${breaker.threshold} before back-off): ${describeError(cause)}`,
+      );
     }
     logDetail("recall failure detail", cause);
+  };
+  /** A search for this agent succeeded: closes the breaker and resets its count. */
+  const recordSuccess = (agentId: string) => {
+    diag.palaceOk();
+    const failures = breaker.success(agentId);
+    if (failures !== undefined) log("info", `recall recovered for agent ${agentId} after ${failures} failures in a row; back-off cleared`);
   };
 
   // Drawer ids captured per session (bounded LRU), so recall can drop this session's own chunks.
@@ -449,7 +473,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       resolveEnabledAgentId,
       cooldown,
       recordFailure,
-      onSearchOk: () => diag.palaceOk(),
+      recordSuccess,
       counters: (agentId) => diag.snapshot()[agentId],
     }),
     recallToolNames: ["memory_recall"],
@@ -469,6 +493,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
           version: api.version ?? "unknown",
           palace: diag.palace,
           agents: diag.snapshot(),
+          breaker: breaker.snapshot(),
           enabled: memoryEnabled,
           autoRecall: current.autoRecall,
           autoCapture: current.autoCapture,
@@ -655,7 +680,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       if (cooldown(agentId)) return unavailable("back-off");
       try {
         const found = await searchPalace(getClient(), scope, query, limit, current.recallTimeoutMs, wing);
-        diag.palaceOk();
+        recordSuccess(agentId);
         const after = stillAllowed(ctx, agentId, "recall");
         if (!after) return unavailable("not-allowed");
         const inScope = recheck(currentConfig(), agentId, access, after, found);
@@ -781,7 +806,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       const found = await searchCandidates(getClient(), scope, query, FORGET_CANDIDATES, current.recallTimeoutMs, {
         wing: current.archiveWing,
       });
-      diag.palaceOk();
+      recordSuccess(agentId);
       const owners = roomsFor(current).owners(agentId);
       // Later chunks carry no header; deleteOwn checks the whole drawer again before deleting.
       const own = found.filter(
@@ -964,7 +989,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
         const stats: SearchStats = {};
         const scope = scopeFor(current, agentId, access);
         const found = await searchPalace(getClient(), scope, query, current.recallLimit + 3, current.recallTimeoutMs, undefined, stats);
-        diag.palaceOk();
+        recordSuccess(agentId);
         authority.assertActive();
         const live = currentConfig();
         const after = memoryAccess(ctx, agentId, live);
@@ -1322,7 +1347,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       stopped = true;
       client?.close();
       client = undefined;
-      cooldowns.clear();
+      breaker.clear();
       liveAudiences.clear();
       runInputs.clear();
       pendingYields.clear();

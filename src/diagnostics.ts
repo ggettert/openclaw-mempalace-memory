@@ -1,3 +1,4 @@
+import type { BreakerState } from "./breaker.js";
 import { ConfigError } from "./config.js";
 import { McpError } from "./mcp-client.js";
 
@@ -189,11 +190,21 @@ const buckets = (counts: Histogram) =>
     .map(([bucket, n]) => `${bucket} ${n}`)
     .join(", ") || "no data";
 
+/** One status line for an agent's recall breaker: counts and an error class only. */
+function breakerLine(state: BreakerState & { remainingMs?: number }): string {
+  const failures = `${state.failures} ${state.failures === 1 ? "failure" : "failures"} in a row, last ${state.error}`;
+  if (state.remainingMs === undefined) return `  recall back-off: not yet, ${failures}`;
+  if (state.remainingMs > 0) return `  recall back-off: backing off ${Math.ceil(state.remainingMs / 1000)}s after ${failures}`;
+  return `  recall back-off: window over, next recall retries, after ${failures}`;
+}
+
 /** Plain-text status for the operator command. */
 export function formatStatus(params: {
   version: string;
   palace: PalaceHealth;
   agents: Record<string, AgentCounters>;
+  /** Recall breaker per agent (only agents with failures since their last success). */
+  breaker?: Record<string, BreakerState & { remainingMs?: number }>;
   enabled: (agentId: string) => boolean;
   autoRecall: boolean;
   autoCapture: boolean;
@@ -230,6 +241,8 @@ export function formatStatus(params: {
       `  capture: ${capture.queued} queued, ${capture.paired} paired, ${capture.written} written, ${capture.alreadyPresent} already present, ` +
         `${capture.dropped} dropped, ${capture.failed} failed, last ${lastCaptureAt ?? "never"}; skipped: ${reasons(capture.skipped)}`,
     );
+    const breaker = params.breaker?.[id];
+    if (breaker) lines.push(breakerLine(breaker));
     // Shown once memory_forget has run for the agent, so status stays short where it isn't used.
     if (forget && Object.values(forget).some((n) => n > 0)) {
       lines.push(
