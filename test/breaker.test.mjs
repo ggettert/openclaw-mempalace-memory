@@ -101,6 +101,7 @@ describe("recall breaker in the plugin", () => {
   };
   const recall = (api) => api.hooks.get("before_prompt_build").handler({ prompt: "deploy window decision", messages: [] }, { ...humanCtx, toolAuthority });
   const memoryRecall = (api) => api.tools.get("memory_recall")(owner).execute("t", { query: "deploy window" });
+  const memoryForget = (api) => api.tools.get("memory_forget")(owner).execute("t", { query: "deploy window" });
   const open = async (api) =>
     (await api.capabilities[0].providerRuntime.open({ cfg: {}, agentId: "main", context: { authority: { kind: "operator", scopes: ["operator.read"] }, assertCurrent() {} } }))
       .provider;
@@ -273,6 +274,53 @@ describe("recall breaker in the plugin", () => {
     assert.match((await recall(api)).prependContext, /Deploy window/);
     assert.equal((await memoryRecall(api)).details.count, 1);
     assert.equal((await provider.health()).status, "ready");
+  });
+
+  test("a failed memory_forget search counts toward the breaker: 2 recall timeouts + 1 forget timeout trip it", async (t) => {
+    palace.state.delayMs = 400;
+    const api = setup({ recallTimeoutMs: 200 });
+    clock(t);
+    assert.equal(await recall(api), undefined);
+    assert.equal(await recall(api), undefined);
+    assert.doesNotMatch(status(api), /backing off/, "two failures: not yet");
+    const forgot = await memoryForget(api);
+    assert.equal(forgot.details.status, "failed");
+    assert.equal(forgot.details.error, "timeout");
+    const tripWarns = warns(api).filter((m) => /recall failed 3 times in a row for agent main, backing off 5s/.test(m));
+    assert.equal(tripWarns.length, 1, "the forget timeout was the third failure in a row and tripped it");
+    assert.match(status(api), /^  recall back-off: backing off 5s after 3 failures in a row, last timeout$/m);
+    assert.match(status(api), /^  forget: 0 deleted, 0 candidate lists, 0 refused, 0 not found, 1 failed$/m, "still counted as a forget failure");
+    assert.match(warns(api).join("\n"), /memory_forget failed for agent main: /, "forget keeps its own warn line");
+    palace.state.delayMs = 0;
+    await palace.settle();
+    const calls = searches();
+    assert.equal(await recall(api), undefined, "recall skips while open");
+    assert.equal((await memoryForget(api)).details.error, "back-off", "forget by query backs off too");
+    assert.equal(searches(), calls, "no search while open");
+  });
+
+  test("a successful memory_forget search resets the count; a forget tool error neither counts nor resets", async (t) => {
+    const api = setup();
+    clock(t);
+    failing(true);
+    await recall(api);
+    await recall(api);
+    failing(false);
+    assert.match(status(api), /recall back-off: not yet, 2 failures in a row, last http/);
+    assert.equal((await memoryForget(api)).details.action, "none", "the forget search succeeded (no own candidates)");
+    assert.doesNotMatch(status(api), /recall back-off:/, "the forget search's success reset the count");
+    // Two transport failures, a forget tool error, then one more: the third transport failure in a row trips.
+    failing(true);
+    await recall(api);
+    await recall(api);
+    failing(false);
+    palace.state.toolErrors = { mempalace_search: "wing name rejected" };
+    assert.equal((await memoryForget(api)).details.error, "tool");
+    palace.state.toolErrors = {};
+    assert.match(status(api), /recall back-off: not yet, 2 failures in a row, last http/, "the tool error didn't count or reset");
+    failing(true);
+    await recall(api);
+    assert.match(status(api), /recall back-off: backing off 5s after 3 failures in a row, last http/);
   });
 
   test("status shows reason codes only, and stop clears the breaker", async (t) => {

@@ -375,19 +375,17 @@ function registerPlugin(api: OpenClawPluginApi): void {
   };
 
   // One breaker per registration, shared by every search path of an agent (auto-recall, memory_recall,
-  // memory_forget by query, memory.search), so they all back off and recover together.
+  // memory_forget by query, memory.search): they all count toward it, back off and recover together.
   const breaker = new RecallBreaker();
   const cooldown = (agentId: string): string | undefined => breaker.blocked(agentId);
-  const recordFailure = (agentId: string, cause: unknown) => {
-    diag.palaceError(cause);
+  /**
+   * Feeds a failed search into the agent's breaker, with the breaker's own log lines. Returns false
+   * (and does nothing) for an error that doesn't count: a tool-level error (e.g. the server
+   * rejecting an argument) says nothing about palace health, so it neither counts nor resets.
+   */
+  const countFailure = (agentId: string, cause: unknown): boolean => {
     const kind = errorClass(cause);
-    // A tool-level error (e.g. the server rejecting an argument) says nothing about palace health:
-    // it neither counts toward the breaker nor resets it.
-    if (!BACK_OFF_CLASSES.has(kind)) {
-      log("warn", `recall failed for agent ${agentId}: ${describeError(cause)}`);
-      logDetail("recall failure detail", cause);
-      return;
-    }
+    if (!BACK_OFF_CLASSES.has(kind)) return false;
     // Status lists the breaker under the agent's counters.
     diag.agent(agentId);
     const outcome = breaker.failure(agentId, kind);
@@ -409,6 +407,12 @@ function registerPlugin(api: OpenClawPluginApi): void {
           : `recall failed for agent ${agentId} (${outcome.failures} of ${breaker.threshold} before back-off): ${describeError(cause)}`,
       );
     }
+    return true;
+  };
+  /** A recall search (auto-recall, memory_recall, memory.search) failed. */
+  const recordFailure = (agentId: string, cause: unknown) => {
+    diag.palaceError(cause);
+    if (!countFailure(agentId, cause)) log("warn", `recall failed for agent ${agentId}: ${describeError(cause)}`);
     logDetail("recall failure detail", cause);
   };
   /** A search for this agent succeeded: closes the breaker and resets its count. */
@@ -803,9 +807,17 @@ function registerPlugin(api: OpenClawPluginApi): void {
         archiveWing: current.archiveWing,
         archive: forgetScope(current, agentId, roomsFor(current)),
       };
-      const found = await searchCandidates(getClient(), scope, query, FORGET_CANDIDATES, current.recallTimeoutMs, {
-        wing: current.archiveWing,
-      });
+      let found: Awaited<ReturnType<typeof searchCandidates>>;
+      try {
+        found = await searchCandidates(getClient(), scope, query, FORGET_CANDIDATES, current.recallTimeoutMs, {
+          wing: current.archiveWing,
+        });
+      } catch (error) {
+        // A failed forget search counts toward the agent's breaker like a recall search; the outer
+        // catch still counts it as a forget failure and logs it.
+        countFailure(agentId, error);
+        throw error;
+      }
       recordSuccess(agentId);
       const owners = roomsFor(current).owners(agentId);
       // Later chunks carry no header; deleteOwn checks the whole drawer again before deleting.

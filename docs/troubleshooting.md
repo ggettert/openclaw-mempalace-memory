@@ -138,7 +138,8 @@ counted under `other`.
 Each agent has a recall breaker, so one slow or cold search doesn't leave the agent without memory
 for a minute, while a palace that keeps failing isn't asked again on every turn.
 
-- **What counts.** A search that times out or fails with a connection, HTTP, auth, protocol or
+- **What counts.** A search (auto-recall, `memory_recall`, `memory_forget` by query or
+  `memory.search`) that times out or fails with a connection, HTTP, auth, protocol or
   config error (`timeout`, `http`, `auth`, `closed`, `protocol`, `config`). An error the palace
   returns for one request (`tool`, for example a rejected wing name) neither counts nor resets the
   count.
@@ -155,9 +156,9 @@ for a minute, while a palace that keeps failing isn't asked again on every turn.
 - **Reset.** Any successful search for the agent (auto-recall, `memory_recall`, `memory_forget` by
   query or `memory.search`) resets the count and the pause.
 - **Shared.** All of those paths use the same breaker for an agent, so they pause and recover
-  together. Other agents aren't affected. A failed `memory_forget` search counts as a `forget`
-  failure only, not toward the breaker, as before. `memory.get`, captures and `memory_store` don't
-  use it.
+  together. Other agents aren't affected. A failed `memory_forget` search counts toward the
+  breaker like any other search, and also as a `forget` failure in the status. `memory.get`,
+  captures, `memory_store` and `memory_forget` by id don't use it.
 - **Visible.** The `recall back-off:` line in `/mempalace_status` and the log lines `recall failed 3
   times in a row …` (warn, once when it trips) and `recall recovered …` (info, once when it closes).
   The state lives in memory and resets when the plugin reloads.

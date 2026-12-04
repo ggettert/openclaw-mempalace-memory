@@ -43,7 +43,9 @@ newest release candidate, because npm always needs a `latest`.
   recall breaker: the first and second failure in a row skip only their own turn, the third pauses
   search for 5 s, and each further failure doubles the pause up to 60 s, with equal jitter. Any
   successful search closes it. Auto-recall, `memory_recall`, `memory_forget` by query and Gateway
-  `memory.search` share it per agent. Tool errors still never count. `/mempalace_status` shows a
+  `memory.search` share it per agent: a failed search on any of them counts toward it (a failed
+  `memory_forget` search also still counts as a forget failure), and a successful one resets it.
+  Tool errors still never count. `/mempalace_status` shows a
   `recall back-off:` line per agent while it has failures; the log has one info line for the first
   failure of a streak, one warn line when the breaker trips and one info line when it closes,
   instead of a warn line per failure. See
