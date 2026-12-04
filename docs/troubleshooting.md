@@ -31,7 +31,10 @@ that are on, for example `(auto-recall on, auto-capture on, automation capture: 
 `config: INVALID, memory is off until fixed: …` line follows, with the reason.
 
 **`palace:`** The last connect, the last successful call and the last error. Errors show their
-class only: `timeout`, `auth`, `http`, `protocol`, `tool`, `closed`, `config` or `error`. A refused
+class only: `timeout`, `auth`, `http`, `protocol`, `tool`, `closed`, `config` or `error`. A `tool`
+error (the palace answered, but the tool reported an error) adds its
+[reason code](#tool-error-reasons), for example `last error tool (storage) at …`, and a
+`palace tool errors: storage 2, unknown 1` line counts tool errors per code since the plugin loaded. A refused
 connection to a loopback `url` adds a fixed hint:
 ``last error http at 2026-12-01T22:30:00.000Z (is `mempalace serve` running?)``
 (see [Common problems](#common-problems)).
@@ -184,7 +187,7 @@ keys.
 | `warm-up failed, will retry lazily: …` | warn | The palace didn't answer at start. The first real call tries again. |
 | `disabled until configured (…)` | warn | The config is missing or invalid at load. The plugin does nothing else. |
 | `live config is invalid; recall, capture and memory tools are off until it is fixed: …` | warn | A running instance read an invalid config. Repeats at most every 10 minutes per error. |
-| `recall failed for agent <id>, backing off 60s: …` | warn | Recall failed and the agent's recall is paused for 60 s. Without "backing off", the palace rejected only that request. |
+| `recall failed for agent <id>, backing off 60s: …` | warn | Recall failed and the agent's recall is paused for 60 s. Without "backing off", the palace rejected only that request, for example `mempalace_search: tool error (storage)` (see [Tool error reasons](#tool-error-reasons)). |
 | `<key> is longer than 60 characters as a room name and is cut to "<room>"` | warn | A configured room name (`archiveRoom`, an `agentRooms` value or a rule `archiveRoom`) is over the room limit and is cut. Logged once per name. |
 | `<n> pairs of agents have overlapping archive rooms: "<a>" and "<b>" (…)` | warn | Two agents claim a room differently (for example agent `main-notes-x` and `main`'s note topics, or two long ids cut to one name). There each agent recalls and forgets only drawers whose header names it. Give one agent of each pair an `agentRooms` entry. Names at most 3 pairs; also shown as `room collision:` in `/mempalace_status`. |
 | `could not read the Gateway's agent list (…)` | warn | Room overlaps can't be checked, so headerless archive drawers are skipped until the agent list reads again. |
@@ -196,6 +199,25 @@ keys.
 
 With `logLevel: "debug"`, debug lines appear at `info`, prefixed `[debug]`, including the server's
 error details cut to one line.
+
+### Tool error reasons
+
+When the palace answers a call with a tool-level error, the warn line and `/mempalace_status` show
+`tool error (<code>)`. The code comes from a fixed list: the plugin matches the server's message
+(cut to one line of 200 characters) against fixed words and shows only the code, never the text.
+The tool result the model gets still says only `tool`. Tool errors never start the recall back-off.
+To see the server's own message, set `logLevel: "debug"` and wait for the error to recur, or check
+the server's log.
+
+| Code | Matched words (first match wins, in this order) | What to check |
+| --- | --- | --- |
+| `timeout` | timed out, timeout, deadline exceeded | The server gave up on its own deadline. Look for slow searches or a busy server. |
+| `rate-limited` | rate limit, too many requests, throttled, quota, 429 | A proxy or the server is limiting requests. Check its limits. |
+| `not-found` | not found, does not exist, no such drawer/wing/room, unknown drawer/wing/room/tool | A drawer, wing or source the call named isn't there, or the server doesn't have the tool (an older MemPalace version). |
+| `storage` | sqlite, chroma, database, disk, I/O, corrupt, integrity, locked, no space left, HNSW, vector or diverged index, collection | The palace's database or vector index: a locked or corrupt database, a full disk, an index that needs repair. Check the server log and `mempalace status`. |
+| `invalid-argument` | invalid, must be, must not, is required, requires, expected, (not) supported, cannot be combined, out of range, malformed, too long/short/many/large | The server rejected an argument, for example a wing name. Often a version mismatch between plugin and server. |
+| `internal` | internal, exception, traceback, unexpected | A server-side bug. Check the server log. |
+| `unknown` | anything else, or no message | Turn on `logLevel: "debug"` to see the server's message. |
 
 ## Common problems
 

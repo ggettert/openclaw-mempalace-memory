@@ -21,6 +21,17 @@ newest release candidate, because npm always needs a `latest`.
   `recallOnHostTurns` option (default `false`) turns auto-recall back on for them. The
   `memory_recall` tool still works on these turns. (#66)
 
+### Fixed
+
+- Tool errors from the palace can now be told apart at the default log level. Warn lines and the
+  `/mempalace_status` last error showed only `tool error`. They now add a fixed reason code
+  (`invalid-argument`, `not-found`, `timeout`, `storage`, `rate-limited`, `internal` or `unknown`),
+  for example `recall failed for agent wren: mempalace_search: tool error (storage)`, and the
+  status counts tool errors per code. The code comes from fixed word patterns matched on the
+  server's message after it's cut to 200 characters; the message itself stays in debug logs
+  only, and tool results still say only `tool`. The codes are listed in
+  [troubleshooting](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md#tool-error-reasons). (#68)
+
 ## [2.0.0-rc.2] - 2026-12-02
 
 Redacts secrets in search queries. Published under the `rc` dist-tag on npm and ClawHub.
