@@ -241,7 +241,8 @@ export function formatStatus(params: {
       `  capture: ${capture.queued} queued, ${capture.paired} paired, ${capture.written} written, ${capture.alreadyPresent} already present, ` +
         `${capture.dropped} dropped, ${capture.failed} failed, last ${lastCaptureAt ?? "never"}; skipped: ${reasons(capture.skipped)}`,
     );
-    const breaker = params.breaker?.[id];
+    // Own entries only: agent ids like `constructor` must never pick up Object.prototype members.
+    const breaker = params.breaker && Object.hasOwn(params.breaker, id) ? params.breaker[id] : undefined;
     if (breaker) lines.push(breakerLine(breaker));
     // Shown once memory_forget has run for the agent, so status stays short where it isn't used.
     if (forget && Object.values(forget).some((n) => n > 0)) {

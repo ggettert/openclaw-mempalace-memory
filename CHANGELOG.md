@@ -42,7 +42,8 @@ newest release candidate, because npm always needs a `latest`.
   connection, HTTP, auth or protocol error used to start a fixed 60 s back-off. Each agent now has a
   recall breaker: the first and second failure in a row skip only their own turn, the third pauses
   search for 5 s, and each further failure doubles the pause up to 60 s, with equal jitter. Any
-  successful search closes it. Auto-recall, `memory_recall`, `memory_forget` by query and Gateway
+  successful search closes it, including one with no hits; a query left empty by redaction sends
+  nothing and neither closes it nor counts. Auto-recall, `memory_recall`, `memory_forget` by query and Gateway
   `memory.search` share it per agent: a failed search on any of them counts toward it (a failed
   `memory_forget` search also still counts as a forget failure), and a successful one resets it.
   Tool errors still never count. `/mempalace_status` shows a

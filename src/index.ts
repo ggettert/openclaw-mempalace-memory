@@ -415,7 +415,11 @@ function registerPlugin(api: OpenClawPluginApi): void {
     if (!countFailure(agentId, cause)) log("warn", `recall failed for agent ${agentId}: ${describeError(cause)}`);
     logDetail("recall failure detail", cause);
   };
-  /** A search for this agent succeeded: closes the breaker and resets its count. */
+  /**
+   * A search for this agent reached the palace and succeeded: closes the breaker and resets its count.
+   * Call it only when the search actually went out (`SearchStats.remote`); a local short-circuit
+   * (a query redaction left empty) says nothing about palace health, so it neither resets nor counts.
+   */
   const recordSuccess = (agentId: string) => {
     diag.palaceOk();
     const failures = breaker.success(agentId);
@@ -478,7 +482,11 @@ function registerPlugin(api: OpenClawPluginApi): void {
       cooldown,
       recordFailure,
       recordSuccess,
-      counters: (agentId) => diag.snapshot()[agentId],
+      counters: (agentId) => {
+        // Own entries only, so an agent id like `constructor` never resolves to Object.prototype members.
+        const all = diag.snapshot();
+        return Object.hasOwn(all, agentId) ? all[agentId] : undefined;
+      },
     }),
     recallToolNames: ["memory_recall"],
   });
@@ -683,8 +691,9 @@ function registerPlugin(api: OpenClawPluginApi): void {
       if (wing && (!NAME.test(wing) || !wingAllowed(scope, wing))) return unavailable("wing-out-of-scope");
       if (cooldown(agentId)) return unavailable("back-off");
       try {
-        const found = await searchPalace(getClient(), scope, query, limit, current.recallTimeoutMs, wing);
-        recordSuccess(agentId);
+        const stats: SearchStats = {};
+        const found = await searchPalace(getClient(), scope, query, limit, current.recallTimeoutMs, wing, stats);
+        if (stats.remote) recordSuccess(agentId);
         const after = stillAllowed(ctx, agentId, "recall");
         if (!after) return unavailable("not-allowed");
         const inScope = recheck(currentConfig(), agentId, access, after, found);
@@ -808,9 +817,11 @@ function registerPlugin(api: OpenClawPluginApi): void {
         archive: forgetScope(current, agentId, roomsFor(current)),
       };
       let found: Awaited<ReturnType<typeof searchCandidates>>;
+      const stats: SearchStats = {};
       try {
         found = await searchCandidates(getClient(), scope, query, FORGET_CANDIDATES, current.recallTimeoutMs, {
           wing: current.archiveWing,
+          stats,
         });
       } catch (error) {
         // A failed forget search counts toward the agent's breaker like a recall search; the outer
@@ -818,7 +829,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
         countFailure(agentId, error);
         throw error;
       }
-      recordSuccess(agentId);
+      if (stats.remote) recordSuccess(agentId);
       const owners = roomsFor(current).owners(agentId);
       // Later chunks carry no header; deleteOwn checks the whole drawer again before deleting.
       const own = found.filter(
@@ -998,10 +1009,10 @@ function registerPlugin(api: OpenClawPluginApi): void {
       if (cooldown(agentId)) return skip(agentId, "back-off", access);
       try {
         // Over-fetch slightly: this session's own archived turns are already in context.
-        const stats: SearchStats = {};
+        const stats: SearchStats = { probe: true };
         const scope = scopeFor(current, agentId, access);
         const found = await searchPalace(getClient(), scope, query, current.recallLimit + 3, current.recallTimeoutMs, undefined, stats);
-        recordSuccess(agentId);
+        if (stats.remote) recordSuccess(agentId);
         authority.assertActive();
         const live = currentConfig();
         const after = memoryAccess(ctx, agentId, live);

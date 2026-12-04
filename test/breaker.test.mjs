@@ -9,6 +9,11 @@ import { API_KEY, createApi, hit, humanCtx, startMockPalace, toolAuthority } fro
 // mocked (plugin), so no test sleeps through a back-off window.
 
 describe("RecallBreaker (unit)", () => {
+  /** snapshot() is prototype-free; compare its own entries as a plain object. */
+  const own = (snapshot) => {
+    assert.equal(Object.getPrototypeOf(snapshot), null, "snapshot has no prototype");
+    return { ...snapshot };
+  };
   const make = (random = () => 1) => {
     const clock = { now: 1_000_000 };
     const breaker = new RecallBreaker({ now: () => clock.now, random });
@@ -27,7 +32,7 @@ describe("RecallBreaker (unit)", () => {
     assert.equal(breaker.blocked("main"), undefined);
     assert.deepEqual(breaker.failure("main", "timeout"), { tripped: false, open: false, failures: 2 });
     assert.equal(breaker.blocked("main"), undefined);
-    assert.deepEqual(breaker.snapshot(), { main: { failures: 2, error: "timeout" } });
+    assert.deepEqual(own(breaker.snapshot()), { main: { failures: 2, error: "timeout" } });
   });
 
   test("the third failure trips; the window passes on the injected clock", () => {
@@ -79,7 +84,7 @@ describe("RecallBreaker (unit)", () => {
     breaker.failure("main", "timeout");
     assert.equal(breaker.success("main"), 4, "reports the failures it closed after");
     assert.equal(breaker.blocked("main"), undefined);
-    assert.deepEqual(breaker.snapshot(), {});
+    assert.deepEqual(own(breaker.snapshot()), {});
     assert.deepEqual(breaker.failure("main", "timeout"), { tripped: false, open: false, failures: 1 });
   });
 
@@ -87,7 +92,26 @@ describe("RecallBreaker (unit)", () => {
     const { clock, breaker } = make();
     for (let i = 0; i < 3; i++) breaker.failure("main", "closed");
     clock.now += 2_000;
-    assert.deepEqual(breaker.snapshot(), { main: { failures: 3, error: "closed", openUntil: 1_005_000, delayMs: 5_000, remainingMs: 3_000 } });
+    assert.deepEqual(own(breaker.snapshot()), { main: { failures: 3, error: "closed", openUntil: 1_005_000, delayMs: 5_000, remainingMs: 3_000 } });
+  });
+
+  test("agents named constructor and __proto__ get their own, separate state", () => {
+    const { breaker } = make();
+    const empty = breaker.snapshot();
+    assert.equal(empty.constructor, undefined, "no inherited constructor");
+    assert.equal(empty["__proto__"], undefined, "no inherited __proto__");
+    assert.equal(Object.hasOwn(empty, "toString"), false);
+    breaker.failure("constructor", "timeout");
+    for (let i = 0; i < 3; i++) breaker.failure("__proto__", "http");
+    const snapshot = breaker.snapshot();
+    assert.deepEqual(Object.keys(snapshot).sort(), ["__proto__", "constructor"], "two own entries");
+    assert.equal(Object.getPrototypeOf(snapshot), null, "__proto__ became an entry, not the prototype");
+    assert.deepEqual(snapshot.constructor, { failures: 1, error: "timeout" });
+    assert.deepEqual(snapshot["__proto__"], { failures: 3, error: "http", openUntil: 1_005_000, delayMs: 5_000, remainingMs: 5_000 });
+    assert.equal(breaker.blocked("__proto__"), "http");
+    assert.equal(breaker.blocked("constructor"), undefined);
+    assert.equal(breaker.success("constructor"), undefined);
+    assert.deepEqual(Object.keys(breaker.snapshot()), ["__proto__"], "closing one leaves the other");
   });
 });
 
@@ -321,6 +345,114 @@ describe("recall breaker in the plugin", () => {
     failing(true);
     await recall(api);
     assert.match(status(api), /recall back-off: backing off 5s after 3 failures in a row, last http/);
+  });
+
+  test("status gives agents named constructor and __proto__ their own breaker lines", async (t) => {
+    const api = setup();
+    clock(t);
+    const as = (agentId) =>
+      api.tools
+        .get("memory_recall")({ agentId, sessionKey: `agent:${agentId}:discord:direct:1`, memoryAudience: { kind: "owner-private", agentId } })
+        .execute("t", { query: "deploy window" });
+    // Counters but no breaker entry: no back-off line, and nothing inherited from Object.prototype.
+    assert.equal((await as("constructor")).details.count, 1);
+    assert.equal((await as("__proto__")).details.count, 1);
+    let text = status(api);
+    assert.doesNotMatch(text, /recall back-off:/);
+    assert.doesNotMatch(text, /undefined/);
+    failing(true);
+    await as("constructor");
+    for (let i = 0; i < 3; i++) await as("__proto__");
+    failing(false);
+    text = status(api);
+    assert.doesNotMatch(text, /undefined/);
+    // The status lines of one agent: from its header up to the next agent's header.
+    const block = (output, id) => output.slice(output.indexOf(`agent ${id}: memory enabled\n`)).split(/\n(?=agent |Counters reset)/)[0];
+    assert.match(block(text, "constructor"), /^  recall back-off: not yet, 1 failure in a row, last http$/m);
+    assert.match(block(text, "__proto__"), /^  recall back-off: backing off 5s after 3 failures in a row, last http$/m);
+    assert.equal(text.match(/recall back-off:/g).length, 2, "one line per agent");
+    assert.equal((await as("__proto__")).details.error, "back-off");
+    assert.equal((await as("constructor")).details.count, 1, "the other agent isn't blocked");
+    text = status(api);
+    assert.doesNotMatch(block(text, "constructor"), /recall back-off:/, "constructor's success cleared its entry");
+    assert.match(block(text, "__proto__"), /^  recall back-off: backing off 5s after 3 failures in a row, last http$/m, "and only its own");
+    assert.doesNotMatch(text, /undefined/);
+  });
+
+  // A query that redaction leaves empty is answered locally (nothing is sent). That is neither a
+  // success nor a failure: it must not reset a streak, and must not close a tripped breaker.
+  const secretOnly = `ghp_${Array.from({ length: 36 }, (_, i) => "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"[(i * 7 + 3) % 62]).join("")}`;
+  const locally = async (api) => {
+    const provider = await open(api);
+    const before = searches();
+    const recalled = await memoryRecallQuery(api, `  ${secretOnly}  `);
+    const forgot = await api.tools.get("memory_forget")(owner).execute("t", { query: secretOnly });
+    const searchedHits = (await provider.search({ query: secretOnly })).hits;
+    assert.equal(searches(), before, "nothing was sent to the palace");
+    return { recalled, forgot, searchedHits };
+  };
+  const memoryRecallQuery = (api, query) => api.tools.get("memory_recall")(owner).execute("t", { query });
+
+  test("a fully redacted query doesn't erase a failure streak: 2 failures, a local short-circuit, 1 more failure trips", async (t) => {
+    const api = setup();
+    clock(t);
+    failing(true);
+    await recall(api);
+    await recall(api);
+    failing(false);
+    assert.match(status(api), /^  recall back-off: not yet, 2 failures in a row, last http$/m);
+    const { recalled, searchedHits } = await locally(api);
+    assert.equal(recalled.details.count, 0);
+    assert.deepEqual(searchedHits, []);
+    assert.match(status(api), /^  recall back-off: not yet, 2 failures in a row, last http$/m, "the streak survived the local answers");
+    failing(true);
+    await recall(api);
+    assert.match(status(api), /^  recall back-off: backing off 5s after 3 failures in a row, last http$/m, "the third failure tripped it");
+    assert.equal(warns(api).filter((m) => /recall failed 3 times in a row for agent main/.test(m)).length, 1);
+  });
+
+  test("a local short-circuit after the back-off window doesn't report recovery", async (t) => {
+    const api = setup();
+    const time = clock(t);
+    failing(true);
+    for (let i = 0; i < 3; i++) await recall(api);
+    assert.equal((await memoryRecallQuery(api, secretOnly)).details.error, "back-off", "open: blocked before anything else");
+    time.now += 5_000;
+    // Still down, but the redacted queries never reach it, so they can't tell.
+    await locally(api);
+    assert.equal(infos(api, /recall recovered/).length, 0, "no false recovery");
+    assert.match(status(api), /^  recall back-off: window over, next recall retries, after 3 failures in a row, last http$/m);
+    // The next real search still fails and re-opens with the next, longer delay.
+    assert.ok((await searched(() => recall(api))).searched);
+    assert.match(status(api), /^  recall back-off: backing off 10s after 4 failures in a row, last http$/m);
+    failing(false);
+    time.now += 10_000;
+    assert.match((await recall(api)).prependContext, /Deploy window/);
+    assert.equal(infos(api, /recall recovered for agent main after 4 failures in a row; back-off cleared/).length, 1);
+  });
+
+  test("a genuine remote zero-hit search resets the breaker", async (t) => {
+    const api = setup();
+    const time = clock(t);
+    palace.state.searchResults = [];
+    failing(true);
+    await recall(api);
+    await recall(api);
+    failing(false);
+    const empty = await searched(() => memoryRecall(api));
+    assert.ok(empty.searched, "reached the palace");
+    assert.equal(empty.result.details.count, 0, "zero hits");
+    assert.doesNotMatch(status(api), /recall back-off:/, "zero hits from the palace is a success");
+    failing(true);
+    for (let i = 0; i < 3; i++) await recall(api);
+    failing(false);
+    time.now += 5_000;
+    const provider = await open(api);
+    const probe = await searched(() => provider.search({ query: "deploy window" }));
+    assert.ok(probe.searched);
+    assert.deepEqual(probe.result.hits, []);
+    assert.equal(infos(api, /recall recovered for agent main after 3 failures in a row; back-off cleared/).length, 1);
+    assert.doesNotMatch(status(api), /recall back-off:/);
   });
 
   test("status shows reason codes only, and stop clears the breaker", async (t) => {

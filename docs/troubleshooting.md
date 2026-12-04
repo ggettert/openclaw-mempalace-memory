@@ -154,7 +154,9 @@ for a minute, while a palace that keeps failing isn't asked again on every turn.
 - **Retry.** When a pause ends, the next search for the agent goes to the palace. If it fails, the
   next, longer pause starts. If it succeeds, the breaker closes.
 - **Reset.** Any successful search for the agent (auto-recall, `memory_recall`, `memory_forget` by
-  query or `memory.search`) resets the count and the pause.
+  query or `memory.search`) resets the count and the pause, including one that finds nothing. Only
+  a search that reached the palace counts: a query that is empty or nothing but redacted secrets is
+  answered locally with no results, and neither resets nor counts as a failure.
 - **Shared.** All of those paths use the same breaker for an agent, so they pause and recover
   together. Other agents aren't affected. A failed `memory_forget` search counts toward the
   breaker like any other search, and also as a `forget` failure in the status. `memory.get`,

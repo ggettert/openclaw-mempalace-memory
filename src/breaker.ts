@@ -90,10 +90,14 @@ export class RecallBreaker {
     return state.failures >= this.threshold ? state.failures : undefined;
   }
 
-  /** Current state per agent with remaining milliseconds, for status output. */
+  /**
+   * Current state per agent with remaining milliseconds, for status output. A prototype-free object:
+   * agent ids such as `constructor` or `__proto__` are valid, and must neither inherit
+   * Object.prototype members nor set the prototype instead of an own entry.
+   */
   snapshot(): Record<string, BreakerState & { remainingMs?: number }> {
     const now = this.now();
-    const out: Record<string, BreakerState & { remainingMs?: number }> = {};
+    const out: Record<string, BreakerState & { remainingMs?: number }> = Object.create(null);
     for (const [agentId, state] of this.states) {
       const remainingMs = state.openUntil !== undefined ? Math.max(0, state.openUntil - now) : undefined;
       out[agentId] = { ...state, ...(remainingMs !== undefined ? { remainingMs } : {}) };
