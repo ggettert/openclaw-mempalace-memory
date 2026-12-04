@@ -31,6 +31,26 @@ newest release candidate, because npm always needs a `latest`.
   server's message after it's cut to 200 characters; the message itself stays in debug logs
   only, and tool results still say only `tool`. The codes are listed in
   [troubleshooting](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md#tool-error-reasons). (#68)
+- The first recall after a Gateway start no longer times out on a cold server. The start-up
+  warm-up ran only the MCP handshake, so the first real search paid for loading the server's
+  embedding model and index, timed out at `recallTimeoutMs` and started the 60 s back-off. After
+  connecting, the warm-up now also runs one search with a fixed, content-free query and a 15 s
+  deadline, and drops its result unread. Its outcome is counted (`warm-up search` on the
+  `/mempalace_status` palace line); its query and results are never logged. A failed warm-up
+  doesn't start a back-off. (#67)
+- One failed or slow recall no longer pauses an agent's memory for a minute. Any single timeout or
+  connection, HTTP, auth or protocol error used to start a fixed 60 s back-off. Each agent now has a
+  recall breaker: the first and second failure in a row skip only their own turn, the third pauses
+  search for 5 s, and each further failure doubles the pause up to 60 s, with equal jitter. Any
+  successful search closes it, including one with no hits; a query left empty by redaction sends
+  nothing and neither closes it nor counts. Auto-recall, `memory_recall`, `memory_forget` by query and Gateway
+  `memory.search` share it per agent: a failed search on any of them counts toward it (a failed
+  `memory_forget` search also still counts as a forget failure), and a successful one resets it.
+  Tool errors still never count. `/mempalace_status` shows a
+  `recall back-off:` line per agent while it has failures; the log has one info line for the first
+  failure of a streak, one warn line when the breaker trips and one info line when it closes,
+  instead of a warn line per failure. See
+  [Recall back-off](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md#recall-back-off).
 
 ## [2.0.0-rc.2] - 2026-12-02
 

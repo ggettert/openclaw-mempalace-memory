@@ -8,6 +8,7 @@ import {
 } from "openclaw/plugin-sdk/plugin-entry";
 import { isIncognitoSessionKey, normalizeAgentId } from "openclaw/plugin-sdk/routing";
 import { textResult } from "openclaw/plugin-sdk/tool-results";
+import { BREAKER_MAX_MS, RecallBreaker } from "./breaker.js";
 import { CaptureQueue } from "./capture-queue.js";
 import { Diagnostics, describeError, errorClass, formatStatus } from "./diagnostics.js";
 import {
@@ -90,13 +91,19 @@ import {
 import { PROVIDER_ID, createProviderRuntime } from "./provider-runtime.js";
 
 const ID = "mempalace-memory";
-const COOLDOWN_MS = 60_000;
 // mempalace_add_drawer runs a duplicate scan server-side (~10s measured on 3.9.0).
 const WRITE_TIMEOUT_MS = 30_000;
 // The host allows plugin services 5s to stop during a hot reload.
 const STOP_DRAIN_MS = 4_000;
 const MAX_STORE_CHARS = 4000;
 const CONFIG_WARN_INTERVAL_MS = 10 * 60_000;
+/**
+ * The start-up warm-up search: a fixed, content-free query whose result is dropped unread. It makes
+ * the server load its embedding model and vector index before the first real recall, which would
+ * otherwise time out (issue #67). Nobody waits on it, so it gets a longer deadline.
+ */
+const WARM_UP_QUERY = "openclaw warm-up";
+const WARM_UP_MIN_TIMEOUT_MS = 15_000;
 /** Distinct cut-room-name warnings logged per registration. */
 const MAX_ROOM_WARNINGS = 64;
 const LEVELS: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
@@ -104,7 +111,7 @@ const LEVELS: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error:
 // currency error (reset, delete, reassignment, pending reset) means the turn must not be captured.
 const RELEASED = "memory audience was released by its owner";
 const UNAVAILABLE = "memory audience currency is unavailable";
-/** Error classes that start the per-agent recall back-off: the palace or the link is unhealthy. */
+/** Error classes that count toward the per-agent recall breaker: the palace or the link is unhealthy. */
 const BACK_OFF_CLASSES = new Set(["timeout", "http", "auth", "closed", "protocol", "config"]);
 const MAX_WRITTEN_SESSIONS = 256;
 const MAX_WRITTEN_PER_SESSION = 64;
@@ -367,24 +374,56 @@ function registerPlugin(api: OpenClawPluginApi): void {
     return client;
   };
 
-  const cooldowns = new Map<string, { until: number; error: string }>();
-  const cooldown = (agentId: string): string | undefined => {
-    const entry = cooldowns.get(agentId);
-    if (entry && entry.until > Date.now()) return entry.error;
-    cooldowns.delete(agentId);
-    return undefined;
+  // One breaker per registration, shared by every search path of an agent (auto-recall, memory_recall,
+  // memory_forget by query, memory.search): they all count toward it, back off and recover together.
+  const breaker = new RecallBreaker();
+  const cooldown = (agentId: string): string | undefined => breaker.blocked(agentId);
+  /**
+   * Feeds a failed search into the agent's breaker, with the breaker's own log lines. Returns false
+   * (and does nothing) for an error that doesn't count: a tool-level error (e.g. the server
+   * rejecting an argument) says nothing about palace health, so it neither counts nor resets.
+   */
+  const countFailure = (agentId: string, cause: unknown): boolean => {
+    const kind = errorClass(cause);
+    if (!BACK_OFF_CLASSES.has(kind)) return false;
+    // Status lists the breaker under the agent's counters.
+    diag.agent(agentId);
+    const outcome = breaker.failure(agentId, kind);
+    // One info line for the first failure of a streak (its fixed text keeps hints such as a refused
+    // loopback or a bad key visible), one warn when the breaker trips; the rest go to debug.
+    if (outcome.failures === 1 && !outcome.open) {
+      log("info", `recall failed for agent ${agentId}, will back off after ${breaker.threshold} in a row: ${describeError(cause)}`);
+    } else if (outcome.tripped) {
+      log(
+        "warn",
+        `recall failed ${outcome.failures} times in a row for agent ${agentId}, backing off ${Math.ceil(outcome.delayMs! / 1000)}s ` +
+          `(doubling up to ${BREAKER_MAX_MS / 1000}s while it keeps failing): ${describeError(cause)}`,
+      );
+    } else {
+      log(
+        "debug",
+        outcome.open
+          ? `recall failed for agent ${agentId} (${outcome.failures} in a row), backing off ${Math.ceil(outcome.delayMs! / 1000)}s: ${describeError(cause)}`
+          : `recall failed for agent ${agentId} (${outcome.failures} of ${breaker.threshold} before back-off): ${describeError(cause)}`,
+      );
+    }
+    return true;
   };
+  /** A recall search (auto-recall, memory_recall, memory.search) failed. */
   const recordFailure = (agentId: string, cause: unknown) => {
     diag.palaceError(cause);
-    const kind = errorClass(cause);
-    // A tool-level error (e.g. the server rejecting an argument) says nothing about palace health.
-    if (BACK_OFF_CLASSES.has(kind)) {
-      cooldowns.set(agentId, { until: Date.now() + COOLDOWN_MS, error: kind });
-      log("warn", `recall failed for agent ${agentId}, backing off ${COOLDOWN_MS / 1000}s: ${describeError(cause)}`);
-    } else {
-      log("warn", `recall failed for agent ${agentId}: ${describeError(cause)}`);
-    }
+    if (!countFailure(agentId, cause)) log("warn", `recall failed for agent ${agentId}: ${describeError(cause)}`);
     logDetail("recall failure detail", cause);
+  };
+  /**
+   * A search for this agent reached the palace and succeeded: closes the breaker and resets its count.
+   * Call it only when the search actually went out (`SearchStats.remote`); a local short-circuit
+   * (a query redaction left empty) says nothing about palace health, so it neither resets nor counts.
+   */
+  const recordSuccess = (agentId: string) => {
+    diag.palaceOk();
+    const failures = breaker.success(agentId);
+    if (failures !== undefined) log("info", `recall recovered for agent ${agentId} after ${failures} failures in a row; back-off cleared`);
   };
 
   // Drawer ids captured per session (bounded LRU), so recall can drop this session's own chunks.
@@ -442,8 +481,12 @@ function registerPlugin(api: OpenClawPluginApi): void {
       resolveEnabledAgentId,
       cooldown,
       recordFailure,
-      onSearchOk: () => diag.palaceOk(),
-      counters: (agentId) => diag.snapshot()[agentId],
+      recordSuccess,
+      counters: (agentId) => {
+        // Own entries only, so an agent id like `constructor` never resolves to Object.prototype members.
+        const all = diag.snapshot();
+        return Object.hasOwn(all, agentId) ? all[agentId] : undefined;
+      },
     }),
     recallToolNames: ["memory_recall"],
   });
@@ -462,6 +505,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
           version: api.version ?? "unknown",
           palace: diag.palace,
           agents: diag.snapshot(),
+          breaker: breaker.snapshot(),
           enabled: memoryEnabled,
           autoRecall: current.autoRecall,
           autoCapture: current.autoCapture,
@@ -647,8 +691,9 @@ function registerPlugin(api: OpenClawPluginApi): void {
       if (wing && (!NAME.test(wing) || !wingAllowed(scope, wing))) return unavailable("wing-out-of-scope");
       if (cooldown(agentId)) return unavailable("back-off");
       try {
-        const found = await searchPalace(getClient(), scope, query, limit, current.recallTimeoutMs, wing);
-        diag.palaceOk();
+        const stats: SearchStats = {};
+        const found = await searchPalace(getClient(), scope, query, limit, current.recallTimeoutMs, wing, stats);
+        if (stats.remote) recordSuccess(agentId);
         const after = stillAllowed(ctx, agentId, "recall");
         if (!after) return unavailable("not-allowed");
         const inScope = recheck(currentConfig(), agentId, access, after, found);
@@ -771,10 +816,20 @@ function registerPlugin(api: OpenClawPluginApi): void {
         archiveWing: current.archiveWing,
         archive: forgetScope(current, agentId, roomsFor(current)),
       };
-      const found = await searchCandidates(getClient(), scope, query, FORGET_CANDIDATES, current.recallTimeoutMs, {
-        wing: current.archiveWing,
-      });
-      diag.palaceOk();
+      let found: Awaited<ReturnType<typeof searchCandidates>>;
+      const stats: SearchStats = {};
+      try {
+        found = await searchCandidates(getClient(), scope, query, FORGET_CANDIDATES, current.recallTimeoutMs, {
+          wing: current.archiveWing,
+          stats,
+        });
+      } catch (error) {
+        // A failed forget search counts toward the agent's breaker like a recall search; the outer
+        // catch still counts it as a forget failure and logs it.
+        countFailure(agentId, error);
+        throw error;
+      }
+      if (stats.remote) recordSuccess(agentId);
       const owners = roomsFor(current).owners(agentId);
       // Later chunks carry no header; deleteOwn checks the whole drawer again before deleting.
       const own = found.filter(
@@ -954,10 +1009,10 @@ function registerPlugin(api: OpenClawPluginApi): void {
       if (cooldown(agentId)) return skip(agentId, "back-off", access);
       try {
         // Over-fetch slightly: this session's own archived turns are already in context.
-        const stats: SearchStats = {};
+        const stats: SearchStats = { probe: true };
         const scope = scopeFor(current, agentId, access);
         const found = await searchPalace(getClient(), scope, query, current.recallLimit + 3, current.recallTimeoutMs, undefined, stats);
-        diag.palaceOk();
+        if (stats.remote) recordSuccess(agentId);
         authority.assertActive();
         const live = currentConfig();
         const after = memoryAccess(ctx, agentId, live);
@@ -1288,9 +1343,24 @@ function registerPlugin(api: OpenClawPluginApi): void {
       } catch {
         // A startup warning only; capture and recall check every room themselves.
       }
-      // Background warm-up only; startup never waits on the network.
+      // Background warm-up only; startup never waits on the network. After the session, one search
+      // warms the server's search path; its outcome is counted, never its query or result. It never
+      // starts a recall back-off.
+      const warmSearch = async () => {
+        if (stopped) return diag.warmUp("stopped");
+        try {
+          await getClient().callTool("mempalace_search", { query: WARM_UP_QUERY, limit: 1 }, Math.max(cfg.recallTimeoutMs, WARM_UP_MIN_TIMEOUT_MS));
+          diag.palaceOk();
+          diag.warmUp("ok");
+          log("debug", "warm-up search done");
+        } catch (error) {
+          diag.warmUp(errorClass(error));
+          log("info", `warm-up search failed, the first recall may be slow: ${describeError(error)}`);
+          logDetail("warm-up search detail", error);
+        }
+      };
       getClient().connect(cfg.recallTimeoutMs).then(
-        () => (diag.palaceOk(true), log("info", "connected")),
+        () => (diag.palaceOk(true), log("info", "connected"), warmSearch()),
         (error) => (diag.palaceError(error, true), log("warn", `warm-up failed, will retry lazily: ${describeError(error)}`)),
       );
     },
@@ -1300,7 +1370,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       stopped = true;
       client?.close();
       client = undefined;
-      cooldowns.clear();
+      breaker.clear();
       liveAudiences.clear();
       runInputs.clear();
       pendingYields.clear();

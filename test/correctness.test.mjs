@@ -166,7 +166,7 @@ describe("recall query (S4)", () => {
 });
 
 describe("back-off (S8)", () => {
-  test("tool errors from the server don't start the back-off; transport errors do", async () => {
+  test("tool errors from the server don't count toward the back-off; transport errors do", async () => {
     const api = setup();
     const t = api.tools.get("memory_recall")(ownerTool);
     palace.state.toolErrors = { mempalace_search: "wing name rejected" };
@@ -175,8 +175,10 @@ describe("back-off (S8)", () => {
     assert.equal(failed.details.error, "tool");
     palace.state.toolErrors = {};
     assert.ok(await recall(api), "auto-recall isn't backing off");
-    palace.state.failNext = 1;
-    await t.execute("x", { query: "deploys" });
+    // The breaker trips on the third transport failure in a row.
+    palace.state.failNext = 1_000_000;
+    for (let i = 0; i < 3; i++) assert.equal((await t.execute("x", { query: "deploys" })).details.error, "http");
+    palace.state.failNext = 0;
     assert.equal(await recall(api), undefined);
     assert.match(status(api), /skipped: back-off 1$/m);
   });

@@ -3,7 +3,7 @@ import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
 import { type PalaceConfig, type RoomIndex, archiveAllowed, archiveScope, wingAllowed } from "./config.js";
 import { errorClass } from "./diagnostics.js";
 import type { McpHttpClient } from "./mcp-client.js";
-import { DRAWER_ID, agentScope, getDrawer, searchPalace } from "./palace.js";
+import { DRAWER_ID, type SearchStats, agentScope, getDrawer, searchPalace } from "./palace.js";
 import { captureHeader, neutralize, sharedOrigin, shownText } from "./policy.js";
 
 type ProviderRuntime = NonNullable<MemoryPluginCapability["providerRuntime"]>;
@@ -22,9 +22,11 @@ export type ProviderDeps = {
   /** Room claims of every known agent for this config (cached by the caller; see roomIndex). */
   rooms(cfg: PalaceConfig): RoomIndex;
   resolveEnabledAgentId(raw: string | undefined): string | undefined;
+  /** The shared per-agent recall breaker: an error class while it is open, else undefined. */
   cooldown(agentId: string): string | undefined;
   recordFailure(agentId: string, error: unknown): void;
-  onSearchOk?(): void;
+  /** A search for this agent reached the palace and succeeded (closes and resets the shared breaker). */
+  recordSuccess?(agentId: string): void;
   /** This agent's skip/outcome counters for memory.status (no content). */
   counters?(agentId: string): unknown;
 };
@@ -83,8 +85,10 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
           try {
             // Every caller here is the owner or an operator: shared-conversation captures only on opt-in.
             const scope = agentScope(cfg, agentId, deps.rooms(cfg), { hideShared: !cfg.recallSharedInPrivate });
-            hits = await searchPalace(deps.client(), scope, request.query, limit, cfg.recallTimeoutMs);
-            deps.onSearchOk?.();
+            const stats: SearchStats = {};
+            hits = await searchPalace(deps.client(), scope, request.query, limit, cfg.recallTimeoutMs, undefined, stats);
+            // A query redaction left empty sent nothing: neither a success nor a failure for the breaker.
+            if (stats.remote) deps.recordSuccess?.(agentId);
           } catch (error) {
             deps.recordFailure(agentId, error);
             throw new Error(`mempalace-memory: search failed (${errorClass(error)})`);
@@ -160,7 +164,7 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
             return { status: "degraded", message: "The plugin config is invalid; memory is off until it is fixed.", details };
           }
           if (deps.cooldown(agentId)) {
-            return { status: "degraded", message: "A recent MemPalace recall failed; recall is backing off.", details };
+            return { status: "degraded", message: "MemPalace recall failed several times in a row; recall is backing off.", details };
           }
           return { status: "ready", details };
         },

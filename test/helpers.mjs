@@ -17,6 +17,8 @@ export async function startMockPalace(opts = {}) {
     failNext: 0,
     toolDelays: {},
     toolErrors: {},
+    // A cold server: the next mempalace_search waits this long (model and index load), later ones don't.
+    coldSearchMs: 0,
     searchResults: opts.searchResults ?? [],
     // A server that ignores the wing/room filter (to test the plugin's own per-hit checks).
     ignoreSearchFilters: false,
@@ -58,7 +60,11 @@ export async function startMockPalace(opts = {}) {
       res.writeHead(202).end();
       return;
     }
-    const delay = msg.method === "tools/call" ? (state.toolDelays[msg.params?.name] ?? state.delayMs) : 0;
+    let delay = msg.method === "tools/call" ? (state.toolDelays[msg.params?.name] ?? state.delayMs) : 0;
+    if (msg.params?.name === "mempalace_search" && state.coldSearchMs) {
+      delay += state.coldSearchMs;
+      state.coldSearchMs = 0;
+    }
     if (delay) await new Promise((r) => setTimeout(r, delay));
     if (msg.method === "tools/call" && state.failNext > 0) {
       state.failNext--;

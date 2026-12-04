@@ -51,8 +51,16 @@ export const FORGET_AUTO_DELETE_MAX_DISTANCE = 0.1;
 /** Candidates memory_forget lists for a query. */
 export const FORGET_CANDIDATES = 5;
 
-/** Content-free facts about one search, for distance telemetry. */
+/** Content-free facts about one search: whether it reached the palace, and distance telemetry. */
 export type SearchStats = {
+  /** Input: ask the server for hits up to PROBE_MARGIN past maxDistance and report closestDropped. */
+  probe?: boolean;
+  /**
+   * Set to true once every search call reached the palace and completed (zero hits included).
+   * Stays unset when nothing was sent: a query that redaction left empty, or no wing to search.
+   * Only a remote search says anything about palace health, so only it may close the breaker.
+   */
+  remote?: boolean;
   /** Distance of the closest in-scope hit beyond maxDistance (within the probe margin), if any. */
   closestDropped?: number;
 };
@@ -191,7 +199,8 @@ export function recallSkipReason(cleaned: string): "short-query" | "redacted" | 
  *
  * Every search the plugin makes goes through here (auto-recall, memory_recall, memory_forget,
  * Gateway memory.search), so this is where the query is redacted: only the searchText result is
- * ever sent, and a query that redaction leaves empty sends nothing.
+ * ever sent, and a query that redaction leaves empty sends nothing. `stats.remote` tells the two
+ * apart: it is set only when the palace was actually searched.
  */
 export async function searchCandidates(
   client: McpHttpClient,
@@ -199,7 +208,12 @@ export async function searchCandidates(
   rawQuery: string,
   limit: number,
   timeoutMs: number,
-  { wing, serverMaxDistance = scope.maxDistance, probe = false }: { wing?: string; serverMaxDistance?: number; probe?: boolean } = {},
+  {
+    wing,
+    serverMaxDistance = scope.maxDistance,
+    probe = false,
+    stats,
+  }: { wing?: string; serverMaxDistance?: number; probe?: boolean; stats?: SearchStats } = {},
 ): Promise<RecallHit[]> {
   // Secrets redacted before the length cut; "" when nothing but redacted secrets was left.
   const { query } = searchText(rawQuery);
@@ -241,6 +255,7 @@ export async function searchCandidates(
     return [...plain, ...probed.filter((hit) => hit.distance > scope.maxDistance)];
   };
   const payloads = await Promise.all(calls.map(run));
+  if (stats && calls.length > 0) stats.remote = true;
   return payloads
     .flat()
     .filter((hit) => hit.distance <= serverMaxDistance && hitInScope(scope, hit))
@@ -265,9 +280,9 @@ export function selectHits(candidates: RecallHit[], maxDistance: number, limit: 
 }
 
 /**
- * Wing-scoped search (see searchCandidates). With `stats`, the server is asked for hits up to
- * PROBE_MARGIN past maxDistance and the closest dropped distance is reported; only hits within
- * maxDistance are ever returned.
+ * Wing-scoped search (see searchCandidates). `stats.remote` reports whether the palace was searched.
+ * With `stats.probe`, the server is asked for hits up to PROBE_MARGIN past maxDistance and the
+ * closest dropped distance is reported; only hits within maxDistance are ever returned.
  */
 export async function searchPalace(
   client: McpHttpClient,
@@ -278,10 +293,11 @@ export async function searchPalace(
   wing?: string,
   stats?: SearchStats,
 ): Promise<RecallHit[]> {
-  const serverMaxDistance = stats ? Math.min(2, Math.round((scope.maxDistance + PROBE_MARGIN) * 1000) / 1000) : scope.maxDistance;
-  const candidates = await searchCandidates(client, scope, rawQuery, limit, timeoutMs, { wing, serverMaxDistance, probe: Boolean(stats) });
+  const probe = Boolean(stats?.probe);
+  const serverMaxDistance = probe ? Math.min(2, Math.round((scope.maxDistance + PROBE_MARGIN) * 1000) / 1000) : scope.maxDistance;
+  const candidates = await searchCandidates(client, scope, rawQuery, limit, timeoutMs, { wing, serverMaxDistance, probe, stats });
   const { hits, closestDropped } = selectHits(candidates, scope.maxDistance, limit);
-  if (stats) stats.closestDropped = closestDropped;
+  if (probe) stats!.closestDropped = closestDropped;
   return hits;
 }
 

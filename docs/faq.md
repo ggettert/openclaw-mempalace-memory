@@ -84,8 +84,8 @@ config: {
 
 ## How do I fix a 401 or 403?
 
-The server rejected the key. `/mempalace_status` shows `last error auth`, and recall backs off for
-60 s after each failure. Check, in order:
+The server rejected the key. `/mempalace_status` shows `last error auth`, and after three failures
+in a row recall [backs off](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md#recall-back-off) (5 s, doubling up to 60 s). Check, in order:
 
 1. **Did it start after upgrading from 2.0.0-alpha.3 or earlier?** Those versions always sent
    `X-Api-Key`. Now the default is `Authorization: Bearer`. If your server or proxy reads
