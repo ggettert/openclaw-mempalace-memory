@@ -11,6 +11,10 @@ newest release candidate, because npm always needs a `latest`.
 
 ## [Unreleased]
 
+## [2.0.0-rc.3] - 2026-12-05
+
+Skips auto-recall on host-started turns, classifies palace tool errors, and makes the first recall after a cold start reliable (warm-up search plus a 3-strike recall breaker). Published under the `rc` dist-tag on npm and ClawHub.
+
 ### Changed
 
 - Auto-recall now skips turns the host started: exec and process completion wakes, `sessions_send`
@@ -671,7 +675,8 @@ Not published. Its changes first ship in 2.0.0-alpha.2.
 - Public release setup: MIT license, `package-lock.json`, CI with version-sync and
   package-contents checks, and release, npm (trusted publishing) and ClawHub workflows.
 
-[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0-rc.2...HEAD
+[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0-rc.3...HEAD
+[2.0.0-rc.3]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-rc.3
 [2.0.0-rc.2]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-rc.2
 [2.0.0-rc.1]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-rc.1
 [2.0.0-rc.0]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-rc.0
