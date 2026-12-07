@@ -1,6 +1,6 @@
 {
   "name": "@ggettert/openclaw-mempalace-memory",
-  "version": "2.0.0-rc.3",
+  "version": "2.0.0",
   "description": "Automatic, audience-aware MemPalace memory for OpenClaw: recall before every turn, capture after, and memory only in the chats you allow.",
   "type": "module",
   "main": "./dist/index.js",
