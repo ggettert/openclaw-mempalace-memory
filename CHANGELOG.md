@@ -6,10 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Prereleases (`X.Y.Z-alpha.N`, `-beta.N`, `-rc.N`) are published under a matching npm and
-ClawHub dist-tag (`alpha`, `beta`, `rc`). Until 2.0.0 ships, npm's `latest` also points at the
-newest release candidate, because npm always needs a `latest`.
+ClawHub dist-tag (`alpha`, `beta`, `rc`). Stable releases publish as `latest`.
 
 ## [Unreleased]
+
+## [2.0.0] - 2026-12-07
+
+First stable 2.0 release. The code is the same as 2.0.0-rc.3; only the version and the docs'
+prerelease notes changed. Everything new in 2.0 is in the prerelease entries below, from
+2.0.0-alpha.1 through 2.0.0-rc.3. Coming from a prerelease, see
+[upgrading from the 2.0 alphas and betas](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#upgrading-from-the-20-alphas-and-betas).
+Published under `latest` on npm and ClawHub; install without a tag.
 
 ## [2.0.0-rc.3] - 2026-12-05
 
@@ -675,7 +682,8 @@ Not published. Its changes first ship in 2.0.0-alpha.2.
 - Public release setup: MIT license, `package-lock.json`, CI with version-sync and
   package-contents checks, and release, npm (trusted publishing) and ClawHub workflows.
 
-[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0-rc.3...HEAD
+[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0
 [2.0.0-rc.3]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-rc.3
 [2.0.0-rc.2]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-rc.2
 [2.0.0-rc.1]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-rc.1

@@ -20,7 +20,7 @@ It connects to MemPalace over HTTP (MCP at a `…/mcp` URL).
 
 Package: `@ggettert/openclaw-mempalace-memory` · Plugin id: `mempalace-memory`
 
-> **Status: 2.0 prerelease.** Config keys may still change before 2.0.0; see the
+> **Coming from a 2.0 prerelease?** See the
 > [CHANGELOG](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md) and
 > [upgrading from the 2.0 alphas and betas](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#upgrading-from-the-20-alphas-and-betas).
 
@@ -90,14 +90,12 @@ More in the FAQ:
 
 ```bash
 # From ClawHub (OpenClaw's default source)
-openclaw plugins install @ggettert/openclaw-mempalace-memory@rc
+openclaw plugins install @ggettert/openclaw-mempalace-memory
 
 # Or from npm
-openclaw plugins install npm:@ggettert/openclaw-mempalace-memory@rc
+openclaw plugins install npm:@ggettert/openclaw-mempalace-memory
 ```
 
-- While only prereleases exist, pass `@rc` or an exact version (`@2.0.0-rc.3`). OpenClaw
-  won't install a prerelease without one.
 - An `npm:` install asks you to confirm, because npm isn't a trusted source by default. In scripts,
   review the package and pass `--force`.
 - OpenClaw warns that it can't verify where the plugin came from. That's normal for third-party
@@ -146,7 +144,7 @@ Send your agent a message in a private chat, then send `/mempalace_status` there
 `last connect ok` and counters for the agent:
 
 ```text
-mempalace-memory 2.0.0-rc.3 (auto-recall on, auto-capture on)
+mempalace-memory 2.0.0 (auto-recall on, auto-capture on)
 palace: last connect ok at 2026-11-23T18:00:01.112Z; last ok 2026-11-23T18:20:44.090Z; last error none; warm-up search ok 1
 agent main: memory enabled
   recall: 1 injected, 0 no hits, last 2026-11-23T18:20:43.871Z; skipped: none

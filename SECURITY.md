@@ -15,8 +15,8 @@ We aim to acknowledge reports within 72 hours. Coordinated disclosure timelines 
 
 ## Supported Versions
 
-The latest released version receives security fixes. During the 2.0 prerelease phase, that is the
-newest `2.0.0-*` prerelease. See [CHANGELOG.md](./CHANGELOG.md) for release notes.
+The latest released version receives security fixes. See [CHANGELOG.md](./CHANGELOG.md) for
+release notes.
 
 ## Scope
 
