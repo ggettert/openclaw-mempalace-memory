@@ -27,14 +27,14 @@ Package: `@ggettert/openclaw-mempalace-memory` · Plugin id: `mempalace-memory`
 ## Tested with
 
 - **OpenClaw** 2026.11.12 (the minimum), plus `latest` and `beta`: CI runs the typecheck and tests
-  against all three on every pull request and weekly.
+  against all three on every pull request and weekly (beta failures don't block merges).
 - **MemPalace** 3.11 or newer; tested with 3.12. 3.9 works but is
   [slow](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md#slow-or-partial-results).
 - **Node.js:** whatever your OpenClaw runs on.
 - **`captureAutomation`** (off by default) is covered by tests.
 
-Known limitation: delegated-turn pairing doesn't happen for CLI-backed agents (`claude-cli`).
-Their delegated turns count as `no-reply`. See
+Known limitation: on CLI-backed agents (such as `claude-cli`), delegated turns aren't archived.
+`/mempalace_status` counts the hand-off as `no-reply` and the later answer as `not-human`. See
 [archive delegated turns](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-archive-delegated-turns).
 
 ## Quick start
@@ -177,7 +177,7 @@ More in [Troubleshooting](https://github.com/ggettert/openclaw-mempalace-memory/
 - **Owner-only by default.** Memory works in the agent owner's private chats. Groups, channels,
   threads and other people's DMs get nothing unless you opt them in. Each agent recalls only its own
   saved conversations unless you share them.
-- **Never blocks a chat.** Loading never fails and makes no network calls. A slow or unreachable palace skips
+- **Never blocks a chat.** Loading never fails, and startup never waits on the network. A slow or unreachable palace skips
   recall for that turn instead of stalling it.
 - **Familiar.** Follows the patterns of OpenClaw's bundled `memory-lancedb`.
 
