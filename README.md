@@ -20,10 +20,6 @@ It connects to MemPalace over HTTP (MCP at a `…/mcp` URL).
 
 Package: `@ggettert/openclaw-mempalace-memory` · Plugin id: `mempalace-memory`
 
-> **Coming from a 2.0 prerelease?** See the
-> [CHANGELOG](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md) and
-> [upgrading from the 2.0 alphas and betas](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#upgrading-from-the-20-alphas-and-betas).
-
 ## Tested with
 
 - **OpenClaw** 2026.11.12 (the minimum), plus `latest` and `beta`: CI runs the typecheck and tests
@@ -31,11 +27,7 @@ Package: `@ggettert/openclaw-mempalace-memory` · Plugin id: `mempalace-memory`
 - **MemPalace** 3.11 or newer; tested with 3.12. 3.9 works but is
   [slow](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md#slow-or-partial-results).
 - **Node.js:** whatever your OpenClaw runs on.
-- **`captureAutomation`** (off by default) is covered by tests.
-
-Known limitation: on CLI-backed agents (such as `claude-cli`), delegated turns aren't archived.
-`/mempalace_status` counts the hand-off as `no-reply` and the later answer as `not-human`. See
-[archive delegated turns](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-archive-delegated-turns).
+- **Channels:** used daily on Discord and Slack. Rules work the same way on every channel.
 
 ## Quick start
 
@@ -52,8 +44,9 @@ mempalace serve        # listens on 127.0.0.1:8765, no token
 - The plugin's url is `http://127.0.0.1:8765/mcp`. A loopback server needs no token, so leave out
   `apiKey`.
 - Use `127.0.0.1` or `localhost`. `mempalace serve --host ::1` doesn't start on MemPalace 3.12.0.
-- Run one hub per palace. One hub owns a shared palace; don't launch a second server that writes to
-  it. If OpenClaw also has MemPalace's own MCP server registered (for the official skill), point it
+- Run one hub per palace. The hub is the one `mempalace serve` process that owns a palace; every
+  client, this plugin included, talks to it instead of opening the palace files directly. Don't
+  launch a second server that writes to the same palace. If OpenClaw also has MemPalace's own MCP server registered (for the official skill), point it
   at the same hub:
 
   ```bash
@@ -148,8 +141,11 @@ mempalace-memory 2.0.0 (auto-recall on, auto-capture on)
 palace: last connect ok at 2026-11-23T18:00:01.112Z; last ok 2026-11-23T18:20:44.090Z; last error none; warm-up search ok 1
 agent main: memory enabled
   recall: 1 injected, 0 no hits, last 2026-11-23T18:20:43.871Z; skipped: none
-  ...
+  recall distance: best injected 0.3-0.4 1; closest dropped none 1
+  capture: 1 queued, 0 paired, 1 written, 0 already present, 0 dropped, 0 failed, last 2026-11-23T18:20:52.310Z; skipped: none
 ```
+
+`written` going up means your exchange was saved to the palace.
 
 - The Gateway log shows `mempalace-memory: registered` and `mempalace-memory: connected`.
 - `disabled until configured (…)` means the config is missing or wrong; the text in brackets says
@@ -176,10 +172,15 @@ More in [Troubleshooting](https://github.com/ggettert/openclaw-mempalace-memory/
   `memory.status` and Active Memory work too.
 - **Owner-only by default.** Memory works in the agent owner's private chats. Groups, channels,
   threads and other people's DMs get nothing unless you opt them in. Each agent recalls only its own
-  saved conversations unless you share them.
+  saved conversations unless you share them. OpenClaw decides who the owner is: on chat channels,
+  that's the senders in
+  [`commands.ownerAllowFrom`](https://docs.openclaw.ai/gateway/config-channels/commands).
 - **Never blocks a chat.** Loading never fails, and startup never waits on the network. A slow or unreachable palace skips
   recall for that turn instead of stalling it.
-- **Familiar.** Follows the patterns of OpenClaw's bundled `memory-lancedb`.
+- **Known limitation: delegated turns on CLI agents.** When an agent hands work to a helper and
+  answers later, that exchange isn't archived on CLI-backed agents such as `claude-cli`.
+  `/mempalace_status` counts the hand-off as `no-reply` and the later answer as `not-human`. See
+  [archive delegated turns](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-archive-delegated-turns).
 
 ## Documentation
 
@@ -191,6 +192,9 @@ More in [Troubleshooting](https://github.com/ggettert/openclaw-mempalace-memory/
   who gets memory, what is stored, delegated turns, known limitations.
 - [Troubleshooting](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md):
   `/mempalace_status`, every skip reason, common problems.
+- Coming from a 2.0 prerelease? See the
+  [CHANGELOG](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/CHANGELOG.md) and
+  [upgrading from the 2.0 alphas and betas](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#upgrading-from-the-20-alphas-and-betas).
 
 ## Plugin and MCP: better together
 

@@ -345,7 +345,9 @@ pairs your message with that later answer and archives them together. This is **
   your sessions, for example through shared Control UI sessions, `sessions.others: "write"` or
   session membership.
 
-- **CLI-backed agents** (`claude-cli`) never pair. Their delegated turns count as `no-reply`.
+- **CLI-backed agents** (such as `claude-cli`) don't pair: the CLI runner doesn't stamp the
+  provenance pairing needs. The hand-off counts as `no-reply` and the later answer as `not-human`,
+  so neither is archived.
 
 What is checked before pairing, and the known gaps:
 [Delegated turns](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#delegated-turns-beta).
@@ -448,14 +450,16 @@ full list, and what isn't stored, is in
 
 ## Does it work with Claude CLI agents?
 
-Yes, on OpenClaw 2026.11.10 or newer. Earlier hosts give CLI-backed turns no memory audience
-([openclaw/openclaw#194454](https://github.com/openclaw/openclaw/pull/194454)), so the plugin
-does nothing for them. Verified live on OpenClaw 2026.11.12 with a Claude CLI agent (auto-recall,
+Yes. The plugin needs OpenClaw 2026.11.12 or newer, and CLI-backed turns get a memory audience
+from 2026.11.10 on
+([openclaw/openclaw#194454](https://github.com/openclaw/openclaw/pull/194454)). Verified live on OpenClaw 2026.11.12 with a Claude CLI agent (auto-recall,
 auto-capture, `memory_recall` and `memory_store`). Two limits:
 
 - Leave `hooks.allowPromptInjection` on. Without it, the plugin can't tell who started a CLI run
   and skips capture (`provenance-unknown`).
-- Delegated turns don't pair on CLI-backed agents.
+- Delegated turns aren't archived on CLI-backed agents. When the agent hands work to a helper and
+  answers later, `/mempalace_status` counts the hand-off as `no-reply` and the later answer as
+  `not-human`. See [How do I archive delegated turns?](#how-do-i-archive-delegated-turns).
 
 ## Why does OpenClaw warn that it can't verify where the plugin came from?
 
