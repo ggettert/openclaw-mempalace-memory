@@ -329,7 +329,7 @@ A delegated turn is one where the agent hands work to a helper (`sessions_spawn`
 pairs your message with that later answer and archives them together. This is **beta**.
 
 - **Shared conversations** with a `capture` rule pair without extra settings.
-- **Your own DMs on OpenClaw 2026.11.5** don't pair by default (`pair-audience` in
+- **Your own DMs** don't pair by default (`pair-audience` in
   `/mempalace_status`). The host gives the settle run a conversation audience there, not an
   owner-private one. To pair them anyway:
 
@@ -339,11 +339,12 @@ pairs your message with that later answer and archives them together. This is **
   }
   ```
 
-  **Only do this if no one but you holds `operator.write` on the Gateway.** Any client with
-  `operator.write` can start a run that looks like a settle run in your chat. With this option on,
-  its reply could be archived as your private memory. Leave it off where other people can write to
-  your sessions, for example through shared Control UI sessions, `sessions.others: "write"` or
-  session membership.
+  **On OpenClaw before 2026.12.6, only do this if no one but you holds `operator.write` on the
+  Gateway.** On those versions any client with `operator.write` can start a run that looks like a
+  settle run in your chat. With this option on, its reply could be archived as your private memory.
+  Leave it off there if other people can write to your sessions, for example through shared Control
+  UI sessions, `sessions.others: "write"` or session membership. On 2026.12.6 and newer, only admins
+  and local backends can forge the settle markers, and they're already fully trusted.
 
 - **CLI-backed agents** (such as `claude-cli`) don't pair: the CLI runner doesn't stamp the
   provenance pairing needs. The hand-off counts as `no-reply` and the later answer as `not-human`,

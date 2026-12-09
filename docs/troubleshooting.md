@@ -216,7 +216,7 @@ See [Delegated turns](https://github.com/ggettert/openclaw-mempalace-memory/blob
 | `pair-stale` | A different session incarnation (the session was reset in between). |
 | `pair-expired` | More than 6 h since the hand-off. |
 | `pair-ambiguous` | Other input or assistant text lies between the human message and the settle reply. |
-| `pair-audience` | The settle run's audience is a different kind from the hand-off's. Includes an owner DM on OpenClaw 2026.11.5 with `trustSettleAudience` off. |
+| `pair-audience` | The settle run's audience is a different kind from the hand-off's. Includes an owner DM with `trustSettleAudience` off. |
 | `pair-hops` | More than 8 chained hand-offs. |
 | `pair-unbound` | A settle run for some other hand-off. Its wake doesn't name a helper that the pending hand-off's own `sessions_spawn` calls started (or a session its own `sessions_send` calls sent a task to, with that task's run listed in the settle run id), or its run id lacks the host's `yield-<n>` generation. Examples: an older hand-off's helpers finishing after a newer one, or another sender's under `dmScope: "main"`. The pending hand-off is kept. |
 
@@ -351,9 +351,9 @@ status shows `audience-missing`). `provenance-unknown` means `hooks.allowPromptI
 turn it back on.
 
 **A delegated turn wasn't archived.** Look for a `pair-*` reason in the status and the
-[delegated-turn table](#capture-delegated-turns). In your own DMs on OpenClaw 2026.11.5,
+[delegated-turn table](#capture-delegated-turns). In your own DMs,
 `pair-audience` is expected unless you turned on `trustSettleAudience` (read
-[what it trusts](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#owner-dms-on-openclaw-2026115-trustsettleaudience)
+[what it trusts](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#owner-dms-trustsettleaudience)
 first).
 
 **Captures fail against a local `mempalace serve`.** A hub started with `--read-only` hides the
