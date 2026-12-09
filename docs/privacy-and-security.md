@@ -18,7 +18,7 @@ Who gets memory, what is stored, and where the limits are.
 
 Every path uses the **memory audience** that OpenClaw attaches to the turn. The plugin never guesses
 it from ids. There is one opt-in exception, for delegated turns: see
-[`trustSettleAudience`](#owner-dms-on-openclaw-2026115-trustsettleaudience).
+[`trustSettleAudience`](#owner-dms-trustsettleaudience).
 
 | Turn | What it gets |
 | --- | --- |
@@ -320,13 +320,13 @@ Pairing needs the provenance the embedded runtime stamps on the settle wake. CLI
 (`claude-cli`) don't pair: their delegated turns count `no-reply` and their settle runs
 `not-human`.
 
-### Owner DMs on OpenClaw 2026.11.5: `trustSettleAudience`
+### Owner DMs: `trustSettleAudience`
 
 This is the only place the plugin infers an audience instead of taking the host's. It's off by
 default.
 
-OpenClaw 2026.11.5 sends the settle wake from an internal client without owner scope. So in the
-owner's direct chat, the settle run gets a `conversation` audience rooted at that chat, not
+OpenClaw sends the settle wake from an internal client without owner scope. This holds on every
+supported version (2026.11.12 and newer). So in the owner's direct chat, the settle run gets a `conversation` audience rooted at that chat, not
 `owner-private`. With `trustSettleAudience` off, that reply doesn't pair with the owner-private
 hand-off (`pair-audience`), and delegated turns in owner DMs aren't archived.
 
@@ -338,13 +338,19 @@ reply paired with an owner-private hand-off. All of these must hold:
 - the settle run passed the helper binding above.
 
 **What it trusts.** The run id prefix and the `subagent_settle` provenance that select the settle
-path **don't prove the host started the run**. On 2026.11.5, any Gateway client with
-`operator.write` can start a run with both markers. In the owner's chat, a non-admin client's run
-gets the same conversation audience as the host's own settle run. So **turning on
-`trustSettleAudience` trusts every Gateway client with `operator.write` not to forge settle runs**.
-A client that can write to your session and can read a pending hand-off's helper session key (for
-example from the transcript) could have any reply text archived as your private memory. Leave it
-off on Gateways where anyone else holds `operator.write`.
+path **don't prove the host started the run**. On OpenClaw 2026.11.12 through 2026.12.5, any
+Gateway client with `operator.write` can start a run with both markers. In the owner's chat, a
+non-admin client's run gets the same conversation audience as the host's own settle run. So **on
+OpenClaw before 2026.12.6, turning on `trustSettleAudience` trusts every Gateway client with
+`operator.write` not to forge settle runs**. A client that can write to your session and can read a
+pending hand-off's helper session key (for example from the transcript) could have any reply text
+archived as your private memory. On those versions, leave it off on Gateways where anyone else
+holds `operator.write`.
+
+From OpenClaw 2026.12.6, only admin (`operator.admin`) and local backend clients can set that
+provenance themselves, and both are already fully trusted. On every version, a forged run can only
+add text to your private memory. It can't read it, because its own memory lookups still get the
+conversation audience.
 
 ## Automation runs
 
@@ -427,13 +433,14 @@ or a `query`, never both.
 These are gaps in what the host tells plugins, or trade-offs by design. Where the plugin can't
 tell, it skips: the result is a lost capture, not a wrong one, except where noted.
 
-- **Settle runs can be imitated (OpenClaw 2026.11.5).** The host accepts `subagent_settle` input
-  provenance and `announce:` run ids from any caller of its `agent` method, which needs only
-  `operator.write`. In the owner's DM, a non-admin caller's run gets the same conversation audience
-  as the host's own settle run. The plugin can't tell the two apart; closing this needs a change in
-  the host. With `trustSettleAudience` off (the default), such a run is never archived as
+- **Settle runs can be imitated (OpenClaw before 2026.12.6).** On 2026.11.12 through 2026.12.5,
+  the host accepts `subagent_settle` input provenance and `announce:` run ids from any caller of its
+  `agent` method, which needs only `operator.write`. In the owner's DM, a non-admin caller's run
+  gets the same conversation audience as the host's own settle run. The plugin can't tell the two
+  apart. From 2026.12.6, only admin and local backend clients can set that provenance, and both are
+  already fully trusted. A forged run can add text to private memory but can't read it. With `trustSettleAudience` off (the default), such a run is never archived as
   owner-private, and delegated turns in owner DMs aren't paired. With it on, see
-  [What it trusts](#owner-dms-on-openclaw-2026115-trustsettleaudience). Either way, a run that
+  [What it trusts](#owner-dms-trustsettleaudience). Either way, a run that
   imitates a settle for a pending hand-off's own helper can cancel that hand-off (with a silent or
   invalid reply). That's a loss only.
 - **`dmScope: "main"` and Gateways with several operators.** Under OpenClaw's default
@@ -441,9 +448,9 @@ tell, it skips: the result is a lost capture, not a wrong one, except where note
   cancels your pending delegated turn, and their own delegated turns are never paired (no capture
   rule). Their settle reply is skipped (`pair-unbound` or `pair-missing`), but because it lands in
   the shared transcript, your hand-off's later settle is then `pair-ambiguous`. Runs another sender
-  steered into are skipped (`steered`). All of these are losses, never mis-attribution. Where other
-  people hold `operator.write` (shared Control UI sessions, `sessions.others: "write"`, session
-  membership), leave `trustSettleAudience` off. Use `dmScope: "per-channel-peer"` to keep people's
+  steered into are skipped (`steered`). All of these are losses, never mis-attribution. On OpenClaw
+  before 2026.12.6, where other people hold `operator.write` (shared Control UI sessions,
+  `sessions.others: "write"`, session membership), leave `trustSettleAudience` off. Use `dmScope: "per-channel-peer"` to keep people's
   DMs apart.
 - **Steering detection is a heuristic.** The host doesn't mark which messages were steered into a
   run, or by whom. Losses: your own quick follow-ups, a message resent after a turn that failed
