@@ -449,8 +449,8 @@ tell, it skips: the result is a lost capture, not a wrong one, except where note
   rule). Their settle reply is skipped (`pair-unbound` or `pair-missing`), but because it lands in
   the shared transcript, your hand-off's later settle is then `pair-ambiguous`. Runs another sender
   steered into are skipped (`steered`). All of these are losses, never mis-attribution. On OpenClaw
-  before 2026.12.6, where other people hold `operator.write` (shared Control UI sessions, `sessions.others: "write"`, session
-  membership), leave `trustSettleAudience` off. Use `dmScope: "per-channel-peer"` to keep people's
+  before 2026.12.6, where other people hold `operator.write` (shared Control UI sessions,
+  `sessions.others: "write"`, session membership), leave `trustSettleAudience` off. Use `dmScope: "per-channel-peer"` to keep people's
   DMs apart.
 - **Steering detection is a heuristic.** The host doesn't mark which messages were steered into a
   run, or by whom. Losses: your own quick follow-ups, a message resent after a turn that failed
