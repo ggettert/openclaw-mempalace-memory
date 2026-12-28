@@ -84,7 +84,7 @@ describe("config", () => {
     const cfg = parseConfig({ url: "https://p.example/mcp", apiKey: { source: "store", provider: "default", id: "MEMPALACE_API_KEY" } });
     assert.equal(cfg.recallLimit, 3);
     assert.equal(cfg.recallTimeoutMs, 3000);
-    assert.equal(cfg.getTimeoutMs, 15000);
+    assert.equal(cfg.getTimeoutMs, 3000);
     assert.deepEqual(cfg.excludeWings, ["source-*"]);
     assert.equal(cfg.archiveWing, "openclaw_conversations");
     assert.equal(wingAllowed(cfg, "source-openclaw"), false);

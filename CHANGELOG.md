@@ -10,6 +10,13 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`). Stable releases publish as `latest`.
 
 ## [Unreleased]
 
+### Changed
+
+- `getTimeoutMs` now defaults to 3 s (was 15 s), the same as `recallTimeoutMs`. The 15 s default
+  covered slow `mempalace_get_drawer` on MemPalace 3.9.0
+  ([MemPalace #2619](https://github.com/MemPalace/mempalace/issues/2619)), fixed in 3.11.0; on 3.12
+  a get takes about 10–20 ms. On MemPalace 3.9 or 3.10, set `getTimeoutMs: 15000`.
+
 ## [2.0.0] - 2026-12-07
 
 First stable 2.0 release. The code is the same as 2.0.0-rc.3; only the version and the docs'
