@@ -71,8 +71,8 @@ export const DEFAULTS = {
   autoCapture: true,
   recallLimit: 3,
   recallTimeoutMs: 3000,
-  // MemPalace 3.9.0 get_drawer takes 7-10s (upstream #2619, fixed in 3.11.0).
-  getTimeoutMs: 15_000,
+  // Same as recallTimeoutMs. MemPalace 3.9.0 needs ~15s here (slow get_drawer, upstream #2619, fixed in 3.11.0).
+  getTimeoutMs: 3000,
   // Spot check on a ~10k-drawer palace: relevant hits at 0.10-0.58, noise from 0.61 up. Palace-dependent.
   maxDistance: 0.6,
   excludeWings: ["source-*"],
