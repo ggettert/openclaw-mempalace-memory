@@ -1,0 +1,206 @@
+name: Clean install
+
+# Follows the README Quick start on a fresh runner and checks the published plugin works.
+# Manual only. No secrets and no model: the checks use Gateway RPCs and a slash command.
+on:
+  workflow_dispatch:
+    inputs:
+      plugin_version:
+        description: "Plugin version, or latest (installed from ClawHub, as the README says)"
+        default: latest
+      openclaw_version:
+        description: "OpenClaw version or dist-tag"
+        default: latest
+      mempalace_version:
+        description: "MemPalace version (empty for the latest)"
+        default: ""
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash # -eo pipefail
+
+jobs:
+  clean-install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Not OPENCLAW_*/MEMPALACE_*: those names configure the tools themselves.
+      WANT_PLUGIN: ${{ inputs.plugin_version || 'latest' }}
+      WANT_OPENCLAW: ${{ inputs.openclaw_version || 'latest' }}
+      WANT_MEMPALACE: ${{ inputs.mempalace_version }}
+      PLUGIN_PKG: "@ggettert/openclaw-mempalace-memory"
+      LOGS: /tmp/clean-install-logs
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: "README 1a: install and start MemPalace"
+        run: |
+          mkdir -p "$LOGS"
+          uv tool install "mempalace${WANT_MEMPALACE:+==$WANT_MEMPALACE}"
+          mempalace --version
+          nohup mempalace serve > "$LOGS/mempalace.log" 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8765/healthz && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8765/healthz
+
+      # The README assumes a working OpenClaw. Here: a fresh local Gateway with no channels and no model.
+      - name: "Install OpenClaw and start a fresh Gateway"
+        run: |
+          npm install -g --no-audit --no-fund "openclaw@$WANT_OPENCLAW"
+          openclaw --version
+          test ! -e ~/.openclaw
+          if env | grep -qE '_BOT_TOKEN=|^(DISCORD|SLACK|TELEGRAM)_'; then echo "::error::channel token in env"; exit 1; fi
+          openclaw config set gateway.mode local
+          nohup openclaw gateway run > "$LOGS/gateway.log" 2>&1 &
+          for i in $(seq 1 60); do openclaw gateway health > /dev/null 2>&1 && break; sleep 2; done
+          openclaw gateway health
+
+      - name: "README 2: install the plugin"
+        run: |
+          spec="$PLUGIN_PKG"
+          [[ "$WANT_PLUGIN" == latest ]] || spec="$PLUGIN_PKG@$WANT_PLUGIN"
+          # --accept-capabilities: the install refuses without it when there's no terminal to ask.
+          openclaw plugins install "$spec" --accept-capabilities < /dev/null
+
+      - name: "README 3: turn it on"
+        run: |
+          # The README's snippet, option a) local.
+          cat > "$RUNNER_TEMP/step3.json5" <<'EOF'
+          {
+            plugins: {
+              slots: { memory: "mempalace-memory" },
+              entries: {
+                "mempalace-memory": {
+                  enabled: true,
+                  hooks: { allowConversationAccess: true },
+                  config: {
+                    url: "http://127.0.0.1:8765/mcp",
+                  },
+                },
+              },
+            },
+          }
+          EOF
+          openclaw config patch --file "$RUNNER_TEMP/step3.json5"
+
+      - name: "README 4: wait for 'mempalace-memory: connected'"
+        run: |
+          # "The change applies on save": no Gateway restart here.
+          for i in $(seq 1 60); do grep -q 'mempalace-memory: connected' "$LOGS/gateway.log" && break; sleep 1; done
+          grep 'mempalace-memory' "$LOGS/gateway.log"
+          grep -q 'mempalace-memory: connected' "$LOGS/gateway.log"
+
+      - name: Checks
+        run: |
+          set +e
+          fails=0
+          say() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          pass() { say "- ✅ $1"; }
+          fail() { say "- ❌ $1"; fails=$((fails + 1)); }
+          rpc() { openclaw gateway call "$@" --json 2> /dev/null; }
+          # /mempalace_status in the owner's main chat. Slash commands run without a model; reading
+          # plugin status needs operator.read, which --admin includes.
+          slash_status() {
+            local before
+            before=$(rpc chat.history --params '{"sessionKey":"main","limit":1}' | jq -r '.totalMessages // 0')
+            rpc chat.send --admin --params "{\"sessionKey\":\"main\",\"message\":\"/mempalace_status\",\"idempotencyKey\":\"ci-$(date +%s%N)\"}" > /dev/null
+            for i in $(seq 1 30); do
+              local h
+              h=$(rpc chat.history --params '{"sessionKey":"main","limit":1}')
+              if (($(jq -r '.totalMessages // 0' <<< "$h") >= before + 2)); then
+                jq -r '.messages[-1].content[0].text' <<< "$h"
+                return
+              fi
+              sleep 1
+            done
+          }
+          # One MCP tool call straight to MemPalace (only used to file the test note).
+          palace() {
+            local h=(-H 'content-type: application/json' -H 'accept: application/json, text/event-stream')
+            local sid
+            sid=$(curl -sS -D - -o /dev/null "${h[@]}" http://127.0.0.1:8765/mcp \
+              -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"clean-install","version":"1"}}}' |
+              tr -d '\r' | awk -F': ' 'tolower($1) == "mcp-session-id" { print $2 }')
+            [[ -n "$sid" ]] && h+=(-H "mcp-session-id: $sid")
+            curl -sS "${h[@]}" http://127.0.0.1:8765/mcp -d '{"jsonrpc":"2.0","method":"notifications/initialized"}' > /dev/null
+            curl -sS "${h[@]}" http://127.0.0.1:8765/mcp \
+              -d "$(jq -nc --arg n "$1" --argjson a "$2" '{jsonrpc:"2.0",id:2,method:"tools/call",params:{name:$n,arguments:$a}}')" |
+              sed -n 's/^data: //p; /^{/p'
+          }
+          search() { rpc memory.search --params "$(jq -nc --arg q "$1" '{version:2,agentId:"main",query:$q}')"; }
+
+          installed=$(jq -r .version ~/.openclaw/extensions/mempalace-memory/package.json)
+          say "### Clean install: plugin \`$installed\` (asked: $WANT_PLUGIN), OpenClaw \`$(openclaw --version | head -1)\`, \`$(mempalace --version)\`"
+          [[ "$WANT_PLUGIN" == latest || "$WANT_PLUGIN" == "$installed" ]] || fail "installed $installed, asked for $WANT_PLUGIN"
+          npm_latest=$(npm view "$PLUGIN_PKG" version)
+          [[ "$WANT_PLUGIN" != latest || "$installed" == "$npm_latest" ]] || say "- ⚠️ ClawHub served $installed; npm latest is $npm_latest"
+
+          say "#### a. Status"
+          fresh=$(rpc memory.status --params '{"agentId":"main"}' | jq -r .status)
+          say "- ℹ️ memory.status before the palace's first write: \`$fresh\`"
+          out=$(slash_status)
+          echo "$out"
+          if grep -q "^mempalace-memory $installed " <<< "$out" && grep -q 'last connect ok' <<< "$out"; then
+            pass "/mempalace_status: \`$(head -1 <<< "$out")\`, last connect ok"
+          else
+            fail "/mempalace_status: $(head -2 <<< "$out" | tr '\n' ' ')"
+          fi
+
+          say "#### b. Store, then search and get"
+          # Filed the way memory_store files a note for agent main (the tool itself needs a model turn).
+          phrase="violet anchor marmalade $RANDOM$RANDOM"
+          note=$(printf '[openclaw conversation] agent=main source=note\n\n%s' "$phrase")
+          added=$(palace mempalace_add_drawer "$(jq -nc --arg c "$note" '{wing:"openclaw_conversations",room:"main-notes",content:$c,added_by:"openclaw-mempalace-memory"}')")
+          echo "$added"
+          if [[ $(jq -r '.result.content[0].text | fromjson | .success' <<< "$added" 2> /dev/null) == true ]]; then pass "note filed in openclaw_conversations/main-notes"; else fail "MemPalace refused the note: $added"; fi
+          status=$(rpc memory.status --params '{"agentId":"main"}')
+          echo "$status"
+          if [[ $(jq -r .status <<< "$status") == ready ]]; then pass "memory.status: ready, $(jq -r '.details.drawers // "?"' <<< "$status") drawer(s)"; else fail "memory.status: $(jq -c . <<< "$status")"; fi
+          found=$(search "$phrase")
+          echo "$found"
+          ref=$(jq -c '[.. | objects | select(.providerId? == "mempalace-memory" and .id?)][0] // empty' <<< "$found")
+          if grep -q "$phrase" <<< "$found" && [[ -n "$ref" ]]; then pass "memory.search finds the note"; else fail "memory.search didn't find the note"; fi
+          got=$(rpc memory.get --params "$(jq -nc --argjson r "${ref:-null}" '{version:2,agentId:"main",reference:$r}')")
+          echo "$got"
+          if grep -q "$phrase" <<< "$got"; then pass "memory.get returns it"; else fail "memory.get: $(head -c 300 <<< "$got")"; fi
+
+          say "#### c. Owner vs group"
+          say "- ⏭️ Not checked: only a channel creates a group chat, and memory_recall needs a model turn's audience"
+
+          say "#### d. MemPalace down"
+          pkill -f mempalace.mcp_server; sleep 2
+          curl -fsS http://127.0.0.1:8765/healthz > /dev/null 2>&1 && fail "MemPalace still running"
+          down=$(rpc memory.status --params '{"agentId":"main"}')
+          echo "$down"
+          if [[ $(jq -r .status <<< "$down") == unavailable ]]; then pass "memory.status: unavailable, \"$(jq -r .message <<< "$down")\""; else fail "memory.status while down: $down"; fi
+          broken=$(openclaw gateway call memory.search --params '{"version":2,"agentId":"main","query":"anything"}' --json 2>&1)
+          echo "$broken"
+          if [[ $(jq -r .error.code <<< "$broken") == UNAVAILABLE ]]; then pass "memory.search fails cleanly: \"$(jq -r .error.message <<< "$broken")\""; else fail "memory.search while down: $broken"; fi
+          out=$(slash_status)
+          echo "$out"
+          if grep -q 'last error' <<< "$out" && ! grep -q 'last error none' <<< "$out"; then pass "/mempalace_status shows the error: \"$(sed -n 2p <<< "$out" | grep -o 'last error[^;]*')\""; else fail "/mempalace_status while down: $out"; fi
+          if openclaw gateway health > /dev/null; then pass "Gateway still healthy"; else fail "Gateway unhealthy"; fi
+
+          say "#### Recovery"
+          nohup mempalace serve >> "$LOGS/mempalace.log" 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8765/healthz > /dev/null 2>&1 && break; sleep 1; done
+          if search "$phrase" | grep -q "$phrase"; then pass "MemPalace back: memory.search finds the note again"; else fail "no recovery after restarting MemPalace"; fi
+
+          ((fails == 0)) && say "**PASS**" || say "**FAIL: $fails check(s)**"
+          exit $((fails > 0))
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clean-install-logs
+          path: |
+            /tmp/clean-install-logs
+            ~/.openclaw/logs
+          if-no-files-found: ignore

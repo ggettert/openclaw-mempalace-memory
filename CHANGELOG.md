@@ -10,6 +10,13 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`). Stable releases publish as `latest`.
 
 ## [Unreleased]
 
+### Changed
+
+- The README's install step says scripted installs need `--accept-capabilities`: without a terminal,
+  `openclaw plugins install` stops with `requires capability consent`.
+- New manual workflow, `Clean install`: follows the README on a fresh runner and checks the plugin
+  connects, finds a stored note, and fails cleanly while MemPalace is down. No secrets or model.
+
 ## [2.1.1] - 2026-12-29
 
 Docs and packaging only; no code changes.

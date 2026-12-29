@@ -104,6 +104,8 @@ openclaw plugins install npm:@ggettert/openclaw-mempalace-memory
 
 - An `npm:` install asks you to confirm, because npm isn't a trusted source by default. In scripts,
   review the package and pass `--force`.
+- The plugin needs your consent to its capabilities. Without a terminal to ask, the install stops
+  with `requires capability consent`; in scripts, pass `--accept-capabilities` (from either source).
 - OpenClaw warns that it can't verify where the plugin came from. That's normal for third-party
   plugins; see the
   [FAQ](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#why-does-openclaw-warn-that-it-cant-verify-where-the-plugin-came-from).
