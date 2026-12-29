@@ -20,6 +20,17 @@ It connects to MemPalace over HTTP (MCP at a `…/mcp` URL).
 
 Package: `@ggettert/openclaw-mempalace-memory` · Plugin id: `mempalace-memory`
 
+## Why this plugin
+
+[MemPalace](https://github.com/MemPalace/mempalace) is a local-first memory server. It stores conversations word for word and finds them with semantic search, organized into wings (people and projects), rooms (topics) and drawers.
+
+Most memory plugins treat every chat the same, and that stops working once your agent is in group chats. This plugin decides who gets which memories:
+
+- It recalls and saves only in chats you allow. By default that's just your own private chats.
+- Each group or channel you opt in gets its own scope, down to specific rooms.
+- What a group says is saved in its own room and doesn't flow back into your private chats. Groups can never save notes.
+- `/mempalace_status` and `/mempalace_why` show what was recalled and why.
+
 ## Tested with
 
 - **OpenClaw** 2026.11.12 (the minimum), plus `latest` and `beta`: CI runs the typecheck and tests
@@ -32,6 +43,8 @@ Package: `@ggettert/openclaw-mempalace-memory` · Plugin id: `mempalace-memory`
 ## Quick start
 
 ### 1. Run a MemPalace server
+
+Install MemPalace 3.11 or newer first. The MemPalace project recommends [`uv`](https://docs.astral.sh/uv/): `uv tool install mempalace` (or `pipx install mempalace`). See [MemPalace's install guide](https://github.com/MemPalace/mempalace#install) for Docker and other options.
 
 Pick one.
 
