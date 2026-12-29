@@ -15,7 +15,7 @@ A read-only chat command for owners. Gateway clients need `operator.read`. It do
 palace; it reports what the plugin has seen since it loaded.
 
 ```text
-mempalace-memory 2.0.1 (auto-recall on, auto-capture on)
+mempalace-memory 2.0.2 (auto-recall on, auto-capture on)
 palace: last connect ok at 2026-11-23T18:00:01.112Z; last ok 2026-11-23T18:20:44.090Z; last error timeout at 2026-11-23T18:05:12.400Z; warm-up search ok 1
 agent main: memory enabled
   recall: 41 injected, 9 no hits, last 2026-11-23T18:20:43.871Z; skipped: back-off 2, conversation-not-allowed 5, short-query 14, timeout 3
@@ -245,6 +245,7 @@ keys.
 | `memory_store failed for agent <id>: …` | warn | A `memory_store` write failed. |
 | `memory_forget failed for agent <id>: …` | warn | A `memory_forget` lookup, search or delete failed. Nothing was deleted unless the palace finished the delete before the error. |
 | `stopped with <n> capture writes unfinished` | warn | Writes still pending after the 4 s drain on shutdown. |
+| `service restarted after stop; resuming` | info | OpenClaw stopped and restarted the plugin's service during a reload. The plugin opens a new palace connection, runs the warm-up again and goes on. Counters are kept. |
 
 With `logLevel: "debug"`, debug lines appear at `info`, prefixed `[debug]`, including the server's
 error details cut to one line.

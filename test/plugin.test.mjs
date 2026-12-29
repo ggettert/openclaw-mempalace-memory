@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { after, before, beforeEach, describe, test } from "node:test";
+import { after, afterEach, before, beforeEach, describe, test } from "node:test";
 import entry from "../dist/index.js";
 import { CaptureQueue } from "../dist/capture-queue.js";
 import { DISTANCE_BUCKETS, Diagnostics, describeError, distanceBucket } from "../dist/diagnostics.js";
@@ -191,6 +191,72 @@ describe("start-up warm-up search (#67)", () => {
     assert.ok((await recall(other)).prependContext);
     assert.ok(!other.logs.some(([, m]) => m.includes("chroma") || m.includes("locked")), "no server text above debug");
     await Promise.all([api.services[0].stop(), other.services[0].stop()]);
+  });
+});
+
+describe("service restart after stop (#77)", () => {
+  const statusText = async (api) => (await api.commands.get("mempalace_status").handler({})).text;
+  // Every client the plugin opens: the instances that connect or call a tool.
+  let clients;
+  let restore;
+  beforeEach(() => {
+    clients = new Set();
+    const { connect, callTool } = McpHttpClient.prototype;
+    McpHttpClient.prototype.connect = function (...args) {
+      clients.add(this);
+      return connect.apply(this, args);
+    };
+    McpHttpClient.prototype.callTool = function (...args) {
+      clients.add(this);
+      return callTool.apply(this, args);
+    };
+    restore = () => Object.assign(McpHttpClient.prototype, { connect, callTool });
+  });
+  afterEach(() => restore());
+
+  test("stop → start doesn't throw, resumes on a new client, and the final stop leaves no client open", async () => {
+    const api = setup();
+    const service = api.services[0];
+    service.start();
+    assert.ok(await until(async () => (await statusText(api)).includes("warm-up search ok 1"), 3000));
+    const [first] = clients;
+    await service.stop();
+    assert.equal(first.closed, true, "stop closes the client");
+
+    assert.doesNotThrow(() => service.start());
+    assert.ok(await until(async () => (await statusText(api)).includes("warm-up search ok 2"), 3000), "warm-up runs again");
+    assert.equal(clients.size, 2, "one new client, not the closed one");
+    const second = [...clients].find((c) => c !== first);
+    assert.equal(second.closed, false);
+    // Resumed: recall and capture work again on this registration.
+    assert.match((await recall(api)).prependContext, /Deploy window is Tuesday/);
+    await capture(api, { ...humanCtx, runId: "after-restart" });
+    assert.ok(await until(() => palace.toolCalls("mempalace_add_drawer").length === 1));
+
+    await service.stop();
+    assert.equal(clients.size, 2);
+    assert.ok([...clients].every((c) => c.closed), "no client left open");
+    assert.ok(!api.logs.some(([level]) => level === "error"));
+    assert.ok(!api.logs.some(([, m]) => /plugin stopped/.test(m)));
+    assert.ok(api.logs.some(([level, m]) => level === "info" && m === "mempalace-memory: service restarted after stop; resuming"));
+  });
+
+  test("stop → start → stop with no traffic in between opens one client per start and closes each", async () => {
+    const api = setup();
+    const service = api.services[0];
+    await service.stop();
+    assert.equal(clients.size, 0, "stop before any start opens nothing");
+    for (let i = 0; i < 2; i++) {
+      assert.doesNotThrow(() => service.start());
+      await service.stop();
+    }
+    await palace.settle();
+    assert.equal(clients.size, 2);
+    assert.ok([...clients].every((c) => c.closed), "no client left open");
+    // A capture after the final stop is still refused.
+    await capture(api, { ...humanCtx, runId: "after-stop" });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(palace.toolCalls("mempalace_add_drawer").length, 0);
   });
 });
 
