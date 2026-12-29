@@ -25,7 +25,8 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`). Stable releases publish as `latest`.
   conversation's room) returns `room-out-of-scope` before anything is searched, and every result is
   checked against the full scope again. `since` / `before` take an ISO date or datetime and go to
   MemPalace's `mempalace_search` filters, which apply the window; a malformed or blank date gets a
-  message naming the argument (`invalid-argument`).
+  message naming the argument, and a window MemPalace refuses because `since` isn't earlier than
+  `before` gets `since must be earlier than before` (both `invalid-argument`).
   ([#40](https://github.com/ggettert/openclaw-mempalace-memory/issues/40))
 - **Readable names for derived shared rooms** (rule `label`). `{ match: "…", label: "christopher" }`
   captures to `<owner room>-christopher-<hash>-shared` instead of `<owner room>-<hash>-shared`. The
@@ -37,8 +38,9 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`). Stable releases publish as `latest`.
   auto-recall, `memory_recall` and Gateway `memory.search` recall captured conversations only from
   the last N days. The cut-off goes to MemPalace as `since` on searches of the plugin's capture
   rooms; notes and other wings are searched as before, and nothing is deleted (Gateway `memory.get`
-  still reads an older capture by id). `/mempalace_status` shows `conversation recall max age: N days`.
-  Unset (the default) changes nothing.
+  still reads an older capture by id). A `memory_recall` `before` earlier than the cut-off returns no
+  captured conversations and still searches notes and other wings. `/mempalace_status` shows
+  `conversation recall max age: N days`. Unset (the default) changes nothing.
   ([#56](https://github.com/ggettert/openclaw-mempalace-memory/issues/56))
 - `/mempalace_status` lists each conversation rule's archive room per agent
   (`conversations[0] → main: main-christopher-57316fb7-shared`), without the match pattern.

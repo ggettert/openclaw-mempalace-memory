@@ -54,6 +54,7 @@ import {
   deleteDrawer,
   getDrawer,
   hitInScope,
+  invertedWindow,
   isDateBound,
   narrowScope,
   recallSkipReason,
@@ -764,6 +765,8 @@ function registerPlugin(api: OpenClawPluginApi): void {
           memories: hits.map(({ id, wing: w, room, distance, shared }) => ({ id, wing: w, room, distance, shared })),
         });
       } catch (error) {
+        // The caller's own since/before (an aged call's refusal never gets here, see searchCandidates).
+        if (invertedWindow(error)) return invalidArgument("since must be earlier than before.");
         recordFailure(agentId, error);
         return unavailable(errorClass(error));
       }

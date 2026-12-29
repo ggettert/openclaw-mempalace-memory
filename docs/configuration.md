@@ -305,10 +305,14 @@ the hash and adds a name:
   plugin only checks the format and passes them to MemPalace, which filters on each drawer's filing
   time (`filed_at`): `since` inclusive, `before` exclusive, a time without an offset in the server's
   time zone, and drawers without a filing time left out. A window with nothing in it returns no
-  results. Needs a MemPalace server whose `mempalace_search` accepts `since` and `before`.
+  results; one MemPalace refuses because `since` isn't earlier than `before` returns
+  `since must be earlier than before`. Needs a MemPalace server whose `mempalace_search` accepts
+  `since` and `before`.
   With `conversationRecallMaxAgeDays`, captured conversations use the later of `since` and the cut-off
   when `since` has a `Z` or offset; a `since` without one (a date, or a time in the server's time zone)
-  isn't compared, so captured conversations use the cut-off and everything else uses `since`.
+  isn't compared, so captured conversations use the cut-off and everything else uses `since`. With a
+  `before` earlier than the cut-off, captured conversations return nothing; notes and other wings are
+  searched as usual.
 - Auto-recall never uses them.
 
 ## Settings outside `config`
