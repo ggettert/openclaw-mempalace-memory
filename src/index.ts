@@ -554,6 +554,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
           config: diag.config,
           roomCollision: collisionWarning(current),
           ruleRooms: ruleRoomLines(current),
+          maxAgeDays: current.conversationRecallMaxAgeDays,
         }),
       };
     },

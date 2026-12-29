@@ -95,6 +95,11 @@
       "help": "Default: all off; only turns a person sent are archived. Opt in per kind: cron (cron jobs), heartbeat (heartbeat runs) and subagents (subagent sessions). Only runs whose host-minted memory audience is owner-private are archived, as the run's reply with a label (never its prompt), in <owner room>-cron, -heartbeat or -subagents. The owner's recall sees these rooms.",
       "advanced": true
     },
+    "conversationRecallMaxAgeDays": {
+      "label": "Conversation recall max age (days)",
+      "help": "Default unset: captured conversations are recalled whatever their age. Set N to recall only captures filed in the last N days (auto-recall, memory_recall, memory.search). Older captures stay in the palace and memory.get still reads them; notes (memory_store) and other wings are recalled regardless of age.",
+      "advanced": true
+    },
     "recallOnHostTurns": {
       "label": "Auto-recall on host-started turns",
       "help": "Default off: auto-recall runs only on turns a person sent. Turns the host starts (exec completions, sessions_send messages from other agents, settle and announce wakes, other system input) are skipped as not-human, because their text isn't what anyone asked and pulls in loosely related memories. Turn on to auto-recall on them too. The memory_recall tool works on those turns either way.",
@@ -274,6 +279,12 @@
           }
         },
         "description": "Opt-in capture of automation runs per kind, all off by default. Owner-private memory audience only; each kind archives to <owner room>-<kind>."
+      },
+      "conversationRecallMaxAgeDays": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 36500,
+        "description": "Recall only conversation captures filed in the last N days. Unset: no limit. Notes and other wings are unaffected; nothing is deleted."
       },
       "logLevel": {
         "type": "string",

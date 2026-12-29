@@ -67,6 +67,7 @@ The server must offer MCP over streamable HTTP with the `mempalace_search`, `mem
 | `maxDistance` | `0.6` | number 0.05–2 | Cosine-distance cut-off. Lower is stricter. Sent to the server and checked again by the plugin. The right value depends on your palace; see [tune the recall cut-off](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-tune-the-recall-cut-off). |
 | `recallTimeoutMs` | `3000` | integer 200–30000 | Search timeout in ms, for auto-recall, `memory_recall` and Gateway `memory.search`. A timeout or connection error skips recall for that turn; three in a row start a [back-off](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md#recall-back-off) for that agent (5 s, doubling up to 60 s). |
 | `getTimeoutMs` | `3000` | integer 200–60000 | Timeout in ms for Gateway `memory.get` only (`mempalace_get_drawer`). A timeout fails that one get and doesn't start the back-off. On MemPalace 3.9 or 3.10, set `15000` (see [slow `get_drawer`](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md#slow-or-partial-results)). |
+| `conversationRecallMaxAgeDays` | unset (no limit) | integer 1–36500 | Recall captured conversations only from the last N days: auto-recall, `memory_recall` and Gateway `memory.search` send `since` (now minus N days) to MemPalace on searches of the plugin's capture rooms in `archiveWing`. Older captures stay in the palace, and Gateway `memory.get` still reads them by id. Notes (the agents' `memory_store` notes rooms and their topic rooms) and every other wing recall whatever their age. A `memory_recall` `since` with a `Z` or offset that is later than the cut-off applies instead. Needs a MemPalace server whose `mempalace_search` accepts `since`. See [keep old conversations out of recall](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-keep-old-conversations-out-of-recall). |
 | `recallWings` | unset (all wings) | Up to 50 wing names or `prefix*` | Only recall from these wings. With up to 8 exact names, the plugin runs one search per wing. Otherwise it runs one wider search (up to 100 candidates) and filters the results. |
 | `excludeWings` | `["source-*"]` | Up to 50 wing names or `prefix*` | Never recall from these wings. Wins over `recallWings`. Setting it replaces the default, so keep `"source-*"` if you want it. |
 
@@ -305,6 +306,9 @@ the hash and adds a name:
   time (`filed_at`): `since` inclusive, `before` exclusive, a time without an offset in the server's
   time zone, and drawers without a filing time left out. A window with nothing in it returns no
   results. Needs a MemPalace server whose `mempalace_search` accepts `since` and `before`.
+  With `conversationRecallMaxAgeDays`, captured conversations use the later of `since` and the cut-off
+  when `since` has a `Z` or offset; a `since` without one (a date, or a time in the server's time zone)
+  isn't compared, so captured conversations use the cut-off and everything else uses `since`.
 - Auto-recall never uses them.
 
 ## Settings outside `config`
