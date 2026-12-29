@@ -96,6 +96,15 @@ export type SearchScope = Pick<PalaceConfig, "recallWings" | "excludeWings" | "m
 const captureCutoff = ({ conversationRecallMaxAgeDays: days }: Pick<PalaceConfig, "conversationRecallMaxAgeDays">, notesRoom: (room: string) => boolean) =>
   days ? { captureSince: `${new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 19)}+00:00`, notesRoom } : {};
 
+/** MemPalace's rejection of a since/before window whose since isn't earlier (date_window.parse_window). */
+const INVERTED_WINDOW = /^since \('[^']*'\) must be earlier than before \('/;
+
+/**
+ * A search MemPalace refused because its `since` is not earlier than its `before`. Matched on the
+ * server text, not the reason code: the dates it echoes can look like another reason (`.429+00:00`).
+ */
+export const invertedWindow = (error: unknown) => error instanceof McpError && error.kind === "tool" && INVERTED_WINDOW.test(error.detail ?? "");
+
 /** A date bound with an explicit `Z` or `±HH:MM`; without one, MemPalace reads it in its own (unknown) time zone. */
 const hasOffset = (value: string) => /(?:Z|[+-]\d{2}:\d{2})$/.test(value);
 
@@ -368,8 +377,12 @@ export async function searchCandidates(
     return [...plain, ...probed.filter((hit) => hit.distance > scope.maxDistance)];
   };
   const payloads = await Promise.all(
-    calls.map(async ({ args, notesOnly }) => {
-      const hits = await run(args);
+    calls.map(async ({ args, notesOnly, aged }) => {
+      // A cutoff not earlier than memory_recall's `before`: MemPalace refuses the window, and no capture is in it.
+      const hits = await run(args).catch((error) => {
+        if (aged && invertedWindow(error)) return [];
+        throw error;
+      });
       return notesOnly ? hits.filter((hit) => !inArchiveWing(hit.wing) || notesRoom(hit.room)) : hits;
     }),
   );
@@ -433,8 +446,10 @@ function narrowCalls(scope: SearchScope, calls: Record<string, unknown>[]): Reco
  * archive-wing copy of it with the cutoff brings back the newer captures (not for a conversation,
  * whose own room already has its own call). Notes rooms match case-sensitively. Other wings and notes are
  * untouched, and MemPalace alone applies the date (no local re-check, like memory_recall's since).
+ * An aged call whose cutoff isn't earlier than memory_recall's `before` is refused by MemPalace
+ * (invertedWindow); searchCandidates reads that as no hits.
  */
-function ageCalls(scope: SearchScope, calls: Record<string, unknown>[]): { args: Record<string, unknown>; notesOnly?: boolean }[] {
+function ageCalls(scope: SearchScope, calls: Record<string, unknown>[]): { args: Record<string, unknown>; notesOnly?: boolean; aged?: boolean }[] {
   const since = scope.captureSince;
   if (!since) return calls.map((args) => ({ args }));
   const notesRoom = scope.notesRoom ?? (() => false);
@@ -442,10 +457,10 @@ function ageCalls(scope: SearchScope, calls: Record<string, unknown>[]): { args:
     const wing = args.wing as string | undefined;
     if (wing === undefined ? !wingAllowed(scope, scope.archiveWing) : canon(wing) !== canon(scope.archiveWing)) return [{ args }];
     const aged = { ...args, wing: wing ?? scope.archiveWing, since };
-    if (wing !== undefined && typeof args.room === "string") return [notesRoom(args.room) ? { args } : { args: aged }];
+    if (wing !== undefined && typeof args.room === "string") return [notesRoom(args.room) ? { args } : { args: aged, aged: true }];
     // A conversation's own room has its own (aged) call (archiveCalls); never search its archive wing-wide.
     if (scope.conversation) return [{ args, notesOnly: true }];
-    return [{ args, notesOnly: true }, { args: aged }];
+    return [{ args, notesOnly: true }, { args: aged, aged: true }];
   });
 }
 

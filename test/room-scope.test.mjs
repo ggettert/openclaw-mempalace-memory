@@ -397,11 +397,13 @@ describe("memory_recall since / before", () => {
   test("dates go to every search call as given; MemPalace applies the window", async () => {
     palace.state.searchResults = windowed();
     const api = setup({});
-    // An inverted or mixed local/offset window isn't judged locally either: the server decides.
-    for (const [since, before] of [["2026-02-01T00:00:00Z", "2026-04-01T00:00:00Z"], ["2026-04-01", "2026-03-31T23:00:00Z"], ["2026-05-01", "2026-05-01"]]) {
+    // An inverted or mixed local/offset window isn't judged locally either: the server decides, and
+    // its refusal of an inverted one comes back as invalid-argument with a fixed message.
+    for (const [since, before, inverted] of [["2026-02-01T00:00:00Z", "2026-04-01T00:00:00Z", false], ["2026-04-01", "2026-03-31T23:00:00Z", true], ["2026-05-01", "2026-05-01", true]]) {
       palace.state.requests.length = 0;
       const res = await toolRecall(api, OWNER, { since: ` ${since} `, before });
-      assert.equal(res.details.error, undefined, `${since} / ${before}`);
+      assert.equal(res.details.error, inverted ? "invalid-argument" : undefined, `${since} / ${before}`);
+      if (inverted) assert.equal(res.content[0].text, "Memory recall: since must be earlier than before.");
       assert.ok(searches().length > 0);
       for (const args of searches()) assert.deepEqual([args.since, args.before], [since, before]);
     }
