@@ -10,6 +10,33 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`). Stable releases publish as `latest`.
 
 ## [Unreleased]
 
+### Added
+
+- **Room-level recall scope for conversation rules** (`recallRooms`). A rule can limit its
+  `recallWings` to listed rooms: `"projects/alpha"`, or `"projects/alpha*"` for every room starting
+  with `alpha`. It only narrows: a wing must also be in the rule's `recallWings`, a wing without an
+  entry isn't recalled, `excludeWings` still wins, and the rule's own room in `archiveWing` is
+  unchanged (entries naming `archiveWing` are ignored). Auto-recall and `memory_recall` both apply it.
+  Exact rooms are searched one per call (up to 8); a `room*` prefix or more rooms use one wider
+  search per wing, filtered to the listed rooms. Rooms are case-sensitive, like MemPalace's room
+  filter. Entries that can't grant anything are logged, not rejected. ([#40](https://github.com/ggettert/openclaw-mempalace-memory/issues/40))
+- **`memory_recall` takes `room`, `since` and `before`.** They narrow the chat's scope and never
+  widen it: a room outside it (in a group, an owner, notes, automation, other agent's or other
+  conversation's room) returns `room-out-of-scope` before anything is searched, and every result is
+  checked against the full scope again. `since` / `before` take an ISO date or datetime and go to
+  MemPalace's `mempalace_search` filters, which apply the window; a malformed or blank date gets a
+  message naming the argument (`invalid-argument`).
+  ([#40](https://github.com/ggettert/openclaw-mempalace-memory/issues/40))
+- **Readable names for derived shared rooms** (rule `label`). `{ match: "…", label: "christopher" }`
+  captures to `<owner room>-christopher-<hash>-shared` instead of `<owner room>-<hash>-shared`. The
+  hash and suffix survive the 60-character cut. Rules without `label` keep exactly the room they
+  had; the plugin doesn't derive a label from `match` on its own, since that would move existing
+  rooms. Adding a label to a rule that already captured starts a new room.
+  ([#76](https://github.com/ggettert/openclaw-mempalace-memory/issues/76))
+- `/mempalace_status` lists each conversation rule's archive room per agent
+  (`conversations[0] → main: main-christopher-57316fb7-shared`), without the match pattern.
+  ([#76](https://github.com/ggettert/openclaw-mempalace-memory/issues/76))
+
 ## [2.0.2] - 2026-12-29
 
 Fixes a false `plugin service failed` error after a Gateway reload, and confirms the plugin is

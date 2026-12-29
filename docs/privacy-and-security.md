@@ -92,9 +92,15 @@ people, and each may read and quote what the others were told.
 ### What a shared conversation recalls
 
 A conversation whose rule grants `recall` reads only its rule's own room in `archiveWing` (the
-rule's `archiveRoom`, else `<owner room>-<hash of match>-shared`) and the wings in its rule's
+rule's `archiveRoom`, else `<owner room>-<hash of match>-shared`, or
+`<owner room>-<label>-<hash of match>-shared` with a `label`) and the wings in its rule's
 `recallWings` (unset means none; the global `recallWings` never apply, `excludeWings` still does),
-whatever `shareArchiveAcrossAgents` says. An `archiveRoom` naming an owner room or `<owner room>-shared`
+whatever `shareArchiveAcrossAgents` says. A rule's
+[`recallRooms`](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/configuration.md#room-level-scope-recallrooms)
+narrows those wings to listed rooms; it never adds a wing, and entries naming `archiveWing` are
+ignored. `memory_recall`'s `room`, `since` and `before` arguments only narrow this scope further: a
+room outside it is refused before anything is searched, and every result is checked against the full
+scope whatever the server's filters return. An `archiveRoom` naming an owner room or `<owner room>-shared`
 gets the derived room; one naming another private room (notes, automation, another agent's) is
 never read or written (`room-collision`). The room is the boundary:
 

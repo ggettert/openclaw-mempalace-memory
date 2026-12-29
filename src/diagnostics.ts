@@ -215,6 +215,8 @@ export function formatStatus(params: {
   config?: ConfigHealth;
   /** Overlapping agent rooms (roomCollisionWarning), one summary line. */
   roomCollision?: string;
+  /** One line per conversation rule naming the archive room it captures to and recalls (per agent). */
+  ruleRooms?: string[];
 }): string {
   const { palace } = params;
   const lines = [
@@ -224,6 +226,7 @@ export function formatStatus(params: {
       ? [`config: INVALID, memory is off until fixed: ${params.configError} (${params.config?.invalidChecks ?? 0} checks failed)`]
       : []),
     ...(params.roomCollision ? [`room collision: ${params.roomCollision}`] : []),
+    ...(params.ruleRooms?.length ? ["conversation rule rooms:", ...params.ruleRooms.map((line) => `  ${line}`)] : []),
     `palace: last connect ${palace.lastConnect ? `${palace.lastConnect.ok ? "ok" : "failed"} at ${palace.lastConnect.at}` : "not yet"}; ` +
       `last ok ${palace.lastOkAt ?? "never"}; last error ${palace.lastError ? `${palace.lastError.class}${palace.lastError.reason ? ` (${palace.lastError.reason})` : ""} at ${palace.lastError.at}` : "none"}` +
       `${palace.lastError?.hint ? ` (${palace.lastError.hint})` : ""}` +

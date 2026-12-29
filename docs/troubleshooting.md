@@ -16,6 +16,9 @@ palace; it reports what the plugin has seen since it loaded.
 
 ```text
 mempalace-memory 2.0.2 (auto-recall on, auto-capture on)
+conversation rule rooms:
+  conversations[0] → main: team-chat
+  conversations[1] → main: main-christopher-57316fb7-shared
 palace: last connect ok at 2026-11-23T18:00:01.112Z; last ok 2026-11-23T18:20:44.090Z; last error timeout at 2026-11-23T18:05:12.400Z; warm-up search ok 1
 agent main: memory enabled
   recall: 41 injected, 9 no hits, last 2026-11-23T18:20:43.871Z; skipped: back-off 2, conversation-not-allowed 5, short-query 14, timeout 3
@@ -29,6 +32,13 @@ Counters reset when the plugin reloads.
 counted per turn; the header shows it. With `captureAutomation`, the header ends with the kinds
 that are on, for example `(auto-recall on, auto-capture on, automation capture: cron, subagents)`. If the live config is invalid, a
 `config: INVALID, memory is off until fixed: …` line follows, with the reason.
+
+**`conversation rule rooms:`** Shown when there are `conversations` rules: one line per rule (by its
+index in `conversations`) with the archive room it captures to and recalls, for each agent it
+applies to (agents the Gateway lists, `agentRooms` keys, and an agent the `match` names; at most 5,
+the rest counted). `(room-collision, not archived)` marks a room the rule can't use, and
+`no archive room (capture off)` a rule that doesn't capture (it recalls only its `recallWings`).
+The `match` pattern itself isn't shown.
 
 **`palace:`** The last connect, the last successful call and the last error, then the outcomes of
 the start-up warm-up search once it has run (for example `warm-up search ok 1`, or `timeout 1`).
@@ -238,6 +248,8 @@ keys.
 | `recall recovered for agent <id> after <n> failures in a row; back-off cleared` | info | A search succeeded after the breaker had tripped; recall is back to normal. |
 | `recall failed for agent <id>: …` | warn | The palace rejected only this request (a tool error, such as a rejected wing name). The line ends with the error's reason code, for example `mempalace_search: tool error (storage)` (see [Tool error reasons](#tool-error-reasons)). It doesn't count toward the back-off. |
 | `<key> is longer than 60 characters as a room name and is cut to "<room>"` | warn | A configured room name (`archiveRoom`, an `agentRooms` value or a rule `archiveRoom`) is over the room limit and is cut. Logged once per name. |
+| `conversations[<i>].recallRooms[<j>] names a wing the rule's recallWings don't grant, so it recalls nothing; …` | warn | `recallRooms` only narrows `recallWings`. Add the wing to the rule's `recallWings`, or remove the entry. Logged once per entry. |
+| `conversations[<i>].recallRooms[<j>] names the archive wing and is ignored; …` | warn | A conversation reads only its own room in `archiveWing`; `recallRooms` can't add others. Remove the entry. |
 | `<n> pairs of agents have overlapping archive rooms: "<a>" and "<b>" (…)` | warn | Two agents claim a room differently (for example agent `main-notes-x` and `main`'s note topics, or two long ids cut to one name). There each agent recalls and forgets only drawers whose header names it. Give one agent of each pair an `agentRooms` entry. Names at most 3 pairs; also shown as `room collision:` in `/mempalace_status`. |
 | `could not read the Gateway's agent list (…)` | warn | Room overlaps can't be checked, so headerless archive drawers are skipped until the agent list reads again. |
 | `capture <job> dropped: …` | warn | A write gave up after 3 attempts, or while the plugin was stopping. |
@@ -341,8 +353,12 @@ you mean to.
 
 **`memory_recall` says "Memory recall is unavailable right now."** The tool result names why:
 `not-allowed` (access changed since the tool was offered), `wing-out-of-scope` (the `wing`
-argument is invalid or outside `recallWings` / `excludeWings`), `back-off` (recall failed several
-times in a row and is paused, see [Recall back-off](#recall-back-off)), or an error class.
+argument is invalid or outside `recallWings` / `excludeWings`, or a conversation's `recallRooms`
+names no room in it), `room-out-of-scope` (the `room` argument can't hold anything this chat may
+recall, for example an owner or another conversation's room in a group), `back-off` (recall failed
+several times in a row and is paused, see [Recall back-off](#recall-back-off)), or an error class.
+A malformed `room`, `since` or `before` gets its own message naming the argument
+(`invalid-argument`), never the value.
 
 **Nothing in a group chat.** Expected. Shared conversations need a `conversations` rule. Look for
 `conversation-not-allowed` in the status.
