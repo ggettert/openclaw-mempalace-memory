@@ -26,7 +26,7 @@ Package: `@ggettert/openclaw-mempalace-memory` · Plugin id: `mempalace-memory`
   against all three on every pull request and weekly (beta failures don't block merges).
 - **MemPalace** 3.11 or newer; tested with 3.12. 3.9 works but is
   [slow](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md#slow-or-partial-results).
-- **Node.js:** whatever your OpenClaw runs on.
+- **Node.js:** 24.16+ (below 25) or 26.1+, the same range as OpenClaw (`engines` in `package.json`).
 - **Channels:** used daily on Discord and Slack. Rules work the same way on every channel.
 
 ## Quick start
