@@ -220,7 +220,9 @@ describe("set: captures age out of recall", () => {
   test("memory_recall before earlier than the cutoff: the refused capture searches return nothing, the rest still recall", async () => {
     // Live bug: MemPalace refuses since=cutoff with an earlier before, and that one refusal failed the whole recall.
     const api = setup({ conversationRecallMaxAgeDays: 7, conversations: [rule] });
-    for (const params of [{ before: ago(30) }, { since: ago(90), before: ago(30) }, { before: ago(30).slice(0, 10) }]) {
+    // A `.429` fraction in the echoed date reads as a rate limit to toolReason; the match is on the text.
+    const fraction = `${ago(30).slice(0, 19)}.429+00:00`;
+    for (const params of [{ before: ago(30) }, { since: ago(90), before: ago(30) }, { before: ago(30).slice(0, 10) }, { before: fraction }]) {
       palace.state.requests.length = 0;
       assert.deepEqual(await toolRecall(api, OWNER, params), ["drawer_note_old", "drawer_project_old", "drawer_topic_old"], JSON.stringify(params));
       assert.ok(searches().some((args) => args.since && args.wing === ARCHIVE && Date.parse(args.since) > Date.parse(args.before)), JSON.stringify(searches()));
@@ -237,9 +239,11 @@ describe("set: captures age out of recall", () => {
   test("the caller's own inverted since/before is still a clear invalid-argument", async () => {
     const api = setup({ conversationRecallMaxAgeDays: 7 });
     const tool = api.tools.get("memory_recall")({ agentId: "main", sessionKey: OWNER.sessionKey, memoryAudience: OWNER.memoryAudience });
-    const res = await tool.execute("t", { query: "deploy", since: ago(10), before: ago(30) });
-    assert.equal(res.details.error, "invalid-argument");
-    assert.equal(res.content[0].text, "Memory recall: since must be earlier than before.");
+    for (const since of [ago(10), `${ago(10).slice(0, 19)}.429+00:00`]) {
+      const res = await tool.execute("t", { query: "deploy", since, before: ago(30) });
+      assert.equal(res.details.error, "invalid-argument", since);
+      assert.equal(res.content[0].text, "Memory recall: since must be earlier than before.");
+    }
   });
 
   test("any other refusal of a capture search still fails the recall", async () => {

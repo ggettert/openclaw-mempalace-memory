@@ -99,9 +99,11 @@ const captureCutoff = ({ conversationRecallMaxAgeDays: days }: Pick<PalaceConfig
 /** MemPalace's rejection of a since/before window whose since isn't earlier (date_window.parse_window). */
 const INVERTED_WINDOW = /^since \('[^']*'\) must be earlier than before \('/;
 
-/** A search MemPalace refused because its `since` is not earlier than its `before`. */
-export const invertedWindow = (error: unknown) =>
-  error instanceof McpError && error.kind === "tool" && error.reason === "invalid-argument" && INVERTED_WINDOW.test(error.detail ?? "");
+/**
+ * A search MemPalace refused because its `since` is not earlier than its `before`. Matched on the
+ * server text, not the reason code: the dates it echoes can look like another reason (`.429+00:00`).
+ */
+export const invertedWindow = (error: unknown) => error instanceof McpError && error.kind === "tool" && INVERTED_WINDOW.test(error.detail ?? "");
 
 /** A date bound with an explicit `Z` or `±HH:MM`; without one, MemPalace reads it in its own (unknown) time zone. */
 const hasOffset = (value: string) => /(?:Z|[+-]\d{2}:\d{2})$/.test(value);
