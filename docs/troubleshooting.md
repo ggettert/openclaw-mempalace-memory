@@ -16,6 +16,7 @@ palace; it reports what the plugin has seen since it loaded.
 
 ```text
 mempalace-memory 2.0.2 (auto-recall on, auto-capture on)
+conversation recall max age: 30 days
 conversation rule rooms:
   conversations[0] → main: team-chat
   conversations[1] → main: main-christopher-57316fb7-shared
@@ -32,6 +33,10 @@ Counters reset when the plugin reloads.
 counted per turn; the header shows it. With `captureAutomation`, the header ends with the kinds
 that are on, for example `(auto-recall on, auto-capture on, automation capture: cron, subagents)`. If the live config is invalid, a
 `config: INVALID, memory is off until fixed: …` line follows, with the reason.
+
+**`conversation recall max age:`** Shown when `conversationRecallMaxAgeDays` is set: captures older
+than this don't reach recall. The plugin doesn't count drawers the cut-off kept out; MemPalace
+applies it.
 
 **`conversation rule rooms:`** Shown when there are `conversations` rules: one line per rule (by its
 index in `conversations`) with the archive room it captures to and recalls, for each agent it

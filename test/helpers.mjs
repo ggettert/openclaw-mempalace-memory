@@ -94,6 +94,8 @@ export async function startMockPalace(opts = {}) {
         const results = pool
           .filter((r) => state.ignoreSearchFilters || !args.wing || r.wing === args.wing)
           .filter((r) => state.ignoreSearchFilters || !args.room || r.room === args.room)
+          // Like MemPalace: drawers without a filed_at are excluded while since is set.
+          .filter((r) => state.ignoreSearchFilters || !args.since || (r.filed_at !== undefined && Date.parse(r.filed_at) >= Date.parse(args.since)))
           .filter((r) => !args.max_distance || r.distance <= args.max_distance)
           .slice(0, args.limit ?? 5);
         return tool({ query: args.query, results });

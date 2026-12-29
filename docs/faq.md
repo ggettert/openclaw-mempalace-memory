@@ -13,6 +13,7 @@ option is listed in the [configuration reference](https://github.com/ggettert/op
 - [give an agent a readable room name?](#how-do-i-give-an-agent-a-readable-room-name)
 - [turn on memory for a group, channel or thread?](#how-do-i-turn-on-memory-for-a-group-channel-or-thread)
 - [keep code or work wings out of recall?](#how-do-i-keep-code-or-work-wings-out-of-recall)
+- [keep old conversations out of recall?](#how-do-i-keep-old-conversations-out-of-recall)
 - [tune the recall cut-off?](#how-do-i-tune-the-recall-cut-off)
 - [turn off memory for one agent?](#how-do-i-turn-off-memory-for-one-agent)
 - [archive delegated turns?](#how-do-i-archive-delegated-turns)
@@ -218,6 +219,27 @@ those wings on purpose through the official MemPalace tools.
 
 To go the other way and recall only from some wings, use `recallWings`. `excludeWings` always wins.
 Names match without case, and `-`, `_`, space and `.` count as the same character.
+
+## How do I keep old conversations out of recall?
+
+Set `conversationRecallMaxAgeDays`. Captured conversations are a raw, low-trust log, and as they pile
+up, old verbatim turns compete in recall with the curated drawers you distill from them (decisions,
+preferences, project notes in their own wings, `memory_store` notes).
+
+```json5
+config: {
+  conversationRecallMaxAgeDays: 30,
+}
+```
+
+Captures older than 30 days stop showing up in auto-recall, `memory_recall` and Gateway
+`memory.search`. Nothing is deleted: they stay in the palace as provenance (a KG fact's
+`source_drawer_id` still resolves, and Gateway `memory.get` still reads them by id), and the official
+MemPalace tools still search them. Notes and every other wing recall whatever their age, so the
+pattern is: keep the raw log, and copy what should last into a curated wing or a note.
+
+MemPalace applies the cut-off (it's sent as `since` on searches of the capture rooms); the plugin
+doesn't check dates itself, so the server must support `since` on `mempalace_search`.
 
 ## How do I tune the recall cut-off?
 

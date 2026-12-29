@@ -33,6 +33,13 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`). Stable releases publish as `latest`.
   had; the plugin doesn't derive a label from `match` on its own, since that would move existing
   rooms. Adding a label to a rule that already captured starts a new room.
   ([#76](https://github.com/ggettert/openclaw-mempalace-memory/issues/76))
+- **Age conversation captures out of recall** (`conversationRecallMaxAgeDays`). With N set,
+  auto-recall, `memory_recall` and Gateway `memory.search` recall captured conversations only from
+  the last N days. The cut-off goes to MemPalace as `since` on searches of the plugin's capture
+  rooms; notes and other wings are searched as before, and nothing is deleted (Gateway `memory.get`
+  still reads an older capture by id). `/mempalace_status` shows `conversation recall max age: N days`.
+  Unset (the default) changes nothing.
+  ([#56](https://github.com/ggettert/openclaw-mempalace-memory/issues/56))
 - `/mempalace_status` lists each conversation rule's archive room per agent
   (`conversations[0] → main: main-christopher-57316fb7-shared`), without the match pattern.
   ([#76](https://github.com/ggettert/openclaw-mempalace-memory/issues/76))

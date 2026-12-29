@@ -73,6 +73,8 @@ export type PalaceConfig = {
    * each kind archives to `<owner room>-<kind>` (automationRoom).
    */
   captureAutomation: Record<AutomationKind, boolean>;
+  /** Recall searches the plugin's capture rooms only for drawers filed in the last N days (unset: no limit). Notes and other wings are unaffected. */
+  conversationRecallMaxAgeDays?: number;
   logLevel: LogLevel;
 };
 
@@ -100,7 +102,8 @@ const automationOff = (): Record<AutomationKind, boolean> => ({ cron: false, hea
 const KEYS = new Set([
   "url", "apiKey", "authScheme", "autoRecall", "autoCapture", "recallLimit", "recallTimeoutMs", "getTimeoutMs", "maxDistance",
   "recallWings", "excludeWings", "archiveWing", "archiveRoom", "agentRooms", "conversations", "shareArchiveAcrossAgents",
-  "recallSharedInPrivate", "recallOnHostTurns", "trustSettleAudience", "captureAutomation", "logLevel",
+  "recallSharedInPrivate", "recallOnHostTurns", "trustSettleAudience", "captureAutomation", "conversationRecallMaxAgeDays",
+  "logLevel",
 ]);
 // Mirrored as `pattern` in openclaw.plugin.json; test/schema.test.mjs keeps them in sync.
 export const NAME = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$/;
@@ -888,6 +891,9 @@ export function parseConfig(input: unknown): PalaceConfig {
     recallOnHostTurns: bool(input, "recallOnHostTurns", DEFAULTS.recallOnHostTurns),
     trustSettleAudience: bool(input, "trustSettleAudience", DEFAULTS.trustSettleAudience),
     captureAutomation: captureAutomation(input),
+    ...(input.conversationRecallMaxAgeDays !== undefined
+      ? { conversationRecallMaxAgeDays: num(input, "conversationRecallMaxAgeDays", 0, 1, 36_500) }
+      : {}),
     logLevel: logLevel as LogLevel,
   };
 }
