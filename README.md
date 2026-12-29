@@ -20,18 +20,31 @@ It connects to MemPalace over HTTP (MCP at a `…/mcp` URL).
 
 Package: `@ggettert/openclaw-mempalace-memory` · Plugin id: `mempalace-memory`
 
+## Why this plugin
+
+[MemPalace](https://github.com/MemPalace/mempalace) is a local-first memory server. It stores conversations word for word and finds them with semantic search, organized into wings (people and projects), rooms (topics) and drawers.
+
+Most memory plugins treat every chat the same, and that stops working once your agent is in group chats. This plugin decides who gets which memories:
+
+- It recalls and saves only in chats you allow. By default that's just your own private chats.
+- Each group or channel you opt in gets its own scope, down to specific rooms.
+- What a group says is saved in its own room and doesn't flow back into your private chats. Groups can never save notes.
+- `/mempalace_status` and `/mempalace_why` show what was recalled and why.
+
 ## Tested with
 
 - **OpenClaw** 2026.11.12 (the minimum), plus `latest` and `beta`: CI runs the typecheck and tests
   against all three on every pull request and weekly (beta failures don't block merges).
 - **MemPalace** 3.11 or newer; tested with 3.12. 3.9 works but is
   [slow](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md#slow-or-partial-results).
-- **Node.js:** whatever your OpenClaw runs on.
+- **Node.js:** 24.16+ (below 25) or 26.1+, the same range as OpenClaw (`engines` in `package.json`).
 - **Channels:** used daily on Discord and Slack. Rules work the same way on every channel.
 
 ## Quick start
 
 ### 1. Run a MemPalace server
+
+Install MemPalace 3.11 or newer first. The MemPalace project recommends [`uv`](https://docs.astral.sh/uv/): `uv tool install mempalace` (or `pipx install mempalace`). See [MemPalace's install guide](https://github.com/MemPalace/mempalace#install) for Docker and other options.
 
 Pick one.
 
@@ -137,7 +150,7 @@ Send your agent a message in a private chat, then send `/mempalace_status` there
 `last connect ok` and counters for the agent:
 
 ```text
-mempalace-memory 2.1.0 (auto-recall on, auto-capture on)
+mempalace-memory 2.1.1 (auto-recall on, auto-capture on)
 palace: last connect ok at 2026-11-23T18:00:01.112Z; last ok 2026-11-23T18:20:44.090Z; last error none; warm-up search ok 1
 agent main: memory enabled
   recall: 1 injected, 0 no hits, last 2026-11-23T18:20:43.871Z; skipped: none

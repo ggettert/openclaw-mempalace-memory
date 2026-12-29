@@ -15,7 +15,7 @@ A read-only chat command for owners. Gateway clients need `operator.read`. It do
 palace; it reports what the plugin has seen since it loaded.
 
 ```text
-mempalace-memory 2.1.0 (auto-recall on, auto-capture on)
+mempalace-memory 2.1.1 (auto-recall on, auto-capture on)
 conversation recall max age: 30 days
 conversation rule rooms:
   conversations[0] → main: team-chat
