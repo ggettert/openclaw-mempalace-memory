@@ -27,12 +27,7 @@ const MAX_WING_FANOUT = 8;
 const OVERFETCH = 40;
 /** Own archive rooms searched with a server-side room filter (the rest rely on the over-fetch). */
 const MAX_ROOM_FANOUT = 2;
-/**
- * recallRooms searches: MemPalace filters one wing and one room per call, so exact rooms get one
- * call each while they total at most this many; past that (or for a `room*` prefix) each wing gets
- * one over-fetched call, and past MAX_WING_FANOUT wings one over-fetched search. Hits are always
- * post-filtered to the listed rooms.
- */
+/** Exact recallRooms entries searched one call each; past this many, each wing gets one call (see roomCalls). */
 const MAX_ROOM_SEARCHES = 8;
 const MAX_RESULTS = 200;
 const MAX_HIT_CHARS = 20_000;
@@ -361,25 +356,23 @@ export async function searchCandidates(
 }
 
 /**
- * Search calls for recallRooms entries (wings already checked): one per exact room while they total
- * at most MAX_ROOM_SEARCHES, else one over-fetched call per wing (always for a wing with a `room*`
- * prefix), and past MAX_WING_FANOUT wings a single over-fetched search. hitInScope then keeps only
- * the listed rooms, so the coarser calls cost recall depth, never scope (rooms are case-sensitive on
- * every path, like the server's filter).
+ * Search calls for recallRooms entries (wings already checked). Two paths:
+ *   - exact rooms, while there are at most MAX_ROOM_SEARCHES: one call per room. The room filter runs
+ *     on the server, so a big wing can't crowd a listed room out of the results;
+ *   - `room*` prefixes (MemPalace has no prefix filter), and exact rooms past the cap: one over-fetched
+ *     call per wing.
+ * hitInScope keeps only the listed rooms on every path (case-sensitive, like the server's filter), so
+ * a per-wing call costs recall depth, never scope.
  */
 function roomCalls(entries: readonly RoomPattern[], limit: number, wide: number): Record<string, unknown>[] {
-  const byWing = new Map<string, { wing: string; rooms: RoomPattern[] }>();
-  for (const entry of entries) {
-    const group = byWing.get(canon(entry.wing)) ?? { wing: entry.wing, rooms: [] };
-    group.rooms.push(entry);
-    byWing.set(canon(entry.wing), group);
-  }
-  const groups = [...byWing.values()];
-  if (groups.length === 0) return [];
-  if (groups.length > MAX_WING_FANOUT) return [{ limit: wide }];
-  const perRoom = groups.every((g) => g.rooms.every((p) => !p.prefix)) && entries.length <= MAX_ROOM_SEARCHES;
-  if (perRoom) return dedupe(entries.map((p) => ({ wing: p.wing, room: p.room, limit })));
-  return groups.map((g) => (g.rooms.every((p) => !p.prefix) && g.rooms.length === 1 ? { wing: g.wing, room: g.rooms[0]!.room, limit } : { wing: g.wing, limit: wide }));
+  const exact = entries.filter((p) => !p.prefix);
+  const perRoom = exact.length <= MAX_ROOM_SEARCHES;
+  const wings = new Map(entries.filter((p) => p.prefix || !perRoom).map((p) => [canon(p.wing), p.wing]));
+  return dedupe([
+    ...[...wings.values()].map((wing) => ({ wing, limit: wide })),
+    // A wing already searched whole doesn't need its exact rooms searched again.
+    ...(perRoom ? exact.filter((p) => !wings.has(canon(p.wing))).map((p) => ({ wing: p.wing, room: p.room, limit })) : []),
+  ]);
 }
 
 /** Calls with identical arguments, once. */

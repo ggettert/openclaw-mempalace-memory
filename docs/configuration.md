@@ -250,10 +250,10 @@ conversations: [
 - **Both auto-recall and `memory_recall` apply it.** Owner-private chats ignore it, like every
   conversation rule.
 - **Searches.** MemPalace filters one wing and one room per search. Exact rooms get a search each,
-  up to 8 in total. Past that, or for a `room*` prefix, the plugin runs one wider search per wing
-  (up to 100 candidates) and keeps only the listed rooms. With more than 8 wings it runs one wider
-  search across the palace. The scope is the same either way; a wider search can find fewer matches
-  in a large wing.
+  up to 8 in total, so MemPalace applies the room filter and a big wing can't crowd the room out.
+  Past that, or for a `room*` prefix, the plugin runs one wider search per wing (up to 100
+  candidates) and keeps only the listed rooms. The scope is the same either way; a wider search can
+  find fewer matches in a large wing.
 
 ### Readable room names (`label`)
 

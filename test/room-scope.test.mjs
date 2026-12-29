@@ -241,6 +241,27 @@ describe("recallRooms narrows a conversation's recall", () => {
     assert.equal(projectCalls[0].room, undefined);
   });
 
+  test("many wings: one call per wing in scope, never a palace-wide search", async () => {
+    // Nine: past the cap of 8, and with drawer_a still within memory_recall's limit of 10.
+    const wings = Array.from({ length: 9 }, (_, i) => `w${i}`);
+    const all = [...seed(), ...wings.map((w) => hit(`drawer_${w}`, w, 0.2, `${w} deploy entry`, "alpha-x")), hit("drawer_w0_beta", "w0", 0.2, "w0 beta deploy", "beta")];
+    palace.state.searchResults = all;
+    // Prefixes: per wing. Nine exact rooms (past the cap): per wing as well.
+    for (const recallRooms of [wings.map((w) => `${w}/alpha*`), wings.map((w) => `${w}/alpha-x`)]) {
+      palace.state.requests.length = 0;
+      const api = setup({ conversations: [ruleA({ recallWings: [ARCHIVE, ...wings], recallRooms })] });
+      assert.deepEqual(ids(await toolRecall(api, ctxFor(A_THREAD))), ["drawer_a", ...wings.map((w) => `drawer_${w}`)].sort(), recallRooms[0]);
+      const other = searches().filter((args) => args.wing !== ARCHIVE);
+      assert.deepEqual(other.map((args) => args.wing).sort(), [...wings].sort(), recallRooms[0]);
+      assert.ok(other.every((args) => args.room === undefined), recallRooms[0]);
+    }
+    // Exact rooms within the cap: one server-filtered call per room, and a prefix wing searched whole.
+    palace.state.requests.length = 0;
+    const api = setup({ conversations: [ruleA({ recallWings: [ARCHIVE, ...wings], recallRooms: ["w0/alpha-x", "w1/alpha-x", "w1/alpha*", "w0/alpha-x"] })] });
+    assert.deepEqual(ids(await toolRecall(api, ctxFor(A_THREAD))), ["drawer_a", "drawer_w0", "drawer_w1"]);
+    assert.deepEqual(searches().filter((args) => args.wing !== ARCHIVE).map((args) => [args.wing, args.room ?? null]).sort(), [["w0", "alpha-x"], ["w1", null]]);
+  });
+
   test("owner-private recall ignores conversation rules' recallRooms", async () => {
     const all = seed();
     palace.state.searchResults = all;
