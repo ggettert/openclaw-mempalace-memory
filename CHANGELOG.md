@@ -10,6 +10,29 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`). Stable releases publish as `latest`.
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-29
+
+Fixes a false `plugin service failed` error after a Gateway reload, and confirms the plugin is
+ready for the plugin SDK removals in OpenClaw's first January 2027 stable release.
+
+### Fixed
+
+- After OpenClaw reloads plugins, the Gateway can stop the plugin's service and start it again on
+  the same registration. `start()` threw `plugin stopped`, which the Gateway logged at ERROR as
+  `plugin service failed`, and memory on that registration stayed off until the next full plugin
+  load. `start()` now resumes after a stop: it opens a new palace client, runs the warm-up again
+  and takes capture writes on a new queue. Stopping still drains, closes and clears exactly as
+  before. (#77)
+
+### Changed
+
+- Checked against every plugin SDK deprecation OpenClaw lists for removal in its first January 2027
+  stable release (OpenClaw 2026.12.22 and 2026.12.24-beta.1 to beta.3). The plugin uses none of
+  them: it already reads sessions with the async `getSessionEntryAsync`, and `listAgentIds` /
+  `resolveAgentConfig` read the canonical `agents.entries` roster. No runtime change. The
+  minimum is still OpenClaw 2026.11.12. The test suite's Gateway configs now use
+  `agents.entries` instead of the `agents.list` form that goes away after 2027-01-02. (#81)
+
 ## [2.0.1] - 2026-12-28
 
 ### Changed
@@ -691,7 +714,8 @@ Not published. Its changes first ship in 2.0.0-alpha.2.
 - Public release setup: MIT license, `package-lock.json`, CI with version-sync and
   package-contents checks, and release, npm (trusted publishing) and ClawHub workflows.
 
-[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.1...HEAD
+[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.2...HEAD
+[2.0.2]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.2
 [2.0.1]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.1
 [2.0.0]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0
 [2.0.0-rc.3]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-rc.3

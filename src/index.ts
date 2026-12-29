@@ -464,14 +464,17 @@ function registerPlugin(api: OpenClawPluginApi): void {
     return enabled ? agentId : undefined;
   };
 
-  const queue = new CaptureQueue({
-    onError: (job, error, final) => {
-      diag.palaceError(error);
-      if (final && job.agentId) diag.agent(job.agentId).capture.failed++;
-      log(final ? "warn" : "debug", `capture ${job.label} ${final ? "dropped" : "will retry"}: ${describeError(error)}`);
-      logDetail(`capture ${job.label} detail`, error);
-    },
-  });
+  const newQueue = () =>
+    new CaptureQueue({
+      onError: (job, error, final) => {
+        diag.palaceError(error);
+        if (final && job.agentId) diag.agent(job.agentId).capture.failed++;
+        log(final ? "warn" : "debug", `capture ${job.label} ${final ? "dropped" : "will retry"}: ${describeError(error)}`);
+        logDetail(`capture ${job.label} detail`, error);
+      },
+    });
+  // Replaced when the service restarts after stop(), which drains the old queue for good.
+  let queue = newQueue();
 
   api.registerMemoryCapability({
     providerRuntime: createProviderRuntime({
@@ -1333,6 +1336,15 @@ function registerPlugin(api: OpenClawPluginApi): void {
   api.registerService({
     id: ID,
     start: () => {
+      // OpenClaw reloads a service by calling stop() and then start() again on the same registration,
+      // once stop() has finished and the registration is still live. Resume: getClient() opens a new
+      // client, and a new capture queue takes writes. stop() already closed the old client, and its
+      // drained queue stays closed.
+      if (stopped) {
+        stopped = false;
+        queue = newQueue();
+        log("info", "service restarted after stop; resuming");
+      }
       try {
         const ids = listAgentIds(runtimeConfig() ?? ({} as OpenClawConfig));
         cfg.conversations.forEach((rule, i) => {
