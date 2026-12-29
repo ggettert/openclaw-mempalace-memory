@@ -577,7 +577,12 @@ function roomClaims(cfg: Pick<PalaceConfig, "conversations" | "agentRooms" | "ar
   return claims;
 }
 
-const covers = (claim: Claim, room: string) => (claim.kind === "topic" ? room.startsWith(claim.room) : room === claim.room);
+const covers = (claim: Pick<Claim, "room" | "kind">, room: string) => (claim.kind === "topic" ? room.startsWith(claim.room) : room === claim.room);
+/** Some of these claims cover the room as a notes room or notes topic, and none as a capture room (owner, automation, shared). */
+const holdsNotes = (claims: readonly Pick<Claim, "room" | "kind">[], room: string) => {
+  const kinds = claims.filter((c) => covers(c, room)).map((c) => c.kind);
+  return kinds.length > 0 && kinds.every((kind) => kind === "notes" || kind === "topic");
+};
 const MAX_CACHED_CLAIMS = 512;
 
 /** Who claims an archive room, from one agent's point of view (see roomIndex). */
@@ -589,6 +594,8 @@ export type RoomOwners = {
   readonly known: boolean;
   /** One of this agent's exact rooms (owner, automation, notes or shared), not a notes topic. */
   exact(room: string): boolean;
+  /** One of this agent's notes rooms or notes topics, and none of its capture rooms. */
+  notes(room: string): boolean;
   /** Another known agent claims the room under a different label (a collision). */
   ambiguous(room: string): boolean;
   /** Another known agent claims the room, even under the same label (a deliberate share). */
@@ -601,6 +608,8 @@ export type RoomOwners = {
 export type RoomIndex = {
   readonly known: boolean;
   owners(agentId: string): RoomOwners;
+  /** A notes room or notes topic of `agentId` or another known agent, and none of their capture rooms. */
+  notes(room: string, agentId: string): boolean;
   /** Agent pairs whose rooms overlap under different labels (empty when nothing collides). */
   collisions(): { pairs: number; samples: string[] };
 };
@@ -667,6 +676,7 @@ export function roomIndex(cfg: Pick<PalaceConfig, "conversations" | "agentRooms"
       rooms: claimsOf(self).map(({ room, kind }) => ({ room, kind })),
       known,
       exact: (room) => claimsOf(self).some((c) => c.kind !== "topic" && c.room === room.toLowerCase()),
+      notes: (room) => holdsNotes(claimsOf(self), room.toLowerCase()),
       ambiguous: (room) => {
         const r = room.toLowerCase();
         const theirs = others(r).map((c) => c.label);
@@ -708,7 +718,13 @@ export function roomIndex(cfg: Pick<PalaceConfig, "conversations" | "agentRooms"
     found = { pairs: pairs.size, samples };
     return found;
   };
-  return { known, owners, collisions };
+  const notes = (room: string, agentId: string) => {
+    const r = room.toLowerCase();
+    const self = normalizeAgentId(agentId);
+    // Self's own claims too: it may be missing from the agent list.
+    return holdsNotes([...claimsOf(self), ...covering(r).filter((c) => c.agent !== self)], r);
+  };
+  return { known, owners, notes, collisions };
 }
 
 /** Uncached owners of one agent's rooms, for one-off checks and tests. */

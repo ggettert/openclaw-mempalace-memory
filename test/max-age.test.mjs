@@ -151,11 +151,71 @@ describe("set: captures age out of recall", () => {
     }
   });
 
+  test("memory_recall since without an offset: captures keep the cutoff, everything else gets since as given", async () => {
+    const api = setup({ conversationRecallMaxAgeDays: 30 });
+    // Copilot's example: on the plugin's clock 3h after the cutoff, but MemPalace may read it in another zone.
+    const cutoff = Date.now() - 30 * DAY;
+    for (const since of [new Date(cutoff + 3 * 3_600_000).toISOString().slice(0, 19), ago(5).slice(0, 10)]) {
+      palace.state.requests.length = 0;
+      await toolRecall(api, OWNER, { since });
+      const calls = searches();
+      assert.ok(calls.some((args) => args.since !== since), since);
+      for (const args of calls) {
+        const capture = args.wing === ARCHIVE && !(args.room !== undefined && notesRoom(args.room));
+        if (capture) assert.ok(Math.abs(Date.parse(args.since) - cutoff) < 60_000 && args.since.endsWith("+00:00"), JSON.stringify(args));
+        else assert.equal(args.since, since, JSON.stringify(args));
+      }
+    }
+  });
+
+  test("memory_recall since with a ±HH:MM offset is compared as an instant", async () => {
+    const api = setup({ conversationRecallMaxAgeDays: 30 });
+    const wall = new Date(Date.now() - 30 * DAY + 3 * 3_600_000).toISOString().slice(0, 19);
+    // 3h after the cutoff on the wall clock, 7h before it as an instant: captures keep the cutoff.
+    const east = `${wall}+10:00`;
+    await toolRecall(api, OWNER, { since: east });
+    for (const args of searches()) {
+      const capture = args.wing === ARCHIVE && !(args.room !== undefined && notesRoom(args.room));
+      assert.equal(args.since === east, !capture, JSON.stringify(args));
+    }
+    // 3h after it as an instant too: it alone applies.
+    palace.state.requests.length = 0;
+    const utc = `${wall}+00:00`;
+    await toolRecall(api, OWNER, { since: utc });
+    assert.ok(searches().every((args) => args.since === utc));
+  });
+
   test("memory.get by id still reads an aged-out capture", async () => {
     const api = setup({ conversationRecallMaxAgeDays: 30 });
     const got = await (await provider(api)).get({ reference: { providerId: "mempalace-memory", id: "drawer_cap_old" } });
     assert.equal(got.status, "ok");
   });
+
+  // Notes rooms come from the room claims, not a `-notes` substring (review on #84).
+  for (const shareArchiveAcrossAgents of [false, true]) {
+    for (const [label, extra, capRoom, notes] of [
+      ['archiveRoom: "release-notes"', { archiveRoom: "release-notes" }, "release-notes", "main-notes"],
+      ['agentRooms value with "-notes-"', { agentRooms: { main: "team-notes-bot" } }, "team-notes-bot", "team-notes-bot-notes"],
+    ]) {
+      test(`a capture room named like a notes room still ages out: ${label}, shareArchiveAcrossAgents: ${shareArchiveAcrossAgents}`, async () => {
+        palace.state.searchResults = [
+          dated(hit("drawer_cap_new", ARCHIVE, 0.05, `${priv}\n\nnew owner deploy talk`, capRoom), 1),
+          dated(hit("drawer_cap_old", ARCHIVE, 0.05, `${priv}\n\nold owner deploy talk`, capRoom), 60),
+          dated(hit("drawer_cron_old", ARCHIVE, 0.05, `${priv}\n\nold cron deploy report`, `${capRoom}-cron`), 60),
+          dated(hit("drawer_note_old", ARCHIVE, 0.05, `${note}\n\nold note about deploy`, notes), 60),
+          dated(hit("drawer_topic_old", ARCHIVE, 0.05, `${note}\n\nold topic note about deploy`, `${notes}-deploy`), 60),
+        ];
+        const api = setup({ conversationRecallMaxAgeDays: 30, shareArchiveAcrossAgents, ...extra });
+        const kept = ["drawer_cap_new", "drawer_note_old", "drawer_topic_old"];
+        assert.deepEqual(await toolRecall(api, OWNER), kept);
+        assert.deepEqual(await providerSearch(api), kept);
+        for (const args of searches()) {
+          if (args.room === capRoom) assert.ok(args.since, JSON.stringify(args));
+          if (args.room === notes) assert.ok(!args.since, JSON.stringify(args));
+        }
+      });
+    }
+  }
 
   test("/mempalace_status shows the cutoff", async () => {
     assert.match(await status(setup({ conversationRecallMaxAgeDays: 30 })), /^conversation recall max age: 30 days$/m);

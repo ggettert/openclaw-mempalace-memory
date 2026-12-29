@@ -88,14 +88,16 @@ export type SearchScope = Pick<PalaceConfig, "recallWings" | "excludeWings" | "m
   before?: string;
   /** conversationRecallMaxAgeDays as a `since` for archive-wing captures (see ageCalls). Unset: no limit. */
   captureSince?: string;
+  /** With captureSince: an archive-wing room holds notes (no cutoff), from the room claims. Unset: every room holds captures. */
+  notesRoom?: (room: string) => boolean;
 };
 
-/** Rooms memory_store writes (`<room>-notes`, `<room>-notes-<topic>`); every other archive-wing room holds captures. */
-const NOTES_ROOM = /-notes(?:-|$)/;
+/** captureSince for a recall scope: now minus conversationRecallMaxAgeDays, as a UTC datetime; `notesRoom` exempts notes. */
+const captureCutoff = ({ conversationRecallMaxAgeDays: days }: Pick<PalaceConfig, "conversationRecallMaxAgeDays">, notesRoom: (room: string) => boolean) =>
+  days ? { captureSince: `${new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 19)}+00:00`, notesRoom } : {};
 
-/** captureSince for a recall scope: now minus conversationRecallMaxAgeDays, as a UTC datetime. */
-const captureCutoff = ({ conversationRecallMaxAgeDays: days }: Pick<PalaceConfig, "conversationRecallMaxAgeDays">) =>
-  days ? { captureSince: `${new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 19)}+00:00` } : {};
+/** A date bound with an explicit `Z` or `±HH:MM`; without one, MemPalace reads it in its own (unknown) time zone. */
+const hasOffset = (value: string) => /(?:Z|[+-]\d{2}:\d{2})$/.test(value);
 
 /** What memory_recall's since/before accept: `YYYY-MM-DD[THH:MM[:SS[.ffffff]]][Z|±HH:MM]`. */
 const DATE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?(?:Z|[+-](\d{2}):(\d{2}))?)?$/;
@@ -162,7 +164,10 @@ export const narrowScope = (scope: SearchScope, narrow: { room?: string; since?:
   ...(narrow.since ? { since: narrow.since } : {}),
   ...(narrow.before ? { before: narrow.before } : {}),
   // The later since wins for captures: a memory_recall since past the cutoff already covers them.
-  ...(narrow.since && scope.captureSince && Date.parse(narrow.since) >= Date.parse(scope.captureSince) ? { captureSince: undefined } : {}),
+  // Only comparable with an offset; without one, captures keep the cutoff (see ageCalls).
+  ...(narrow.since && scope.captureSince && hasOffset(narrow.since) && Date.parse(narrow.since) >= Date.parse(scope.captureSince)
+    ? { captureSince: undefined }
+    : {}),
 });
 
 /**
@@ -175,9 +180,11 @@ export function agentScope(
   index: RoomIndex,
   { hideShared }: { hideShared: boolean },
 ): SearchScope {
+  // A shared archive holds every agent's notes; otherwise only this agent's are in scope.
+  const notes = cfg.shareArchiveAcrossAgents ? (room: string) => index.notes(room, agentId) : index.owners(agentId).notes;
   return {
     ...cfg,
-    ...captureCutoff(cfg),
+    ...captureCutoff(cfg, notes),
     archive: archiveScope(cfg, agentId, index, { shared: !hideShared }),
     ...(hideShared ? { exclude: (hit: RecallHit) => sharedOrigin(cfg, agentId, hit) } : {}),
   };
@@ -200,7 +207,7 @@ export function conversationScope(
   const own = rule.capture && !reserved(room) && wingAllowed({ recallWings: rule.recallWings, excludeWings: [] }, cfg.archiveWing);
   return {
     ...cfg,
-    ...captureCutoff(cfg),
+    ...captureCutoff(cfg, index.owners(agentId).notes),
     // The archive wing once: a second entry for it would repeat the room search.
     recallWings: [...(own ? [cfg.archiveWing] : []), ...(rule.recallWings ?? []).filter((w) => !own || canon(w) !== canon(cfg.archiveWing))],
     // Same ownership rule as private recall: another agent's captures in an overlapping room stay out.
@@ -342,6 +349,7 @@ export async function searchCandidates(
       ? exactWings.flatMap((w) => (isArchive(w) ? archiveCalls() : [{ wing: w, limit: scope.exclude && inArchiveWing(w) ? wide : limit }]))
       : [{ limit: wide }, ...ownRooms];
   const calls = ageCalls(scope, narrowCalls(scope, planned));
+  const notesRoom = scope.notesRoom ?? (() => false);
   const search = (args: Record<string, unknown>, maxDistance: number, extra = 0) =>
     client.callTool("mempalace_search", { query, max_distance: maxDistance, ...args, limit: Math.min(100, (args.limit as number) + extra) }, timeoutMs);
   // While probing, each call asks for PROBE_EXTRA more. The server returns its top results by rank,
@@ -362,7 +370,7 @@ export async function searchCandidates(
   const payloads = await Promise.all(
     calls.map(async ({ args, notesOnly }) => {
       const hits = await run(args);
-      return notesOnly ? hits.filter((hit) => !inArchiveWing(hit.wing) || NOTES_ROOM.test(hit.room)) : hits;
+      return notesOnly ? hits.filter((hit) => !inArchiveWing(hit.wing) || notesRoom(hit.room)) : hits;
     }),
   );
   if (stats && calls.length > 0) stats.remote = true;
@@ -428,11 +436,12 @@ function narrowCalls(scope: SearchScope, calls: Record<string, unknown>[]): Reco
 function ageCalls(scope: SearchScope, calls: Record<string, unknown>[]): { args: Record<string, unknown>; notesOnly?: boolean }[] {
   const since = scope.captureSince;
   if (!since) return calls.map((args) => ({ args }));
+  const notesRoom = scope.notesRoom ?? (() => false);
   return calls.flatMap((args) => {
     const wing = args.wing as string | undefined;
     if (wing === undefined ? !wingAllowed(scope, scope.archiveWing) : canon(wing) !== canon(scope.archiveWing)) return [{ args }];
     const aged = { ...args, wing: wing ?? scope.archiveWing, since };
-    if (wing !== undefined && typeof args.room === "string") return [NOTES_ROOM.test(args.room) ? { args } : { args: aged }];
+    if (wing !== undefined && typeof args.room === "string") return [notesRoom(args.room) ? { args } : { args: aged }];
     return [{ args, notesOnly: true }, { args: aged }];
   });
 }
