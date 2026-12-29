@@ -819,6 +819,8 @@ export type RecallHit = {
   /** Server rank (effective_distance, with closet and hybrid boosts); falls back to distance. */
   rank?: number;
   shared?: boolean;
+  /** When the drawer was filed (server `filed_at`, else `created_at`), for the memory_recall date check. */
+  filedAt?: string;
 };
 
 /**

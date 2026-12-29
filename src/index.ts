@@ -30,13 +30,14 @@ import {
   parseConfig,
   reservedRoom,
   roomCollisionWarning,
+  ruleAppliesTo,
   roomIndex,
   roomIndexKey,
   roomNameWarnings,
+  recallRoomWarnings,
   sharedRoom,
   validApiKey,
   conversationRule,
-  wingAllowed,
 } from "./config.js";
 import { McpError, McpHttpClient } from "./mcp-client.js";
 import {
@@ -52,8 +53,13 @@ import {
   conversationScope,
   deleteDrawer,
   getDrawer,
+  type DateBound,
   hitInScope,
+  narrowScope,
+  parseDateBound,
   recallSkipReason,
+  roomInScope,
+  wingInScope,
   searchCandidates,
   searchPalace,
   selectHits,
@@ -106,6 +112,8 @@ const WARM_UP_QUERY = "openclaw warm-up";
 const WARM_UP_MIN_TIMEOUT_MS = 15_000;
 /** Distinct cut-room-name warnings logged per registration. */
 const MAX_ROOM_WARNINGS = 64;
+/** Agents named per conversation rule in `/mempalace_status` (the rest are counted). */
+const MAX_STATUS_RULE_AGENTS = 5;
 const LEVELS: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 // Host memory-audience.ts: the attempt released the audience normally when it returned. Every other
 // currency error (reset, delete, reassignment, pending reset) means the turn must not be captured.
@@ -246,6 +254,13 @@ function unavailable(reason: string) {
   return textResult("Memory recall is unavailable right now.", { count: 0, unavailable: true, error: reason });
 }
 
+/** A memory_recall argument the tool can't use: a fixed message naming the argument, never its value. */
+function invalidArgument(message: string) {
+  return textResult(`Memory recall: ${message}`, { count: 0, error: "invalid-argument" });
+}
+
+const DATE_HELP = "an ISO date (2026-04-01) or datetime (2026-04-01T09:30:00, optionally ending in Z or an offset like +02:00)";
+
 export default definePluginEntry({
   id: ID,
   name: "MemPalace Memory",
@@ -303,10 +318,11 @@ function registerPlugin(api: OpenClawPluginApi): void {
   const collisionWarning = (c: LiveConfig) =>
     roomCollisionWarning(roomsFor(c), { shareArchiveAcrossAgents: c.shareArchiveAcrossAgents });
   // A configured room name over the room limit is cut, not rejected; overlapping agent rooms fail
-  // closed (archiveAllowed, forgetKind). Warn once per message.
+  // closed (archiveAllowed, forgetKind); a recallRooms entry that can't grant anything is ignored.
+  // Warn once per message.
   const roomWarned = new Set<string>();
   const warnRoomNames = (c: PalaceConfig, collision?: string) => {
-    for (const message of [...roomNameWarnings(c), ...(collision ? [collision] : [])]) {
+    for (const message of [...roomNameWarnings(c), ...recallRoomWarnings(c), ...(collision ? [collision] : [])]) {
       if (roomWarned.has(message) || roomWarned.size >= MAX_ROOM_WARNINGS) continue;
       roomWarned.add(message);
       log("warn", message);
@@ -495,6 +511,28 @@ function registerPlugin(api: OpenClawPluginApi): void {
   });
 
   const memoryEnabled = (agentId: string) => resolveEnabledAgentId(agentId) !== undefined;
+  /**
+   * `/mempalace_status` lines naming each rule's archive room per agent it applies to (known agents,
+   * agentRooms keys, and an agent the match names literally), so operators don't have to work out a
+   * derived room. Room names and agent ids only, never the match pattern (it can hold sender ids).
+   */
+  const ruleRoomLines = (c: LiveConfig): string[] => {
+    const known = [...(c.agentIds ?? []), ...(c.agentRooms?.keys() ?? [])];
+    return c.conversations.map((rule, i) => {
+      const where = `conversations[${i}] →`;
+      if (!rule.capture) return `${where} no archive room (capture off)`;
+      const [first, second] = rule.match.split(":");
+      const literal = first?.toLowerCase() === "agent" && second && !second.includes("*") ? [second] : [];
+      const agents = [...new Set([...known, ...literal].map(normalizeAgentId))].filter((id) => ruleAppliesTo(rule, id)).sort();
+      if (agents.length === 0) return `${where} no archive room yet (no known agent matches)`;
+      const shown = agents.slice(0, MAX_STATUS_RULE_AGENTS).map((id) => {
+        const room = sharedRoom(c, id, rule);
+        return `${id}: ${room}${reserved(c, id)(room) ? " (room-collision, not archived)" : ""}`;
+      });
+      const more = agents.length > MAX_STATUS_RULE_AGENTS ? `; and ${agents.length - MAX_STATUS_RULE_AGENTS} more agents` : "";
+      return `${where} ${shown.join("; ")}${more}`;
+    });
+  };
   // Owner/operator only: chat senders must be owners, Gateway clients need operator.read.
   api.registerCommand({
     name: "mempalace_status",
@@ -516,6 +554,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
           configError: current.invalid,
           config: diag.config,
           roomCollision: collisionWarning(current),
+          ruleRooms: ruleRoomLines(current),
         }),
       };
     },
@@ -680,6 +719,9 @@ function registerPlugin(api: OpenClawPluginApi): void {
         query: { type: "string", description: "Short search query (keywords or a question)" },
         limit: { type: "integer", minimum: 1, maximum: 10, description: "Max results (default 5)" },
         wing: { type: "string", description: "Optional wing to search within" },
+        room: { type: "string", description: "Optional room to search within (only narrows what this chat may recall)" },
+        since: { type: "string", description: "Optional: only memories filed on or after this ISO date or datetime, e.g. 2026-04-01" },
+        before: { type: "string", description: "Optional: only memories filed before this ISO date or datetime (exclusive)" },
       },
       required: ["query"],
     }),
@@ -690,12 +732,28 @@ function registerPlugin(api: OpenClawPluginApi): void {
       const scope = scopeFor(current, agentId, access);
       const query = typeof params.query === "string" ? params.query : "";
       const limit = Math.min(10, Math.max(1, Math.floor(Number(params.limit) || 5)));
-      const wing = typeof params.wing === "string" && params.wing.trim() ? params.wing.trim() : undefined;
-      if (wing && (!NAME.test(wing) || !wingAllowed(scope, wing))) return unavailable("wing-out-of-scope");
+      const text = (key: string) => (typeof params[key] === "string" && (params[key] as string).trim() ? (params[key] as string).trim() : undefined);
+      const wing = text("wing");
+      if (wing && (!NAME.test(wing) || !wingInScope(scope, wing))) return unavailable("wing-out-of-scope");
+      // room, since and before only narrow this turn's scope (narrowScope): every base check still applies.
+      const room = text("room");
+      if (room && !NAME.test(room)) return invalidArgument("room must be a room name (letters, digits, spaces, _ . or -, at most 80 characters).");
+      if (room && !roomInScope(scope, room, wing)) return unavailable("room-out-of-scope");
+      const dates: { since?: DateBound; before?: DateBound } = {};
+      for (const key of ["since", "before"] as const) {
+        const raw = text(key);
+        if (params[key] !== undefined && params[key] !== null && typeof params[key] !== "string") return invalidArgument(`${key} must be ${DATE_HELP}.`);
+        if (raw === undefined) continue;
+        const bound = parseDateBound(raw);
+        if (!bound) return invalidArgument(`${key} must be ${DATE_HELP}.`);
+        dates[key] = bound;
+      }
+      if (dates.since && dates.before && dates.since.ms >= dates.before.ms) return invalidArgument("since must be earlier than before.");
+      const narrowed = narrowScope(scope, { room, ...dates });
       if (cooldown(agentId)) return unavailable("back-off");
       try {
         const stats: SearchStats = {};
-        const found = await searchPalace(getClient(), scope, query, limit, current.recallTimeoutMs, wing, stats);
+        const found = await searchPalace(getClient(), narrowed, query, limit, current.recallTimeoutMs, wing, stats);
         if (stats.remote) recordSuccess(agentId);
         const after = stillAllowed(ctx, agentId, "recall");
         if (!after) return unavailable("not-allowed");

@@ -15,10 +15,21 @@ export type ConversationRule = {
   capture: boolean;
   /** Wings besides its own archive room this conversation may recall; unset means none (never the global list). */
   recallWings?: string[];
+  /**
+   * Rooms (`wing/room` or `wing/room*`) that limit what recallWings grants: when set, only these
+   * rooms of those wings are recalled. Never widens: every entry's wing must also be in recallWings,
+   * and the archive wing (reached only through the rule's own room) can't be named.
+   */
+  recallRooms?: RoomPattern[];
   archiveRoom?: string;
+  /** Readable part of the derived room: `<owner room>-<label>-<hash8>-shared` (archiveRoom unset). */
+  label?: string;
   /** Compiled `match`. */
   re: RegExp;
 };
+
+/** One `recallRooms` entry: an exact room, or a room-name prefix (`wing/room*`), in one exact wing. */
+export type RoomPattern = { wing: string; room: string; prefix: boolean };
 
 /** Automation sessions that may be captured on opt-in (`captureAutomation`). */
 export type AutomationKind = "cron" | "heartbeat" | "subagents";
@@ -94,6 +105,8 @@ const KEYS = new Set([
 // Mirrored as `pattern` in openclaw.plugin.json; test/schema.test.mjs keeps them in sync.
 export const NAME = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$/;
 const WING_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}\*?$/;
+// `wing/room` or `wing/room*`: an exact wing, and a room or room prefix. Mirrored in openclaw.plugin.json.
+export const ROOM_PATTERN = /^([A-Za-z0-9][A-Za-z0-9 _.-]{0,79})\/([A-Za-z0-9][A-Za-z0-9 _.-]{0,79})(\*?)$/;
 /** Printable ASCII without spaces: what an HTTP header value can carry without echoing it in an error. */
 const API_KEY_PATTERN = /^[\x21-\x7e]+$/;
 
@@ -295,10 +308,18 @@ export function isOwnerRoom(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom"
   return ownerRooms(cfg, agentId).has(room);
 }
 
+/** Longest a rule `label` gets in a derived room, so the owner room keeps at least 19 characters. */
+export const MAX_LABEL_LENGTH = 24;
+/** A rule label as it appears in a room: cleaned like a room name and cut to MAX_LABEL_LENGTH. */
+const labelPart = (label: string) => trimEnd(trimEdges(cleanRoom(label)).slice(0, MAX_LABEL_LENGTH));
+
 /**
  * Room for turns captured in a shared conversation: the rule's archiveRoom, else (and when the
  * archiveRoom names an owner room or `<owner room>-shared`) `<owner room>-<hash8 of the lowercased
- * match>-shared`, one room per rule. An archiveRoom naming a notes room or topic is kept as named, so
+ * match>-shared`, one room per rule. A rule `label` makes it `<owner room>-<label>-<hash8>-shared`;
+ * only the owner room and the label are ever cut, so `-<hash8>-shared` survives. A label that would
+ * turn the room into an owner room or a notes topic (`<notes room>-…`) is ignored. Rules without a
+ * label derive exactly the room they always did. An archiveRoom naming a notes room or topic is kept as named, so
  * reservedRoom makes it a `room-collision`. Without a rule: `<owner room>-shared` (the old default,
  * in the owner's shared scope only). Cutting a long base, or an archiveRoom naming another agent's
  * room, can still land on a private room: capture skips it and recall leaves it out (reservedRoom).
@@ -306,7 +327,7 @@ export function isOwnerRoom(cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom"
 export function sharedRoom(
   cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">,
   agentId: string,
-  rule?: Pick<ConversationRule, "archiveRoom" | "match">,
+  rule?: Pick<ConversationRule, "archiveRoom" | "match" | "label">,
 ): string {
   const base = configRooms(cfg);
   return sharedRoomIn(cfg, agentId, rule, allNotesRooms(cfg, agentId, base), ownerRooms(cfg, agentId, base));
@@ -316,7 +337,7 @@ export function sharedRoom(
 function sharedRoomIn(
   cfg: Pick<PalaceConfig, "agentRooms" | "archiveRoom">,
   agentId: string,
-  rule: Pick<ConversationRule, "archiveRoom" | "match"> | undefined,
+  rule: Pick<ConversationRule, "archiveRoom" | "match" | "label"> | undefined,
   notes: Set<string>,
   owners: Set<string>,
 ): string {
@@ -326,7 +347,10 @@ function sharedRoomIn(
   if (room && (notes.has(room) || isNotesTopic(notes, room))) return room;
   if (room && !owners.has(room) && room !== plain) return room;
   const hash = createHash("sha256").update(rule.match.toLowerCase()).digest("hex").slice(0, 8);
-  return joinRoom(ownerRoom(cfg, agentId), `-${hash}${SHARED_SUFFIX}`);
+  const derived = joinRoom(ownerRoom(cfg, agentId), `-${hash}${SHARED_SUFFIX}`);
+  if (!rule.label) return derived;
+  const labeled = joinRoom(ownerRoom(cfg, agentId), `-${labelPart(rule.label)}-${hash}${SHARED_SUFFIX}`);
+  return owners.has(labeled) || isNotesTopic(notes, labeled) ? derived : labeled;
 }
 
 /**
@@ -392,7 +416,7 @@ export function automationRoomCollides(
   return isOwnerRoom(cfg, agentId, room) || isNotesTopic(allNotesRooms(cfg, agentId), room) || isSharedRoom(cfg, agentId, room);
 }
 
-const RULE_KEYS = new Set(["match", "recall", "capture", "recallWings", "archiveRoom"]);
+const RULE_KEYS = new Set(["match", "recall", "capture", "recallWings", "recallRooms", "archiveRoom", "label"]);
 // Segments are separated by ":". Each is a literal, "*" (exactly one segment) or "**" (any number of
 // segments, including none). Mirrored in openclaw.plugin.json.
 const SEGMENT = "(?:\\*\\*|\\*|[A-Za-z0-9_.@+-]+)";
@@ -417,6 +441,49 @@ export function compileMatch(pattern: string): RegExp {
   return new RegExp(`^${source}$`, "i");
 }
 
+/**
+ * A rule's recallRooms, as written. Entries only narrow what the rule's own recallWings grant: one
+ * whose wing recallWings doesn't cover grants nothing, and one in the archive wing is ignored (a
+ * conversation reaches the archive only through its own room). Both are logged (recallRoomWarnings),
+ * not rejected, so the manifest schema and parseConfig keep accepting the same configs.
+ */
+function recallRooms(rule: Raw, i: number): RoomPattern[] | undefined {
+  const value = rule.recallRooms;
+  if (value === undefined) return undefined;
+  const where = `conversations[${i}].recallRooms`;
+  if (!Array.isArray(value) || value.length > 50) throw new ConfigError(`${where} must be an array of at most 50 "wing/room" entries`);
+  return value.map((entry, j) => {
+    const parts = typeof entry === "string" ? ROOM_PATTERN.exec(entry) : null;
+    if (!parts) throw new ConfigError(`${where}[${j}] must look like "wing/room" or "wing/room*" (no wildcard in the wing)`);
+    const [, wing, room, star] = parts as unknown as [string, string, string, string];
+    return { wing, room, prefix: star === "*" };
+  });
+}
+
+/** recallRooms entries that can never grant anything (see recallRooms); the caller logs them. */
+export function recallRoomWarnings(cfg: Pick<PalaceConfig, "conversations" | "archiveWing">): string[] {
+  const warnings: string[] = [];
+  cfg.conversations.forEach((rule, i) => {
+    (rule.recallRooms ?? []).forEach((p, j) => {
+      const where = `conversations[${i}].recallRooms[${j}]`;
+      if (canon(p.wing) === canon(cfg.archiveWing)) {
+        warnings.push(`${where} names the archive wing and is ignored; a conversation recalls only its own room there`);
+      } else if (!(rule.recallWings ?? []).some((pattern) => matches(p.wing, pattern))) {
+        warnings.push(`${where} names a wing the rule's recallWings don't grant, so it recalls nothing; recallRooms only narrows recallWings`);
+      }
+    });
+  });
+  return warnings;
+}
+
+/** True when a room of a wing is one a recallRooms entry names (rooms compare without case). */
+export function roomPatternMatches(pattern: RoomPattern, wing: string, room: string): boolean {
+  if (canon(wing) !== canon(pattern.wing)) return false;
+  const r = room.toLowerCase();
+  const want = pattern.room.toLowerCase();
+  return pattern.prefix ? r.startsWith(want) : r === want;
+}
+
 function conversations(raw: Raw): ConversationRule[] {
   const value = raw.conversations;
   if (value === undefined) return [];
@@ -432,12 +499,19 @@ function conversations(raw: Raw): ConversationRule[] {
           "e.g. agent:*:discord:channel:123 (one channel) or agent:*:discord:channel:123:** (and its threads)",
       );
     }
+    if (rule.label !== undefined && (typeof rule.label !== "string" || !NAME.test(rule.label))) {
+      throw new ConfigError(`conversations[${i}].label must be 1-80 letters, digits, spaces, _ . or -, starting with a letter or digit`);
+    }
+    const recallWings = names(rule, "recallWings");
+    const rooms = recallRooms(rule, i);
     return {
       match: rule.match,
       recall: bool(rule, "recall", false),
       capture: bool(rule, "capture", false),
-      recallWings: names(rule, "recallWings"),
+      recallWings,
+      ...(rooms ? { recallRooms: rooms } : {}),
       archiveRoom: name(rule, "archiveRoom"),
+      ...(rule.label !== undefined ? { label: rule.label as string } : {}),
       re: compileMatch(rule.match),
     };
   });
@@ -449,7 +523,7 @@ export function conversationRule(cfg: Pick<PalaceConfig, "conversations">, sessi
 }
 
 /** Whether a rule can match sessions of this agent (`agent:<id>:…`). */
-function ruleAppliesTo(rule: ConversationRule, agentId: string): boolean {
+export function ruleAppliesTo(rule: Pick<ConversationRule, "match">, agentId: string): boolean {
   const [first, second] = rule.match.toLowerCase().split(":");
   if (first === "**") return true;
   if (first !== "agent" && first !== "*") return false;
@@ -540,7 +614,7 @@ export const roomIndexKey = (
     agentIds ?? null,
     [...(cfg.agentRooms ?? [])],
     cfg.archiveRoom ?? null,
-    cfg.conversations.map((r) => [r.match, r.capture, r.archiveRoom ?? null]),
+    cfg.conversations.map((r) => [r.match, r.capture, r.archiveRoom ?? null, r.label ?? null]),
   ]);
 
 /**
@@ -795,6 +869,7 @@ export function parseConfig(input: unknown): PalaceConfig {
   if (!["debug", "info", "warn", "error"].includes(logLevel as string)) {
     throw new ConfigError("logLevel must be debug, info, warn or error");
   }
+  const archiveWing = name(input, "archiveWing") ?? DEFAULTS.archiveWing;
   return {
     url: url.toString(),
     ...(apiKey !== undefined ? { apiKey: apiKey as PalaceConfig["apiKey"] } : {}),
@@ -807,7 +882,7 @@ export function parseConfig(input: unknown): PalaceConfig {
     maxDistance: num(input, "maxDistance", DEFAULTS.maxDistance, 0.05, 2, false),
     recallWings: names(input, "recallWings"),
     excludeWings: names(input, "excludeWings") ?? DEFAULTS.excludeWings,
-    archiveWing: name(input, "archiveWing") ?? DEFAULTS.archiveWing,
+    archiveWing,
     archiveRoom: name(input, "archiveRoom"),
     agentRooms: agentRooms(input),
     conversations: conversations(input),

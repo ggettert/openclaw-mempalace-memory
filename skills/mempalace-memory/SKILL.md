@@ -33,7 +33,8 @@ missing, doesn't answer the question, or the question uses different words than 
 
 ## memory_recall
 
-Parameters: `query` (required), `limit` (1-10, default 5), `wing` (optional, search one wing only).
+Parameters: `query` (required), `limit` (1-10, default 5), and optional filters: `wing`, `room`,
+`since` / `before` (ISO date `2026-04-01` or datetime `2026-04-01T09:30:00Z`; filing time).
 
 - Keep queries short: keywords or a question, with the words the memory itself would contain. For
   example, `deploy window decision`. Never send a prompt or paste the conversation as a query.
@@ -42,6 +43,8 @@ Parameters: `query` (required), `limit` (1-10, default 5), `wing` (optional, sea
   guess.
 - Use `wing` only when you know the right one. Some wings are outside the configured scope, and a
   search there returns "unavailable".
+- Filters only narrow; they never reach memory this chat can't see. Use a room name exactly as
+  results show it. Use dates for "what did we decide last month" questions, not by default.
 - Results can be stale or wrong. Prefer newer results and check them against what the user says now.
 - Each result shows its drawer id as `(id drawer_…)`; `memory_forget` takes that id.
 

@@ -107,7 +107,7 @@
     },
     "conversations": {
       "label": "Shared conversations",
-      "help": "Opt group chats, channels, threads or other senders' DMs into recall and/or capture. Patterns match whole ':' segments: * is one segment, ** any number (agent:*:discord:channel:123:** = the channel and its threads). Default: only the owner's private chats. A conversation recalls only its rule's own room and recallWings.",
+      "help": "Opt group chats, channels, threads or other senders' DMs into recall and/or capture. Patterns match whole ':' segments: * is one segment, ** any number (agent:*:discord:channel:123:** = the channel and its threads). Default: only the owner's private chats. A conversation recalls only its rule's own room and recallWings (recallRooms narrows those to listed rooms). label names the derived room.",
       "advanced": true
     }
   },
@@ -319,9 +319,27 @@
                 "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}\\*?$"
               }
             },
+            "recallRooms": {
+              "type": "array",
+              "description": "Limits what recallWings grant to these rooms: \"wing/room\", or \"wing/room*\" for rooms starting with a prefix. Each wing must also be in the rule's recallWings, and the archive wing can't be named (the rule's own room isn't affected). Unset: whole wings.",
+              "maxItems": 50,
+              "items": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 162,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}/[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}\\*?$"
+              }
+            },
             "archiveRoom": {
               "type": "string",
               "description": "Room this conversation captures to and recalls from; defaults to <owner room>-<hash>-shared, one per rule.",
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$"
+            },
+            "label": {
+              "type": "string",
+              "description": "Readable name in the derived room: <owner room>-<label>-<hash>-shared. Used only when archiveRoom doesn't set the room. Adding it to an existing rule moves that rule's future captures to a new room.",
               "minLength": 1,
               "maxLength": 80,
               "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$"

@@ -160,6 +160,17 @@ config: {
     // A team Slack channel (not its threads): recall only, from project wings only.
     { match: "agent:main:slack:channel:c0123abcd", recall: true, recallWings: ["projects", "decisions"] },
 
+    // A release channel: only the release rooms of those wings (recallRooms narrows recallWings).
+    {
+      match: "agent:main:slack:channel:c0456efgh",
+      recall: true,
+      recallWings: ["projects", "decisions"],
+      recallRooms: ["projects/release*", "decisions/release"],
+    },
+
+    // Someone's DMs (dmScope per-channel-peer), archived to a room with a readable name.
+    { match: "agent:*:discord:direct:1553410874826301440", recall: true, capture: true, label: "christopher" },
+
     // Every family WhatsApp group: archive it, never recall into it.
     { match: "agent:main:whatsapp:group:*", capture: true, archiveRoom: "family" },
 
@@ -180,6 +191,14 @@ Things to know about `match`:
 - Under the default `session.dmScope: "main"`, other people's DMs share the agent's main session
   (`agent:<id>:main`), so a rule can't pick out one person. Set
   `dmScope: "per-channel-peer"` to get keys like `agent:main:slack:direct:<userId>`.
+
+Things to know about rooms:
+
+- A rule without `archiveRoom` gets its own room, `<owner room>-<hash>-shared`. Add `label` to
+  name it (`main-christopher-<hash>-shared`); adding it to a rule that already captured starts a
+  new room. `/mempalace_status` lists each rule's room.
+- `recallRooms` limits the rule's `recallWings` to listed rooms (`wing/room`, or `wing/room*` for a
+  prefix). It never adds a wing: list the wing in `recallWings` too.
 
 Full syntax: [Conversation rules](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/configuration.md#conversation-rules).
 

@@ -8,6 +8,7 @@ see the [FAQ](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/do
 - [Names of wings and rooms](#names-of-wings-and-rooms)
 - [Archive rooms](#archive-rooms)
 - [Conversation rules](#conversation-rules)
+- [`memory_recall` arguments](#memory_recall-arguments)
 - [Settings outside `config`](#settings-outside-config)
 - [When changes apply](#when-changes-apply)
 
@@ -62,7 +63,7 @@ The server must offer MCP over streamable HTTP with the `mempalace_search`, `mem
 | --- | --- | --- | --- |
 | `autoRecall` | `true` | boolean | Add relevant memories to each eligible prompt. |
 | `recallOnHostTurns` | `false` | boolean | `false`: auto-recall runs only on turns a person sent. Turns the host starts (exec completions, `sessions_send` messages from other agents, settle and announce wakes, other system input) are skipped as `not-human`: their text isn't what anyone asked, so it pulls in loosely related memories. `true`: auto-recall runs on them too, which can help when another agent's `sessions_send` carries real task content. The `memory_recall` tool works on those turns either way. |
-| `recallLimit` | `3` | integer 1–10 | Memories auto-recall adds per prompt. The `memory_recall` tool has its own `limit` argument (default 5, max 10). |
+| `recallLimit` | `3` | integer 1–10 | Memories auto-recall adds per prompt. The `memory_recall` tool has its own `limit` argument (default 5, max 10); see [`memory_recall` arguments](#memory_recall-arguments). |
 | `maxDistance` | `0.6` | number 0.05–2 | Cosine-distance cut-off. Lower is stricter. Sent to the server and checked again by the plugin. The right value depends on your palace; see [tune the recall cut-off](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-tune-the-recall-cut-off). |
 | `recallTimeoutMs` | `3000` | integer 200–30000 | Search timeout in ms, for auto-recall, `memory_recall` and Gateway `memory.search`. A timeout or connection error skips recall for that turn; three in a row start a [back-off](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md#recall-back-off) for that agent (5 s, doubling up to 60 s). |
 | `getTimeoutMs` | `3000` | integer 200–60000 | Timeout in ms for Gateway `memory.get` only (`mempalace_get_drawer`). A timeout fails that one get and doesn't start the back-off. On MemPalace 3.9 or 3.10, set `15000` (see [slow `get_drawer`](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md#slow-or-partial-results)). |
@@ -99,9 +100,11 @@ explains these in full.
 
 ## Names of wings and rooms
 
-- `archiveWing`, `archiveRoom`, `agentRooms` values, rule `archiveRoom` values and the names in
-  `recallWings` / `excludeWings`: 1–80 characters from letters, digits, space, `_`, `.` and `-`,
-  starting with a letter or digit. Wing lists may end a name with `*` to match a prefix.
+- `archiveWing`, `archiveRoom`, `agentRooms` values, rule `archiveRoom` and `label` values and the
+  names in `recallWings` / `excludeWings`: 1–80 characters from letters, digits, space, `_`, `.`
+  and `-`, starting with a letter or digit. Wing lists may end a name with `*` to match a prefix.
+- Rule `recallRooms` entries are `wing/room` or `wing/room*`, each part a name as above. Only the
+  room may end in `*` (a prefix); the wing is always exact.
 - Rooms are written lower-cased. Characters other than letters, digits, `_`, `.` and `-` become
   `-`, and a room starts and ends with a letter or digit (MemPalace rejects anything else).
 - Rooms are at most 60 characters. A longer name is cut, and the plugin logs a warning naming the
@@ -109,7 +112,8 @@ explains these in full.
   Names up to 80 characters are still accepted, so check the warning: two long names that share
   their first 60 characters end up in the same room.
 - The plugin's suffixes always survive the cut: for `<room>-notes`, `<room>-shared`,
-  `<room>-cron` / `-heartbeat` / `-subagents` and `<notes room>-<topic>`, only the part in front is shortened, never the suffix. So a long
+  `<room>-<hash>-shared`, `<room>-<label>-<hash>-shared`, `<room>-cron` / `-heartbeat` /
+  `-subagents` and `<notes room>-<topic>`, only the part in front is shortened, never the suffix. So a long
   `agentRooms` value still gets a notes room and a shared room of its own (for example, the first
   54 characters plus `-notes`). A topic is cut to whatever fits after `<notes room>-`; if the notes
   room is 59 or 60 characters long, no topic fits and notes with a topic go to the notes room
@@ -132,7 +136,9 @@ Everything the plugin writes goes to `archiveWing`, in one of four kinds of room
   Up to 2.0.0-alpha.4, notes always went to `<agentId>-notes`, even with `agentRooms`. Drawers
   there aren't moved, and the owner still recalls them.
 - **Shared rooms.** Turns captured in a shared conversation go to the matching rule's
-  `archiveRoom`, else `<owner room>-<hash of match>-shared`. They never go to an owner or notes room:
+  `archiveRoom`, else `<owner room>-<hash of match>-shared`, or `<owner room>-<label>-<hash of
+  match>-shared` when the rule has a [`label`](#readable-room-names-label). `/mempalace_status`
+  lists each rule's room per agent. They never go to an owner or notes room:
   a rule room naming an owner room gets the derived room, and one naming a notes room isn't
   archived (`room-collision`). If cutting a long name makes the shared room an owner room, the turn
   isn't archived (skip reason `room-collision`). Up to 2.0.0-alpha.4, `<owner room>-shared` wasn't
@@ -181,7 +187,9 @@ ignore these rules.
 | `recall` | `false` | Auto-recall in this conversation, and offer the `memory_recall` tool. |
 | `capture` | `false` | Archive this conversation's turns into a shared room. Never offers `memory_store`. |
 | `recallWings` | none | Wings this conversation may recall besides its own room. The global `recallWings` never apply; the global `excludeWings` still does. Unset, or listing `archiveWing`, gives the rule's own room (if it captures); a list without `archiveWing` leaves it out. See [What a shared conversation recalls](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#what-a-shared-conversation-recalls). |
+| `recallRooms` | none (whole wings) | Up to 50 `wing/room` or `wing/room*` entries that limit `recallWings` to those rooms. See [Room-level scope](#room-level-scope-recallrooms). |
 | `archiveRoom` | `<owner room>-<hash of match>-shared` | Room this conversation captures to and recalls from. An owner room or `<owner room>-shared` gives the derived room; a notes, automation or other agent's room is never used (`room-collision`). |
+| `label` | none | A readable name for the derived room: `<owner room>-<label>-<hash of match>-shared`. Only used when `archiveRoom` doesn't set the room. See [Readable room names](#readable-room-names-label). |
 
 **How `match` works.**
 
@@ -208,6 +216,95 @@ or use the `sessions_list` tool. The same rule shape works on every channel.
 Under the default `session.dmScope: "main"`, DMs from other people share the agent's main session
 (`agent:<id>:main`). You can't opt in one person's DM without opting in all of them. Use
 `dmScope: "per-channel-peer"` for rules per person.
+
+### Room-level scope (`recallRooms`)
+
+Wings are coarse. A group may need one topic room from a wing without the rest of it:
+
+```json5
+conversations: [
+  {
+    match: "agent:*:discord:channel:123:**",
+    recall: true,
+    capture: true,
+    recallWings: ["openclaw_conversations", "projects", "decisions"],
+    // projects: only the alpha rooms; decisions: only "release". Nothing else from either wing.
+    recallRooms: ["projects/alpha*", "decisions/release"],
+  },
+]
+```
+
+- **It only narrows `recallWings`.** A wing must be in the rule's `recallWings` (exactly or through a
+  `prefix*`) for its rooms to be recalled. Once `recallRooms` is set, the rule recalls only the listed
+  rooms of those wings. A wing in `recallWings` with no `recallRooms` entry isn't recalled at all.
+  An entry whose wing `recallWings` doesn't grant recalls nothing; the plugin logs a warning naming
+  the entry.
+- **The rule's own room isn't affected.** In `archiveWing` a conversation only ever reads its own
+  room. That room still follows `recallWings` (unset or listing `archiveWing` includes it). Entries
+  naming `archiveWing` are ignored, with a warning, so they can't reach an owner, notes or other
+  conversation's room.
+- **`excludeWings` still wins.**
+- **`wing/room*`** matches every room in that wing whose name starts with `room`. Rooms compare without
+  case. An empty list (or one with only ignored entries) leaves just the rule's own room.
+- **Both auto-recall and `memory_recall` apply it.** Owner-private chats ignore it, like every
+  conversation rule.
+- **Searches.** MemPalace filters one wing and one room per search. Exact rooms get a search each,
+  up to 8 in total. Past that, or for a `room*` prefix, the plugin runs one wider search per wing
+  (up to 100 candidates) and keeps only the listed rooms. With more than 8 wings it runs one wider
+  search across the palace. The scope is the same either way; a wider search can find fewer matches
+  in a large wing.
+
+### Readable room names (`label`)
+
+A rule without `archiveRoom` captures to `<owner room>-<hash of match>-shared`, such as
+`main-57316fb7-shared`. That's unique, but it doesn't say whose conversation it is. A `label` keeps
+the hash and adds a name:
+
+```json5
+{ match: "agent:*:discord:direct:1553410874826301440", recall: true, capture: true, label: "christopher" }
+// captures to main-christopher-57316fb7-shared (for agent main)
+```
+
+- The label is cleaned like a room name (lower case, other characters become `-`) and cut to 24
+  characters. The owner room is shortened before `-<hash>-shared` is, so the hash and suffix always
+  survive the 60-character limit.
+- Rules without `label` keep exactly the room they had. The plugin doesn't derive a label from
+  `match` on its own, since that would move existing rooms.
+- **Adding a label to an existing rule moves its future captures to the new room.** Earlier captures
+  stay in the old `<owner room>-<hash>-shared` room, which that conversation no longer recalls (the
+  owner still does with `recallSharedInPrivate`). To keep reading them, leave the rule unlabeled, or
+  set `archiveRoom` to the old room name.
+- `archiveRoom` wins over `label`. A label that would turn the room into an owner room or a notes
+  topic (for example `notes`, giving `main-notes-…`) is ignored.
+
+`/mempalace_status` lists the room each rule archives to, per agent, under
+`conversation rule rooms:` (for example `conversations[0] → main: main-christopher-57316fb7-shared`).
+
+## `memory_recall` arguments
+
+| Argument | What it does |
+| --- | --- |
+| `query` | Required. Short search text. Secrets are redacted before it's sent. |
+| `limit` | 1–10, default 5. |
+| `wing` | Search one wing only. A wing outside the chat's scope returns `wing-out-of-scope`. |
+| `room` | Search one room only (in `wing`, or in every wing the chat may recall). A room outside the chat's scope returns `room-out-of-scope`. |
+| `since` | Only memories filed on or after this time. |
+| `before` | Only memories filed before this time. |
+
+- **They only narrow.** Each argument adds a filter to the chat's scope; every other check (audience,
+  conversation rule, `recallRooms`, agent isolation, `excludeWings`, shared captures in private
+  chats) still applies to every result. In a shared conversation, an owner, notes, automation,
+  other agent's or other conversation's room is refused before anything is searched.
+- **`room`** is sent to MemPalace as given, and MemPalace compares it exactly, so use the name the
+  results show. The plugin checks it again on every result.
+- **`since` / `before`** take an ISO date (`2026-04-01`) or datetime (`2026-04-01T09:30`,
+  `2026-04-01T09:30:00`, optionally with `.123`, `Z` or an offset such as `+02:00`). Anything else,
+  or `since` not earlier than `before`, returns a message naming the argument. MemPalace filters on
+  each drawer's filing time (`filed_at`), and leaves out drawers without one while a date is set.
+  Without an offset, MemPalace reads the time in the server's time zone. The plugin checks results
+  again, allowing 14 hours either way for a time without an offset (it doesn't know the server's
+  zone). Needs a MemPalace server whose `mempalace_search` accepts `since` and `before`.
+- Auto-recall never uses them.
 
 ## Settings outside `config`
 

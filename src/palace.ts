@@ -3,9 +3,11 @@ import {
   type ConversationRule,
   type PalaceConfig,
   type RoomIndex,
+  type RoomPattern,
   archiveAllowed,
   archiveScope,
   canon,
+  roomPatternMatches,
   safeRoom,
   sharedRoom,
   wingAllowed,
@@ -25,6 +27,13 @@ const MAX_WING_FANOUT = 8;
 const OVERFETCH = 40;
 /** Own archive rooms searched with a server-side room filter (the rest rely on the over-fetch). */
 const MAX_ROOM_FANOUT = 2;
+/**
+ * recallRooms searches: MemPalace filters one wing and one room per call, so exact rooms get one
+ * call each while they total at most this many; past that (or for a `room*` prefix) each wing gets
+ * one over-fetched call, and past MAX_WING_FANOUT wings one over-fetched search. Hits are always
+ * post-filtered to the listed rooms.
+ */
+const MAX_ROOM_SEARCHES = 8;
 const MAX_RESULTS = 200;
 const MAX_HIT_CHARS = 20_000;
 /**
@@ -72,7 +81,109 @@ export type SearchScope = Pick<PalaceConfig, "recallWings" | "excludeWings" | "m
   exclude?: (hit: RecallHit) => boolean;
   /** A shared conversation: the archive wing is searched only with its room filter, never wing-wide. */
   conversation?: boolean;
+  /**
+   * A conversation rule's recallRooms: outside the archive wing, only hits in these rooms. Only ever
+   * set together with the rule's recallWings, which it narrows (never widens).
+   */
+  rooms?: readonly RoomPattern[];
+  /** memory_recall `room`: only hits in this exact room (narrows, never widens). */
+  room?: string;
+  /** memory_recall `since` / `before`: only drawers filed in this window (see parseDateBound). */
+  since?: DateBound;
+  before?: DateBound;
 };
+
+/**
+ * A validated memory_recall date. `raw` is sent to MemPalace as given. Without an offset, the
+ * server reads it in its own time zone, which the plugin doesn't know, so the plugin's own check
+ * allows LOCAL_SLACK_MS either way (the server's filter is the exact one).
+ */
+export type DateBound = { raw: string; ms: number; local: boolean };
+/** Widest UTC offset span: a local time is within 14 hours of the same wall time read as UTC. */
+const LOCAL_SLACK_MS = 14 * 3600_000;
+const DATE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+
+/**
+ * An ISO date (`2026-04-01`) or datetime (`2026-04-01T09:30`, `…:00`, `…:00.123`, with an
+ * optional `Z` or `±HH:MM` offset), checked to be a real calendar date and time; else undefined.
+ */
+export function parseDateBound(value: string): DateBound | undefined {
+  const m = DATE.exec(value);
+  if (!m) return undefined;
+  const [y, mo, d, h = 0, mi = 0, s = 0] = m.slice(1, 7).map((part) => (part === undefined ? undefined : Number(part))) as number[];
+  const ms = Number(`0.${m[7] ?? "0"}`) * 1000;
+  if (y! < 1 || mo! < 1 || mo! > 12 || d! < 1 || h > 23 || mi > 59 || s > 59) return undefined;
+  const utc = Date.UTC(y!, mo! - 1, d!, h, mi, s, ms);
+  // Rejects 2026-02-30 and the like: Date.UTC rolls them into the next month.
+  if (new Date(utc).getUTCDate() !== d) return undefined;
+  const offset = m[8];
+  if (!offset || offset === "Z") return { raw: value, ms: utc, local: !offset };
+  const [oh, om] = offset.slice(1).split(":").map(Number) as [number, number];
+  if (oh > 23 || om > 59) return undefined;
+  const sign = offset.startsWith("-") ? -1 : 1;
+  return { raw: value, ms: utc - sign * (oh * 60 + om) * 60_000, local: false };
+}
+
+/** A hit's filing time is inside the scope's since/before window (always true without one). */
+function filedInWindow(scope: Pick<SearchScope, "since" | "before">, hit: RecallHit): boolean {
+  if (!scope.since && !scope.before) return true;
+  // Like the server: while a date filter is set, a drawer without a filing time is left out.
+  const at = hit.filedAt === undefined ? NaN : Date.parse(hit.filedAt);
+  if (!Number.isFinite(at)) return false;
+  const slack = (bound: DateBound) => (bound.local ? LOCAL_SLACK_MS : 0);
+  if (scope.since && at < scope.since.ms - slack(scope.since)) return false;
+  return !(scope.before && at >= scope.before.ms + slack(scope.before));
+}
+
+/** A recallRooms entry or memory_recall `room` admits this hit (archive-wing hits are left to archiveAllowed). */
+function roomAllowed(scope: SearchScope, hit: Pick<RecallHit, "wing" | "room">): boolean {
+  if (scope.room !== undefined && hit.room.toLowerCase() !== scope.room.toLowerCase()) return false;
+  if (!scope.rooms || canon(hit.wing) === canon(scope.archiveWing)) return true;
+  return scope.rooms.some((pattern) => roomPatternMatches(pattern, hit.wing, hit.room));
+}
+
+/**
+ * Whether memory_recall may search this wing at all: the scope's wing rules, and with recallRooms
+ * only a wing one of its entries names (or the archive wing, which keeps the rule's own room).
+ */
+export function wingInScope(scope: SearchScope, wing: string): boolean {
+  if (!wingAllowed(scope, wing)) return false;
+  return !scope.rooms || canon(wing) === canon(scope.archiveWing) || scope.rooms.some((p) => canon(p.wing) === canon(wing));
+}
+
+/**
+ * Whether a memory_recall `room` (in `wing`, or in any wing) can hold anything this scope may recall.
+ * False means the search would be empty by construction, so the tool refuses instead. True doesn't
+ * grant anything: every hit is still checked by hitInScope, and the narrowed scope filters to the room.
+ */
+export function roomInScope(scope: SearchScope, room: string, wing?: string): boolean {
+  const r = room.toLowerCase();
+  const inArchive = () => {
+    if (!wingAllowed(scope, scope.archiveWing)) return false;
+    // No archive scope: the archive is shared across agents (owner-private reads only).
+    if (!scope.archive) return !scope.conversation;
+    return scope.archive.rooms.has(r) || scope.archive.notesPrefixes.some((prefix) => r.startsWith(prefix));
+  };
+  const elsewhere = (w?: string) => {
+    if (scope.rooms) return scope.rooms.some((p) => (!w || canon(p.wing) === canon(w)) && wingAllowed(scope, p.wing) && roomPatternMatches(p, p.wing, r));
+    if (w) return wingAllowed(scope, w);
+    // Owner-private scopes can reach any wing; a conversation only its recallWings past the archive wing.
+    return !scope.conversation || (scope.recallWings ?? []).some((p) => p.endsWith("*") || canon(p) !== canon(scope.archiveWing));
+  };
+  if (wing) return canon(wing) === canon(scope.archiveWing) ? inArchive() : elsewhere(wing);
+  return inArchive() || elsewhere();
+}
+
+/**
+ * A scope narrowed by memory_recall's `room`, `since` and `before`. Everything the base scope checks
+ * still applies (hitInScope keeps every base check); these only add filters, so they can't widen it.
+ */
+export const narrowScope = (scope: SearchScope, narrow: { room?: string; since?: DateBound; before?: DateBound }): SearchScope => ({
+  ...scope,
+  ...(narrow.room !== undefined ? { room: narrow.room } : {}),
+  ...(narrow.since ? { since: narrow.since } : {}),
+  ...(narrow.before ? { before: narrow.before } : {}),
+});
 
 /**
  * Search scope for an agent. `hideShared` (owner-private reads unless recallSharedInPrivate) leaves the
@@ -113,12 +224,19 @@ export function conversationScope(
     // Same ownership rule as private recall: another agent's captures in an overlapping room stay out.
     archive: { wing: cfg.archiveWing, rooms: new Set(own ? [room] : []), notesPrefixes: [], owners: index.owners(agentId) },
     conversation: true,
+    // Narrows the other wings to the listed rooms. Archive-wing entries are dropped: there the rule
+    // reads only its own room. An entry whose wing recallWings doesn't grant matches nothing
+    // (wingAllowed still applies to every call and hit).
+    ...(rule.recallRooms ? { rooms: rule.recallRooms.filter((p) => canon(p.wing) !== canon(cfg.archiveWing)) } : {}),
   };
 }
 
 /** The per-hit scope check searchCandidates applies, for re-checking hits against a newer scope. */
 export const hitInScope = (scope: SearchScope, hit: RecallHit) =>
-  wingAllowed(scope, hit.wing) && archiveAllowed(scope.archive, hit.wing, hit.room, captureHeader(hit.text));
+  wingAllowed(scope, hit.wing) &&
+  archiveAllowed(scope.archive, hit.wing, hit.room, captureHeader(hit.text)) &&
+  roomAllowed(scope, hit) &&
+  filedInWindow(scope, hit);
 
 function toHits(payload: any): RecallHit[] {
   const results = Array.isArray(payload?.results) ? payload.results.slice(0, MAX_RESULTS) : [];
@@ -131,6 +249,7 @@ function toHits(payload: any): RecallHit[] {
       text: r.text.slice(0, MAX_HIT_CHARS),
       distance: typeof r.distance === "number" ? r.distance : Number(r.effective_distance ?? 2),
       ...(Number.isFinite(r.effective_distance) ? { rank: r.effective_distance } : {}),
+      ...(typeof (r.filed_at ?? r.created_at) === "string" ? { filedAt: String(r.filed_at ?? r.created_at).slice(0, 64) } : {}),
     }))
     // A hit without a usable distance can't be cut or bucketed.
     .filter((hit: RecallHit) => Number.isFinite(hit.distance));
@@ -234,9 +353,15 @@ export async function searchCandidates(
     : scope.recallWings && scope.recallWings.every((w) => !w.endsWith("*")) && scope.recallWings.length <= MAX_WING_FANOUT
       ? scope.recallWings
       : undefined;
-  const calls: Record<string, unknown>[] = exactWings
-    ? exactWings.flatMap((w) => (isArchive(w) ? archiveCalls() : [{ wing: w, limit: scope.exclude && inArchiveWing(w) ? wide : limit }]))
-    : [{ limit: wide }, ...ownRooms];
+  const planned: Record<string, unknown>[] = scope.rooms
+    ? [
+        ...(archive && wingAllowed(scope, archive.wing) && (!wing || isArchive(wing)) ? archiveCalls() : []),
+        ...roomCalls(scope.rooms.filter((p) => (!wing || canon(p.wing) === canon(wing)) && wingAllowed(scope, p.wing)), limit, wide),
+      ]
+    : exactWings
+      ? exactWings.flatMap((w) => (isArchive(w) ? archiveCalls() : [{ wing: w, limit: scope.exclude && inArchiveWing(w) ? wide : limit }]))
+      : [{ limit: wide }, ...ownRooms];
+  const calls = narrowCalls(scope, planned);
   const search = (args: Record<string, unknown>, maxDistance: number, extra = 0) =>
     client.callTool("mempalace_search", { query, max_distance: maxDistance, ...args, limit: Math.min(100, (args.limit as number) + extra) }, timeoutMs);
   // While probing, each call asks for PROBE_EXTRA more. The server returns its top results by rank,
@@ -261,6 +386,51 @@ export async function searchCandidates(
     .filter((hit) => hit.distance <= serverMaxDistance && hitInScope(scope, hit))
     .filter((hit) => !(scope.exclude && inArchiveWing(hit.wing) && scope.exclude(hit)))
     .sort((a, b) => (a.rank ?? a.distance) - (b.rank ?? b.distance));
+}
+
+/**
+ * Search calls for recallRooms entries (wings already checked): one per exact room while they total
+ * at most MAX_ROOM_SEARCHES, else one over-fetched call per wing (always for a wing with a `room*`
+ * prefix), and past MAX_WING_FANOUT wings a single over-fetched search. hitInScope then keeps only
+ * the listed rooms, so the coarser calls cost recall depth, never scope.
+ */
+function roomCalls(entries: readonly RoomPattern[], limit: number, wide: number): Record<string, unknown>[] {
+  const byWing = new Map<string, { wing: string; rooms: RoomPattern[] }>();
+  for (const entry of entries) {
+    const group = byWing.get(canon(entry.wing)) ?? { wing: entry.wing, rooms: [] };
+    group.rooms.push(entry);
+    byWing.set(canon(entry.wing), group);
+  }
+  const groups = [...byWing.values()];
+  if (groups.length === 0) return [];
+  if (groups.length > MAX_WING_FANOUT) return [{ limit: wide }];
+  const perRoom = groups.every((g) => g.rooms.every((p) => !p.prefix)) && entries.length <= MAX_ROOM_SEARCHES;
+  if (perRoom) return dedupe(entries.map((p) => ({ wing: p.wing, room: p.room, limit })));
+  return groups.map((g) => (g.rooms.every((p) => !p.prefix) && g.rooms.length === 1 ? { wing: g.wing, room: g.rooms[0]!.room, limit } : { wing: g.wing, limit: wide }));
+}
+
+/** Calls with identical arguments, once. */
+function dedupe(calls: Record<string, unknown>[]): Record<string, unknown>[] {
+  const seen = new Set<string>();
+  return calls.filter((call) => {
+    const key = JSON.stringify(Object.entries(call).sort(([a], [b]) => a.localeCompare(b)));
+    return seen.has(key) ? false : (seen.add(key), true);
+  });
+}
+
+/**
+ * Applies memory_recall's narrowing to planned calls: with `room`, a call already filtered to another
+ * room is dropped and every other call gets the room filter; `since` / `before` go to every call.
+ * The server filters are an optimization: hitInScope checks room and date again on every hit.
+ */
+function narrowCalls(scope: SearchScope, calls: Record<string, unknown>[]): Record<string, unknown>[] {
+  const room = scope.room;
+  const dates = { ...(scope.since ? { since: scope.since.raw } : {}), ...(scope.before ? { before: scope.before.raw } : {}) };
+  const narrowed = calls.flatMap((call) => {
+    if (room !== undefined && typeof call.room === "string" && call.room.toLowerCase() !== room.toLowerCase()) return [];
+    return [{ ...call, ...(room !== undefined && call.room === undefined ? { room } : {}), ...dates }];
+  });
+  return room !== undefined || scope.since || scope.before ? dedupe(narrowed) : narrowed;
 }
 
 /** The hits a search returns at a cut-off: within maxDistance, one chunk per drawer, up to limit. */
