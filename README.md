@@ -167,7 +167,9 @@ More in [Troubleshooting](https://github.com/ggettert/openclaw-mempalace-memory/
   ([details](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/privacy-and-security.md#search-queries)).
 - **Auto-capture.** After each successful turn you sent, it saves your message and the reply, with
   common secret formats redacted, to the wing `openclaw_conversations`, in a room named after the agent.
-- **Tools.** Agents get `memory_recall`, `memory_store` and `memory_forget` (deletes only the
+  Older captures can be left out of recall with `conversationRecallMaxAgeDays`; nothing is deleted.
+- **Tools.** Agents get `memory_recall` (which can be narrowed to one room or a date range with
+  `room`, `since` and `before`), `memory_store` and `memory_forget` (deletes only the
   agent's own notes and captured turns). Gateway `memory.search`, `memory.get`,
   `memory.status` and Active Memory work too.
 - **Owner-only by default.** Memory works in the agent owner's private chats. Groups, channels,
@@ -175,6 +177,7 @@ More in [Troubleshooting](https://github.com/ggettert/openclaw-mempalace-memory/
   saved conversations unless you share them. OpenClaw decides who the owner is: on chat channels,
   that's the senders in
   [`commands.ownerAllowFrom`](https://docs.openclaw.ai/gateway/config-channels/commands).
+  An opted-in group can be limited to specific rooms with `recallRooms`.
 - **Never blocks a chat.** Loading never fails, and startup never waits on the network. A slow or unreachable palace skips
   recall for that turn instead of stalling it.
 - **Known limitation: delegated turns on CLI agents.** When an agent hands work to a helper and
