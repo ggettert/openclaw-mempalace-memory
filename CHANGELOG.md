@@ -10,6 +10,17 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`). Stable releases publish as `latest`.
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-29
+
+Docs and packaging only; no code changes.
+
+### Changed
+
+- The README opens with a "Why this plugin" section (what MemPalace is and how this plugin scopes
+  memory by audience) and Quick start step 1 says how to install MemPalace.
+- The README states the supported Node.js range (24.16+ below 25, or 26.1+), matching `engines`.
+- The package now ships `assets/icon.png`, so OpenClaw and ClawHub can show the plugin icon.
+
 ## [2.1.0] - 2026-12-29
 
 Room-level recall scope, readable shared-room names and an optional age limit for captured
@@ -752,7 +763,8 @@ Not published. Its changes first ship in 2.0.0-alpha.2.
 - Public release setup: MIT license, `package-lock.json`, CI with version-sync and
   package-contents checks, and release, npm (trusted publishing) and ClawHub workflows.
 
-[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.1.1...HEAD
+[2.1.1]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.1.1
 [2.1.0]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.1.0
 [2.0.1]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.1
 [2.0.0]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0
