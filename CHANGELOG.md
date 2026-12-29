@@ -10,6 +10,13 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`). Stable releases publish as `latest`.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-29
+
+Room-level recall scope, readable shared-room names and an optional age limit for captured
+conversations. Also fixes a false `plugin service failed` error after a Gateway reload and confirms
+the plugin is ready for the plugin SDK removals in OpenClaw's first January 2027 stable release.
+2.0.2 was never published; its changes ship here.
+
 ### Added
 
 - **Room-level recall scope for conversation rules** (`recallRooms`). A rule can limit its
@@ -45,11 +52,6 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`). Stable releases publish as `latest`.
 - `/mempalace_status` lists each conversation rule's archive room per agent
   (`conversations[0] → main: main-christopher-57316fb7-shared`), without the match pattern.
   ([#76](https://github.com/ggettert/openclaw-mempalace-memory/issues/76))
-
-## [2.0.2] - 2026-12-29
-
-Fixes a false `plugin service failed` error after a Gateway reload, and confirms the plugin is
-ready for the plugin SDK removals in OpenClaw's first January 2027 stable release.
 
 ### Fixed
 
@@ -750,8 +752,8 @@ Not published. Its changes first ship in 2.0.0-alpha.2.
 - Public release setup: MIT license, `package-lock.json`, CI with version-sync and
   package-contents checks, and release, npm (trusted publishing) and ClawHub workflows.
 
-[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.0.2...HEAD
-[2.0.2]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.2
+[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.1.0
 [2.0.1]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.1
 [2.0.0]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0
 [2.0.0-rc.3]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.0-rc.3
