@@ -88,56 +88,31 @@ export type SearchScope = Pick<PalaceConfig, "recallWings" | "excludeWings" | "m
   rooms?: readonly RoomPattern[];
   /** memory_recall `room`: only hits in this exact room (narrows, never widens). */
   room?: string;
-  /** memory_recall `since` / `before`: only drawers filed in this window (see parseDateBound). */
-  since?: DateBound;
-  before?: DateBound;
+  /** memory_recall `since` / `before` (isDateBound), passed to MemPalace's search filters as given. */
+  since?: string;
+  before?: string;
 };
 
-/**
- * A validated memory_recall date. `raw` is sent to MemPalace as given. Without an offset, the
- * server reads it in its own time zone, which the plugin doesn't know, so the plugin's own check
- * allows LOCAL_SLACK_MS either way (the server's filter is the exact one).
- */
-export type DateBound = { raw: string; ms: number; local: boolean };
-/** Widest UTC offset span: a local time is within 14 hours of the same wall time read as UTC. */
-const LOCAL_SLACK_MS = 14 * 3600_000;
-const DATE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+/** What memory_recall's since/before accept: `YYYY-MM-DD[THH:MM[:SS[.ffffff]]][Z|±HH:MM]`. */
+const DATE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?(?:Z|[+-](\d{2}):(\d{2}))?)?$/;
 
 /**
- * An ISO date (`2026-04-01`) or datetime (`2026-04-01T09:30`, `…:00`, `…:00.123`, with an
- * optional `Z` or `±HH:MM` offset), checked to be a real calendar date and time; else undefined.
+ * An ISO 8601 date (`2026-04-01`) or datetime (`2026-04-01T09:30`, `…:00`, `…:00.123456`, with an
+ * optional `Z` or `±HH:MM` offset) on a real calendar day. Only the format is checked: MemPalace
+ * applies the window (dates narrow results; they aren't a scope boundary).
  */
-export function parseDateBound(value: string): DateBound | undefined {
+export function isDateBound(value: string): boolean {
   const m = DATE.exec(value);
-  if (!m) return undefined;
-  const [y, mo, d, h = 0, mi = 0, s = 0] = m.slice(1, 7).map((part) => (part === undefined ? undefined : Number(part))) as number[];
-  const ms = Number(`0.${m[7] ?? "0"}`) * 1000;
-  if (y! < 1 || mo! < 1 || mo! > 12 || d! < 1 || h > 23 || mi > 59 || s > 59) return undefined;
-  const utc = Date.UTC(y!, mo! - 1, d!, h, mi, s, ms);
-  // Rejects 2026-02-30 and the like: Date.UTC rolls them into the next month.
-  if (new Date(utc).getUTCDate() !== d) return undefined;
-  const offset = m[8];
-  if (!offset || offset === "Z") return { raw: value, ms: utc, local: !offset };
-  const [oh, om] = offset.slice(1).split(":").map(Number) as [number, number];
-  if (oh > 23 || om > 59) return undefined;
-  const sign = offset.startsWith("-") ? -1 : 1;
-  return { raw: value, ms: utc - sign * (oh * 60 + om) * 60_000, local: false };
+  if (!m) return false;
+  const [y, mo, d, h = 0, mi = 0, s = 0, oh = 0, om = 0] = m.slice(1).map((part) => (part === undefined ? undefined : Number(part))) as number[];
+  // Day 0 of the next month is the last day of this one (Date.UTC's 1900 shift for years < 100 keeps leap years).
+  const days = new Date(Date.UTC(y!, mo!, 0)).getUTCDate();
+  return y! >= 1 && mo! >= 1 && mo! <= 12 && d! >= 1 && d! <= days && h <= 23 && mi <= 59 && s <= 59 && oh <= 23 && om <= 59;
 }
 
-/** A hit's filing time is inside the scope's since/before window (always true without one). */
-function filedInWindow(scope: Pick<SearchScope, "since" | "before">, hit: RecallHit): boolean {
-  if (!scope.since && !scope.before) return true;
-  // Like the server: while a date filter is set, a drawer without a filing time is left out.
-  const at = hit.filedAt === undefined ? NaN : Date.parse(hit.filedAt);
-  if (!Number.isFinite(at)) return false;
-  const slack = (bound: DateBound) => (bound.local ? LOCAL_SLACK_MS : 0);
-  if (scope.since && at < scope.since.ms - slack(scope.since)) return false;
-  return !(scope.before && at >= scope.before.ms + slack(scope.before));
-}
-
-/** A recallRooms entry or memory_recall `room` admits this hit (archive-wing hits are left to archiveAllowed). */
+/** A recallRooms entry or memory_recall `room` admits this hit (archive-wing hits are left to archiveAllowed). Case-sensitive. */
 function roomAllowed(scope: SearchScope, hit: Pick<RecallHit, "wing" | "room">): boolean {
-  if (scope.room !== undefined && hit.room.toLowerCase() !== scope.room.toLowerCase()) return false;
+  if (scope.room !== undefined && hit.room !== scope.room) return false;
   if (!scope.rooms || canon(hit.wing) === canon(scope.archiveWing)) return true;
   return scope.rooms.some((pattern) => roomPatternMatches(pattern, hit.wing, hit.room));
 }
@@ -157,18 +132,17 @@ export function wingInScope(scope: SearchScope, wing: string): boolean {
  * grant anything: every hit is still checked by hitInScope, and the narrowed scope filters to the room.
  */
 export function roomInScope(scope: SearchScope, room: string, wing?: string): boolean {
-  const r = room.toLowerCase();
   const inArchive = () => {
     if (!wingAllowed(scope, scope.archiveWing)) return false;
     // No archive scope: the archive is shared across agents (owner-private reads only).
     if (!scope.archive) return !scope.conversation;
-    return scope.archive.rooms.has(r) || scope.archive.notesPrefixes.some((prefix) => r.startsWith(prefix));
+    return scope.archive.rooms.has(room) || scope.archive.notesPrefixes.some((prefix) => room.startsWith(prefix));
   };
   const elsewhere = (w?: string) => {
-    if (scope.rooms) return scope.rooms.some((p) => (!w || canon(p.wing) === canon(w)) && wingAllowed(scope, p.wing) && roomPatternMatches(p, p.wing, r));
+    if (scope.rooms) return scope.rooms.some((p) => (!w || canon(p.wing) === canon(w)) && wingAllowed(scope, p.wing) && roomPatternMatches(p, p.wing, room));
     if (w) return wingAllowed(scope, w);
-    // Owner-private scopes can reach any wing; a conversation only its recallWings past the archive wing.
-    return !scope.conversation || (scope.recallWings ?? []).some((p) => p.endsWith("*") || canon(p) !== canon(scope.archiveWing));
+    // Any wing without recallWings; else a prefix, or a listed wing past the archive wing that excludeWings leaves.
+    return !scope.recallWings || scope.recallWings.some((p) => p.endsWith("*") || (canon(p) !== canon(scope.archiveWing) && wingAllowed(scope, p)));
   };
   if (wing) return canon(wing) === canon(scope.archiveWing) ? inArchive() : elsewhere(wing);
   return inArchive() || elsewhere();
@@ -178,7 +152,7 @@ export function roomInScope(scope: SearchScope, room: string, wing?: string): bo
  * A scope narrowed by memory_recall's `room`, `since` and `before`. Everything the base scope checks
  * still applies (hitInScope keeps every base check); these only add filters, so they can't widen it.
  */
-export const narrowScope = (scope: SearchScope, narrow: { room?: string; since?: DateBound; before?: DateBound }): SearchScope => ({
+export const narrowScope = (scope: SearchScope, narrow: { room?: string; since?: string; before?: string }): SearchScope => ({
   ...scope,
   ...(narrow.room !== undefined ? { room: narrow.room } : {}),
   ...(narrow.since ? { since: narrow.since } : {}),
@@ -235,8 +209,7 @@ export function conversationScope(
 export const hitInScope = (scope: SearchScope, hit: RecallHit) =>
   wingAllowed(scope, hit.wing) &&
   archiveAllowed(scope.archive, hit.wing, hit.room, captureHeader(hit.text)) &&
-  roomAllowed(scope, hit) &&
-  filedInWindow(scope, hit);
+  roomAllowed(scope, hit);
 
 function toHits(payload: any): RecallHit[] {
   const results = Array.isArray(payload?.results) ? payload.results.slice(0, MAX_RESULTS) : [];
@@ -249,7 +222,6 @@ function toHits(payload: any): RecallHit[] {
       text: r.text.slice(0, MAX_HIT_CHARS),
       distance: typeof r.distance === "number" ? r.distance : Number(r.effective_distance ?? 2),
       ...(Number.isFinite(r.effective_distance) ? { rank: r.effective_distance } : {}),
-      ...(typeof (r.filed_at ?? r.created_at) === "string" ? { filedAt: String(r.filed_at ?? r.created_at).slice(0, 64) } : {}),
     }))
     // A hit without a usable distance can't be cut or bucketed.
     .filter((hit: RecallHit) => Number.isFinite(hit.distance));
@@ -392,7 +364,8 @@ export async function searchCandidates(
  * Search calls for recallRooms entries (wings already checked): one per exact room while they total
  * at most MAX_ROOM_SEARCHES, else one over-fetched call per wing (always for a wing with a `room*`
  * prefix), and past MAX_WING_FANOUT wings a single over-fetched search. hitInScope then keeps only
- * the listed rooms, so the coarser calls cost recall depth, never scope.
+ * the listed rooms, so the coarser calls cost recall depth, never scope (rooms are case-sensitive on
+ * every path, like the server's filter).
  */
 function roomCalls(entries: readonly RoomPattern[], limit: number, wide: number): Record<string, unknown>[] {
   const byWing = new Map<string, { wing: string; rooms: RoomPattern[] }>();
@@ -421,13 +394,14 @@ function dedupe(calls: Record<string, unknown>[]): Record<string, unknown>[] {
 /**
  * Applies memory_recall's narrowing to planned calls: with `room`, a call already filtered to another
  * room is dropped and every other call gets the room filter; `since` / `before` go to every call.
- * The server filters are an optimization: hitInScope checks room and date again on every hit.
+ * The room filter is an optimization (hitInScope checks the room again on every hit); the date
+ * window is MemPalace's alone.
  */
 function narrowCalls(scope: SearchScope, calls: Record<string, unknown>[]): Record<string, unknown>[] {
   const room = scope.room;
-  const dates = { ...(scope.since ? { since: scope.since.raw } : {}), ...(scope.before ? { before: scope.before.raw } : {}) };
+  const dates = { ...(scope.since ? { since: scope.since } : {}), ...(scope.before ? { before: scope.before } : {}) };
   const narrowed = calls.flatMap((call) => {
-    if (room !== undefined && typeof call.room === "string" && call.room.toLowerCase() !== room.toLowerCase()) return [];
+    if (room !== undefined && typeof call.room === "string" && call.room !== room) return [];
     return [{ ...call, ...(room !== undefined && call.room === undefined ? { room } : {}), ...dates }];
   });
   return room !== undefined || scope.since || scope.before ? dedupe(narrowed) : narrowed;

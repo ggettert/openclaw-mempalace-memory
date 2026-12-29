@@ -244,8 +244,9 @@ conversations: [
   naming `archiveWing` are ignored, with a warning, so they can't reach an owner, notes or other
   conversation's room.
 - **`excludeWings` still wins.**
-- **`wing/room*`** matches every room in that wing whose name starts with `room`. Rooms compare without
-  case. An empty list (or one with only ignored entries) leaves just the rule's own room.
+- **`wing/room*`** matches every room in that wing whose name starts with `room`. Rooms are
+  case-sensitive, like MemPalace's room filter. An empty list (or one with only ignored entries)
+  leaves just the rule's own room.
 - **Both auto-recall and `memory_recall` apply it.** Owner-private chats ignore it, like every
   conversation rule.
 - **Searches.** MemPalace filters one wing and one room per search. Exact rooms get a search each,
@@ -295,15 +296,15 @@ the hash and adds a name:
   conversation rule, `recallRooms`, agent isolation, `excludeWings`, shared captures in private
   chats) still applies to every result. In a shared conversation, an owner, notes, automation,
   other agent's or other conversation's room is refused before anything is searched.
-- **`room`** is sent to MemPalace as given, and MemPalace compares it exactly, so use the name the
-  results show. The plugin checks it again on every result.
+- **`room`** is sent to MemPalace as given, and MemPalace compares it exactly (case-sensitive), so
+  use the name the results show. The plugin checks it again on every result.
 - **`since` / `before`** take an ISO date (`2026-04-01`) or datetime (`2026-04-01T09:30`,
-  `2026-04-01T09:30:00`, optionally with `.123`, `Z` or an offset such as `+02:00`). Anything else,
-  or `since` not earlier than `before`, returns a message naming the argument. MemPalace filters on
-  each drawer's filing time (`filed_at`), and leaves out drawers without one while a date is set.
-  Without an offset, MemPalace reads the time in the server's time zone. The plugin checks results
-  again, allowing 14 hours either way for a time without an offset (it doesn't know the server's
-  zone). Needs a MemPalace server whose `mempalace_search` accepts `since` and `before`.
+  `2026-04-01T09:30:00`, optionally with up to six fraction digits, `Z` or an offset such as
+  `+02:00`). Anything else, including a blank value, returns a message naming the argument. The
+  plugin only checks the format and passes them to MemPalace, which filters on each drawer's filing
+  time (`filed_at`): `since` inclusive, `before` exclusive, a time without an offset in the server's
+  time zone, and drawers without a filing time left out. A window with nothing in it returns no
+  results. Needs a MemPalace server whose `mempalace_search` accepts `since` and `before`.
 - Auto-recall never uses them.
 
 ## Settings outside `config`

@@ -18,14 +18,14 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`). Stable releases publish as `latest`.
   entry isn't recalled, `excludeWings` still wins, and the rule's own room in `archiveWing` is
   unchanged (entries naming `archiveWing` are ignored). Auto-recall and `memory_recall` both apply it.
   Exact rooms are searched one per call (up to 8); a `room*` prefix or more rooms use one wider
-  search per wing, filtered to the listed rooms. Entries that can't grant anything are logged, not
-  rejected. ([#40](https://github.com/ggettert/openclaw-mempalace-memory/issues/40))
+  search per wing, filtered to the listed rooms. Rooms are case-sensitive, like MemPalace's room
+  filter. Entries that can't grant anything are logged, not rejected. ([#40](https://github.com/ggettert/openclaw-mempalace-memory/issues/40))
 - **`memory_recall` takes `room`, `since` and `before`.** They narrow the chat's scope and never
   widen it: a room outside it (in a group, an owner, notes, automation, other agent's or other
   conversation's room) returns `room-out-of-scope` before anything is searched, and every result is
-  checked against the full scope again. `since` / `before` take an ISO date or datetime, go to
-  MemPalace's `mempalace_search` filters, and are checked again on each result's `filed_at`; a
-  malformed date gets a message naming the argument (`invalid-argument`).
+  checked against the full scope again. `since` / `before` take an ISO date or datetime and go to
+  MemPalace's `mempalace_search` filters, which apply the window; a malformed or blank date gets a
+  message naming the argument (`invalid-argument`).
   ([#40](https://github.com/ggettert/openclaw-mempalace-memory/issues/40))
 - **Readable names for derived shared rooms** (rule `label`). `{ match: "…", label: "christopher" }`
   captures to `<owner room>-christopher-<hash>-shared` instead of `<owner room>-<hash>-shared`. The

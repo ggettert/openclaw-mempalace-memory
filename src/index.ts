@@ -53,10 +53,9 @@ import {
   conversationScope,
   deleteDrawer,
   getDrawer,
-  type DateBound,
   hitInScope,
+  isDateBound,
   narrowScope,
-  parseDateBound,
   recallSkipReason,
   roomInScope,
   wingInScope,
@@ -739,16 +738,14 @@ function registerPlugin(api: OpenClawPluginApi): void {
       const room = text("room");
       if (room && !NAME.test(room)) return invalidArgument("room must be a room name (letters, digits, spaces, _ . or -, at most 80 characters).");
       if (room && !roomInScope(scope, room, wing)) return unavailable("room-out-of-scope");
-      const dates: { since?: DateBound; before?: DateBound } = {};
+      // Format only; MemPalace applies the window. Given but blank is refused, not read as "no filter".
+      const dates: { since?: string; before?: string } = {};
       for (const key of ["since", "before"] as const) {
-        const raw = text(key);
-        if (params[key] !== undefined && params[key] !== null && typeof params[key] !== "string") return invalidArgument(`${key} must be ${DATE_HELP}.`);
-        if (raw === undefined) continue;
-        const bound = parseDateBound(raw);
-        if (!bound) return invalidArgument(`${key} must be ${DATE_HELP}.`);
-        dates[key] = bound;
+        if (params[key] === undefined || params[key] === null) continue;
+        const value = typeof params[key] === "string" ? (params[key] as string).trim() : "";
+        if (!isDateBound(value)) return invalidArgument(`${key} must be ${DATE_HELP}.`);
+        dates[key] = value;
       }
-      if (dates.since && dates.before && dates.since.ms >= dates.before.ms) return invalidArgument("since must be earlier than before.");
       const narrowed = narrowScope(scope, { room, ...dates });
       if (cooldown(agentId)) return unavailable("back-off");
       try {

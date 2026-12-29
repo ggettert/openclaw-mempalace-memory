@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, test } from "node:test";
 import entry from "../dist/index.js";
 import { MAX_ROOM_LENGTH, isSharedRoom, parseConfig, recallRoomWarnings, roomIndexKey, sharedRoom } from "../dist/config.js";
-import { parseDateBound } from "../dist/palace.js";
+import { isDateBound } from "../dist/palace.js";
 import { API_KEY, createApi, hit, humanCtx, startMockPalace, toolAuthority, turn } from "./helpers.mjs";
 
 const ARCHIVE = "openclaw_conversations";
@@ -159,6 +159,23 @@ describe("recallRooms narrows a conversation's recall", () => {
     });
   }
 
+  test("rooms are case-sensitive on every search path, like MemPalace's room filter", async () => {
+    // First, so a server that ignores filters (and returns its top `limit`) still includes it.
+    const all = [hit("drawer_Alpha", "projects", 0.1, "capital Alpha room deploy entry", "Alpha"), ...seed()];
+    const many = Array.from({ length: 8 }, (_, i) => `projects/r${i}`);
+    // Per-room calls (server filters, or a server ignoring them), the over-fetched per-wing call past
+    // MAX_ROOM_SEARCHES, and a prefix: projects/Alpha and projects/Al* are room Alpha, never alpha.
+    for (const [rooms, ignoreSearchFilters] of [[["projects/Alpha"], false], [["projects/Alpha"], true], [["projects/Alpha", ...many], false], [["projects/Al*"], false]]) {
+      palace.state.searchResults = all;
+      palace.state.ignoreSearchFilters = ignoreSearchFilters;
+      const api = setup({ conversations: [rule({ recallRooms: rooms })] });
+      const label = `${rooms.length} rooms, ${rooms[0]}, ignore=${ignoreSearchFilters}`;
+      assert.deepEqual(ids(await toolRecall(api, ctxFor(A_THREAD))), ["drawer_Alpha", "drawer_a"].sort(), label);
+      assert.deepEqual(ids(await toolRecall(api, ctxFor(A_THREAD), { room: "Alpha" })), ["drawer_Alpha"], label);
+      assert.equal((await toolRecall(api, ctxFor(A_THREAD), { room: "alpha" })).details.error, "room-out-of-scope", label);
+    }
+  });
+
   test("a wing in recallWings without a recallRooms entry isn't searched at all", async () => {
     const all = seed();
     palace.state.searchResults = all;
@@ -243,8 +260,9 @@ describe("memory_recall room narrows, never widens", () => {
       const api = setup({ conversations: [withRooms(), ruleB()] });
       const ctx = ctxFor(A_THREAD);
       assert.deepEqual(ids(await toolRecall(api, ctx, { room: "alpha" })), ["drawer_alpha"]);
-      // The server filters rooms exactly (pass the name as results show it); the plugin's own check ignores case.
-      assert.deepEqual(ids(await toolRecall(api, ctx, { room: ignoreSearchFilters ? "ALPHA-2" : "alpha-2", wing: "projects" })), ["drawer_alpha2"]);
+      assert.deepEqual(ids(await toolRecall(api, ctx, { room: "alpha-2", wing: "projects" })), ["drawer_alpha2"]);
+      // Rooms are case-sensitive, like MemPalace's room filter: "ALPHA-2" isn't under projects/alpha*.
+      assert.equal((await toolRecall(api, ctx, { room: "ALPHA-2", wing: "projects" })).details.error, "room-out-of-scope");
       assert.deepEqual(ids(await toolRecall(api, ctx, { room: RA })), ["drawer_a"]);
       assert.deepEqual(ids(await toolRecall(api, ctx, { room: RA, wing: ARCHIVE })), ["drawer_a"]);
     });
@@ -270,6 +288,22 @@ describe("memory_recall room narrows, never widens", () => {
     await refused({ room: "alpha", wing: "projects2" }, "wing-out-of-scope");
     await refused({ room: "alpha", wing: "family" }, "wing-out-of-scope");
     await refused({ room: "a/b" }, "invalid-argument");
+  });
+
+  test("a room is refused before any search when excludeWings leaves no wing that could hold it", async () => {
+    palace.state.searchResults = seed();
+    const refused = async (api, ctx, label) => {
+      const res = await toolRecall(api, ctx, { room: "alpha" });
+      assert.equal(res.details.error, "room-out-of-scope", label);
+      assert.equal(searches().length, 0, `no search: ${label}`);
+    };
+    const ctx = ctxFor(A_THREAD);
+    const recallOnly = (recallWings, excludeWings) => setup({ excludeWings, conversations: [{ match: `${A}:**`, recall: true, recallWings }] });
+    await refused(recallOnly(["projects"], ["projects"]), ctx, "recall-only conversation, its only wing excluded");
+    await refused(recallOnly(["projects", ARCHIVE], ["Projects"]), ctx, "excluded wing plus an archive wing without its own room");
+    await refused(setup({ recallWings: ["projects", ARCHIVE], excludeWings: ["projects"] }), OWNER, "owner-private");
+    // A wing that is still searchable keeps the room in scope.
+    assert.deepEqual(ids(await toolRecall(recallOnly(["projects", "projects2"], ["projects"]), ctx, { room: "alpha" })), ["drawer_p2alpha"]);
   });
 
   test("conversation without recallRooms: a room name can't reach the archive's private rooms", async () => {
@@ -314,57 +348,53 @@ describe("memory_recall since / before", () => {
     dated(hit("drawer_owner_mar", ARCHIVE, 0.05, `${priv()}\n\nowner march deploy`, "main"), "2026-03-15T12:00:00+00:00"),
   ];
 
-  test("parses ISO dates and datetimes, rejects anything else", () => {
-    assert.deepEqual(parseDateBound("2026-04-01"), { raw: "2026-04-01", ms: Date.UTC(2026, 3, 1), local: true });
-    assert.equal(parseDateBound("2026-04-01T09:30:00Z").ms, Date.UTC(2026, 3, 1, 9, 30));
-    assert.equal(parseDateBound("2026-04-01T09:30:00+02:00").ms, Date.UTC(2026, 3, 1, 7, 30));
-    assert.equal(parseDateBound("2026-04-01T09:30:00.250-01:30").ms, Date.UTC(2026, 3, 1, 11, 0, 0, 250));
-    assert.equal(parseDateBound("2024-02-29T23:59").local, true);
+  test("accepts ISO dates and datetimes, rejects anything else", () => {
+    for (const good of ["2026-04-01", "2026-04-01T09:30", "2026-04-01T09:30:00Z", "2026-04-01T09:30:00+02:00", "2026-04-01T09:30:00.250-01:30",
+      "2026-04-01T09:30:00.000001Z", "2024-02-29T23:59", "0004-02-29"]) {
+      assert.equal(isDateBound(good), true, good);
+    }
     for (const bad of ["yesterday", "2026-02-30", "2025-02-29", "2026-13-01", "2026-00-10", "2026-4-1", "2026-04-01T24:00", "2026-04-01T09:60",
-      "2026-04-01T09:30:00+25:00", "2026-04-01 09:30", "2026-04-01T09:30:00+0200", "0000-01-01", " 2026-04-01x"]) {
-      assert.equal(parseDateBound(bad), undefined, bad);
+      "2026-04-01T09:30:00+25:00", "2026-04-01 09:30", "2026-04-01T09:30:00+0200", "0000-01-01", " 2026-04-01x", "", "2026-04-01T09:30:00.1234567Z"]) {
+      assert.equal(isDateBound(bad), false, bad);
     }
   });
 
-  test("bad dates and an empty window are refused with a clear message, before any search", async () => {
+  test("bad and blank dates are refused with a clear message, before any search", async () => {
     palace.state.searchResults = windowed();
     const api = setup({});
-    for (const params of [{ since: "last week" }, { before: "2026-02-30" }, { since: 20260101 }, { before: "2026-04-01T25:00" }]) {
+    // Given but blank is refused, never read as "no filter".
+    for (const params of [{ since: "last week" }, { before: "2026-02-30" }, { since: 20260101 }, { before: "2026-04-01T25:00" }, { since: "" }, { before: "   " }]) {
       const res = await toolRecall(api, OWNER, params);
       assert.equal(res.details.error, "invalid-argument", JSON.stringify(params));
       assert.match(res.content[0].text, /(since|before) must be an ISO date \(2026-04-01\) or datetime/);
       // The bad value is never echoed back.
       assert.ok(!res.content[0].text.includes("last week"));
     }
-    const empty = await toolRecall(api, OWNER, { since: "2026-05-01", before: "2026-05-01" });
-    assert.equal(empty.details.error, "invalid-argument");
-    assert.match(empty.content[0].text, /since must be earlier than before/);
     assert.equal(searches().length, 0);
   });
 
-  test("dates go to every search call and are checked again on each hit", async () => {
+  test("dates go to every search call as given; MemPalace applies the window", async () => {
     palace.state.searchResults = windowed();
     const api = setup({});
-    const res = await toolRecall(api, OWNER, { since: "2026-02-01T00:00:00Z", before: "2026-04-01T00:00:00Z" });
-    assert.deepEqual(ids(res), ["drawer_mar", "drawer_owner_mar"]);
-    assert.ok(searches().length > 0);
-    for (const args of searches()) assert.deepEqual([args.since, args.before], ["2026-02-01T00:00:00Z", "2026-04-01T00:00:00Z"]);
-    // Only since: undated drawers are left out, like the server does.
-    assert.deepEqual(ids(await toolRecall(api, OWNER, { since: "2026-05-01T00:00:00Z", wing: "projects" })), ["drawer_may"]);
-    // A date without an offset is the server's local time: the plugin's own check allows +-14 h.
-    const edge = [dated(hit("drawer_edge", "projects", 0.1, "edge deploy", "alpha"), "2026-05-31T20:00:00Z"), ...windowed()];
-    palace.state.searchResults = edge;
-    assert.deepEqual(ids(await toolRecall(api, OWNER, { since: "2026-06-01", wing: "projects" })), ["drawer_edge"]);
-    assert.deepEqual(ids(await toolRecall(api, OWNER, { since: "2026-06-01T00:00:00Z", wing: "projects" })), []);
+    // An inverted or mixed local/offset window isn't judged locally either: the server decides.
+    for (const [since, before] of [["2026-02-01T00:00:00Z", "2026-04-01T00:00:00Z"], ["2026-04-01", "2026-03-31T23:00:00Z"], ["2026-05-01", "2026-05-01"]]) {
+      palace.state.requests.length = 0;
+      const res = await toolRecall(api, OWNER, { since: ` ${since} `, before });
+      assert.equal(res.details.error, undefined, `${since} / ${before}`);
+      assert.ok(searches().length > 0);
+      for (const args of searches()) assert.deepEqual([args.since, args.before], [since, before]);
+    }
   });
 
-  test("dates narrow a conversation's scope and never widen it", async () => {
-    const all = [...windowed(), dated(hit("drawer_a", ARCHIVE, 0.05, `${shared("main", A)}\n\nconversation A march`, RA), "2026-03-10T00:00:00Z")];
+  test("with dates, every hit still gets the conversation's scope checks", async () => {
+    const all = [...windowed(), dated(hit("drawer_a", ARCHIVE, 0.05, `${shared("main", A)}\n\nconversation A march`, RA), "2026-03-10T00:00:00Z"),
+      dated(hit("drawer_beta_mar", "projects", 0.1, "beta march deploy", "beta"), "2026-03-15T12:00:00+00:00")];
     palace.state.searchResults = all;
     palace.state.ignoreSearchFilters = true;
     const api = setup({ conversations: [ruleA({ recallWings: [ARCHIVE, "projects"], recallRooms: ["projects/alpha"] })] });
+    // The (mock) server doesn't apply the window here; every hit still gets the room and scope checks.
     const res = await toolRecall(api, ctxFor(A_THREAD), { since: "2026-03-01T00:00:00Z", before: "2026-04-01T00:00:00Z" });
-    assert.deepEqual(ids(res), ["drawer_a", "drawer_mar"]);
+    assert.deepEqual(ids(res), ["drawer_a", "drawer_jan", "drawer_mar", "drawer_may", "drawer_undated"]);
     // Auto-recall never takes dates.
     const text = await autoRecall(api, ctxFor(A_THREAD));
     assert.deepEqual(recalledIds(text, all), ["drawer_a", "drawer_jan", "drawer_mar", "drawer_may", "drawer_undated"]);

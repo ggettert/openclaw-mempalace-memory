@@ -476,12 +476,9 @@ export function recallRoomWarnings(cfg: Pick<PalaceConfig, "conversations" | "ar
   return warnings;
 }
 
-/** True when a room of a wing is one a recallRooms entry names (rooms compare without case). */
+/** True when a room of a wing is one a recallRooms entry names. Rooms are case-sensitive, like MemPalace's room filter. */
 export function roomPatternMatches(pattern: RoomPattern, wing: string, room: string): boolean {
-  if (canon(wing) !== canon(pattern.wing)) return false;
-  const r = room.toLowerCase();
-  const want = pattern.room.toLowerCase();
-  return pattern.prefix ? r.startsWith(want) : r === want;
+  return canon(wing) === canon(pattern.wing) && (pattern.prefix ? room.startsWith(pattern.room) : room === pattern.room);
 }
 
 function conversations(raw: Raw): ConversationRule[] {
