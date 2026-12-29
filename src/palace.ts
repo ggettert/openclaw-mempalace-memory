@@ -430,7 +430,8 @@ function narrowCalls(scope: SearchScope, calls: Record<string, unknown>[]): Reco
  * conversationRecallMaxAgeDays: archive-wing captures come back only from calls MemPalace filtered with
  * `since` = captureSince. A call filtered to a capture room gets it. A call that can also return notes
  * (wing-wide or palace-wide) runs unchanged but keeps only notes from the archive wing, and an
- * archive-wing copy of it with the cutoff brings back the newer captures. Other wings and notes are
+ * archive-wing copy of it with the cutoff brings back the newer captures (not for a conversation,
+ * whose own room already has its own call). Notes rooms match case-sensitively. Other wings and notes are
  * untouched, and MemPalace alone applies the date (no local re-check, like memory_recall's since).
  */
 function ageCalls(scope: SearchScope, calls: Record<string, unknown>[]): { args: Record<string, unknown>; notesOnly?: boolean }[] {
@@ -442,6 +443,8 @@ function ageCalls(scope: SearchScope, calls: Record<string, unknown>[]): { args:
     if (wing === undefined ? !wingAllowed(scope, scope.archiveWing) : canon(wing) !== canon(scope.archiveWing)) return [{ args }];
     const aged = { ...args, wing: wing ?? scope.archiveWing, since };
     if (wing !== undefined && typeof args.room === "string") return [notesRoom(args.room) ? { args } : { args: aged }];
+    // A conversation's own room has its own (aged) call (archiveCalls); never search its archive wing-wide.
+    if (scope.conversation) return [{ args, notesOnly: true }];
     return [{ args, notesOnly: true }, { args: aged }];
   });
 }

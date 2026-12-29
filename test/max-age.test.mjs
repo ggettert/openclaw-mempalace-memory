@@ -135,6 +135,37 @@ describe("set: captures age out of recall", () => {
     }
   });
 
+  test("a conversation with wildcard recallWings never searches the archive wing without its room", async () => {
+    // A `*` in recallWings means one palace-wide call; its aged copy must not be a wing-wide archive search.
+    const wild = { ...rule, recallWings: [ARCHIVE, "proj*"] };
+    const api = setup({ conversationRecallMaxAgeDays: 30, conversations: [wild] });
+    assert.deepEqual(await toolRecall(api, CONV), ["drawer_project_old", "drawer_shared_new"]);
+    assert.deepEqual(await autoRecall(api, CONV), ["drawer_project_old", "drawer_shared_new"]);
+    const calls = searches();
+    assert.ok(calls.some((args) => args.wing === undefined));
+    for (const args of calls) {
+      if (args.wing === ARCHIVE) assert.equal(args.room, RA, JSON.stringify(args));
+      assert.equal(Boolean(args.since), args.wing === ARCHIVE, JSON.stringify(args));
+    }
+  });
+
+  test("notes rooms match case-sensitively: a hit in a differently cased notes room gets the cutoff", async () => {
+    // Like MemPalace's room filter (#83): `Main-Notes` is not the plugin's `main-notes`, so it is treated as captures.
+    palace.state.searchResults = [
+      ...pool(),
+      dated(hit("drawer_cased_new", ARCHIVE, 0.05, `${note}\n\nnew cased note about deploy`, "Main-Notes"), 1),
+      dated(hit("drawer_cased_old", ARCHIVE, 0.05, `${note}\n\nold cased note about deploy`, "Main-Notes"), 60),
+    ];
+    const api = setup({ conversationRecallMaxAgeDays: 30 });
+    const ids = await toolRecall(api, OWNER);
+    assert.ok(ids.includes("drawer_cased_new") && !ids.includes("drawer_cased_old"), ids.join());
+    assert.ok(ids.includes("drawer_note_old"), ids.join());
+    // memory_recall room in that spelling: the room-filtered call carries the cutoff.
+    palace.state.requests.length = 0;
+    assert.deepEqual(await toolRecall(api, OWNER, { room: "Main-Notes" }), ["drawer_cased_new"]);
+    assert.ok(searches().every((args) => args.room === "Main-Notes" && (args.wing !== ARCHIVE || args.since)), JSON.stringify(searches()));
+  });
+
   test("memory_recall since: the later of it and the cutoff applies to captures", async () => {
     const api = setup({ conversationRecallMaxAgeDays: 30 });
     // Later than the cutoff: it alone applies, to every call.

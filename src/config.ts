@@ -594,7 +594,7 @@ export type RoomOwners = {
   readonly known: boolean;
   /** One of this agent's exact rooms (owner, automation, notes or shared), not a notes topic. */
   exact(room: string): boolean;
-  /** One of this agent's notes rooms or notes topics, and none of its capture rooms. */
+  /** One of this agent's notes rooms or notes topics, and none of its capture rooms. Case-sensitive, like MemPalace's room filter. */
   notes(room: string): boolean;
   /** Another known agent claims the room under a different label (a collision). */
   ambiguous(room: string): boolean;
@@ -608,7 +608,7 @@ export type RoomOwners = {
 export type RoomIndex = {
   readonly known: boolean;
   owners(agentId: string): RoomOwners;
-  /** A notes room or notes topic of `agentId` or another known agent, and none of their capture rooms. */
+  /** A notes room or notes topic of `agentId` or another known agent, and none of their capture rooms. Case-sensitive. */
   notes(room: string, agentId: string): boolean;
   /** Agent pairs whose rooms overlap under different labels (empty when nothing collides). */
   collisions(): { pairs: number; samples: string[] };
@@ -676,7 +676,7 @@ export function roomIndex(cfg: Pick<PalaceConfig, "conversations" | "agentRooms"
       rooms: claimsOf(self).map(({ room, kind }) => ({ room, kind })),
       known,
       exact: (room) => claimsOf(self).some((c) => c.kind !== "topic" && c.room === room.toLowerCase()),
-      notes: (room) => holdsNotes(claimsOf(self), room.toLowerCase()),
+      notes: (room) => holdsNotes(claimsOf(self), room),
       ambiguous: (room) => {
         const r = room.toLowerCase();
         const theirs = others(r).map((c) => c.label);
@@ -719,10 +719,9 @@ export function roomIndex(cfg: Pick<PalaceConfig, "conversations" | "agentRooms"
     return found;
   };
   const notes = (room: string, agentId: string) => {
-    const r = room.toLowerCase();
     const self = normalizeAgentId(agentId);
     // Self's own claims too: it may be missing from the agent list.
-    return holdsNotes([...claimsOf(self), ...covering(r).filter((c) => c.agent !== self)], r);
+    return holdsNotes([...claimsOf(self), ...covering(room).filter((c) => c.agent !== self)], room);
   };
   return { known, owners, notes, collisions };
 }
