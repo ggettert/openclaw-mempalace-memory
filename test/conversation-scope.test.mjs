@@ -207,7 +207,7 @@ describe("shared-conversation recall scope", () => {
 
   describe("an archiveRoom that is another agent's private room (reserved)", () => {
     // Agent `ops` is listed in the Gateway config but has no agentRooms entry.
-    const runtime = { agents: { list: [{ id: "main" }, { id: "ops" }] } };
+    const runtime = { agents: { entries: { main: {}, ops: {} } } };
     for (const archiveRoom of ["ops", "ops-notes", "ops-notes-travel", "ops-cron", "main-cron", "main-notes-travel"]) {
       test(`archiveRoom "${archiveRoom}": never read, never written`, async () => {
         const all = [

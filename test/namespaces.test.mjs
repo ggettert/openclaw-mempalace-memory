@@ -268,7 +268,7 @@ describe("room namespaces: every path through the plugin", () => {
   after(async () => palace.close());
   beforeEach(async () => {
     await palace.settle();
-    host = { config: { agents: { list: [{ id: A }, { id: B }] } } };
+    host = { config: { agents: { entries: { [A]: {}, [B]: {} } } } };
     palace.state.requests.length = 0;
     palace.state.drawers.clear();
     for (const [id, [room, content]] of Object.entries(drawers)) put(id, room, content);
@@ -351,22 +351,22 @@ describe("room namespaces: every path through the plugin", () => {
   });
 
   test("a live change to the Gateway's agent list rebuilds the room index", async () => {
-    host.config.agents.list = [{ id: A }];
+    host.config.agents.entries = { [A]: {} };
     palace.state.searchResults = [hit("drawer_cron_2", WING, 0.05, "later chunk, no header", "main-cron")];
     const api = setup();
     assert.deepEqual(await recalled(api, A), ["drawer_cron_2"]);
     assert.doesNotMatch(status(api), /room collision/);
     // Agent "main-cron" appears: its owner room is main's cron room.
-    host.config.agents.list = [{ id: A }, { id: "main-cron" }];
+    host.config.agents.entries = { [A]: {}, "main-cron": {} };
     assert.deepEqual(await recalled(api, A), []);
     assert.match(status(api), /room collision: 1 pair of agents has overlapping archive rooms: "main" and "main-cron"/);
-    host.config.agents.list = [{ id: A }];
+    host.config.agents.entries = { [A]: {} };
     assert.deepEqual(await recalled(api, A), ["drawer_cron_2"]);
   });
 
   test("an unreadable agent list fails closed and never breaks the plugin", async () => {
     host.config.agents = {
-      get list() {
+      get entries() {
         throw new Error("roster unavailable");
       },
     };
