@@ -67,6 +67,8 @@ export type SearchStats = {
   remote?: boolean;
   /** Distance of the closest in-scope hit beyond maxDistance (within the probe margin), if any. */
   closestDropped?: number;
+  /** MemPalace answered `No palace found` (see noPalace); the search reads it as no hits. */
+  noPalace?: boolean;
 };
 
 export type SearchScope = Pick<PalaceConfig, "recallWings" | "excludeWings" | "maxDistance" | "archiveWing"> & {
@@ -104,6 +106,13 @@ const INVERTED_WINDOW = /^since \('[^']*'\) must be earlier than before \('/;
  * server text, not the reason code: the dates it echoes can look like another reason (`.429+00:00`).
  */
 export const invertedWindow = (error: unknown) => error instanceof McpError && error.kind === "tool" && INVERTED_WINDOW.test(error.detail ?? "");
+
+/**
+ * MemPalace's `{"error": "No palace found"}` from search and status. MemPalace (3.12) answers it both for
+ * a new palace with nothing saved yet (the first write creates it) and when it fails to open the palace,
+ * so searches read it as no hits but status reports it as its own state, never as healthy.
+ */
+export const noPalace = (error: unknown) => error instanceof McpError && error.kind === "tool" && error.detail === "No palace found";
 
 /** A date bound with an explicit `Z` or `±HH:MM`; without one, MemPalace reads it in its own (unknown) time zone. */
 const hasOffset = (value: string) => /(?:Z|[+-]\d{2}:\d{2})$/.test(value);
@@ -381,7 +390,9 @@ export async function searchCandidates(
       // A cutoff not earlier than memory_recall's `before`: MemPalace refuses the window, and no capture is in it.
       const hits = await run(args).catch((error) => {
         if (aged && invertedWindow(error)) return [];
-        throw error;
+        if (!noPalace(error)) throw error;
+        if (stats) stats.noPalace = true;
+        return [];
       });
       return notesOnly ? hits.filter((hit) => !inArchiveWing(hit.wing) || notesRoom(hit.room)) : hits;
     }),

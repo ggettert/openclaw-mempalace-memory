@@ -860,7 +860,7 @@ export function parseConfig(input: unknown): PalaceConfig {
   try {
     url = new URL(String(input.url ?? ""));
   } catch {
-    throw new ConfigError("url must be an absolute https URL");
+    throw new ConfigError("url must be an absolute URL (https, or http on loopback)");
   }
   const loopback = isLoopbackHost(url.hostname);
   if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {

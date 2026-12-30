@@ -51,8 +51,10 @@ export type PalaceHealth = {
   lastError?: { at: string; class: string; hint?: string; reason?: string };
   /** Tool errors per fixed reason code, since the plugin loaded. */
   toolErrors?: Reasons;
-  /** Start-up warm-up search outcomes: `ok`, `stopped` or an error class. Never its query or result. */
+  /** Start-up warm-up search outcomes: `ok`, `no-palace`, `stopped` or an error class. Never its query or result. */
   warmUp?: Reasons;
+  /** Set by a `No palace found` answer (a new palace, or one MemPalace can't open); the next successful call clears it. */
+  noPalace?: boolean;
 };
 export type ConfigHealth = { invalidChecks: number; lastInvalidAt?: string };
 
@@ -148,6 +150,13 @@ export class Diagnostics {
     const at = new Date().toISOString();
     this.palace.lastOkAt = at;
     if (connect) this.palace.lastConnect = { at, ok: true };
+    else delete this.palace.noPalace;
+  }
+
+  /** MemPalace answered `No palace found`: reachable, but not healthy (see noPalace in palace.ts). */
+  noPalace(): void {
+    this.palace.noPalace = true;
+    this.palace.lastError = { at: new Date().toISOString(), class: "no-palace" };
   }
 
   palaceError(error: unknown, connect = false): void {
@@ -155,6 +164,8 @@ export class Diagnostics {
     const hint = error instanceof McpError ? error.hint : undefined;
     const reason = error instanceof McpError && error.kind === "tool" ? (error.reason ?? "unknown") : undefined;
     this.palace.lastError = { at, class: errorClass(error), ...(hint ? { hint } : {}), ...(reason ? { reason } : {}) };
+    // noPalace reflects only the latest palace outcome: a later failure replaces it.
+    delete this.palace.noPalace;
     if (reason) {
       const counts = (this.palace.toolErrors ??= {});
       counts[reason] = (counts[reason] ?? 0) + 1;
@@ -234,6 +245,12 @@ export function formatStatus(params: {
       `last ok ${palace.lastOkAt ?? "never"}; last error ${palace.lastError ? `${palace.lastError.class}${palace.lastError.reason ? ` (${palace.lastError.reason})` : ""} at ${palace.lastError.at}` : "none"}` +
       `${palace.lastError?.hint ? ` (${palace.lastError.hint})` : ""}` +
       `${palace.warmUp ? `; warm-up search ${reasons(palace.warmUp)}` : ""}`,
+    ...(palace.noPalace
+      ? [
+          "palace: connected, but MemPalace reports no palace yet. Save a memory or run `mempalace init`. " +
+            "If you've already saved memories, check MemPalace's palace path.",
+        ]
+      : []),
     ...(palace.toolErrors ? [`palace tool errors: ${reasons(palace.toolErrors)}`] : []),
   ];
   const ids = Object.keys(params.agents).sort();

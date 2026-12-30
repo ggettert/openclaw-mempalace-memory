@@ -3,8 +3,13 @@ import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
 import { type PalaceConfig, type RoomIndex, archiveAllowed, archiveScope, wingAllowed } from "./config.js";
 import { errorClass } from "./diagnostics.js";
 import type { McpHttpClient } from "./mcp-client.js";
-import { DRAWER_ID, type SearchStats, agentScope, getDrawer, searchPalace } from "./palace.js";
+import { DRAWER_ID, type SearchStats, agentScope, getDrawer, noPalace, searchPalace } from "./palace.js";
 import { captureHeader, neutralize, sharedOrigin, shownText } from "./policy.js";
+
+/** memory.status for MemPalace's `No palace found` (see noPalace): reachable, but it may be a broken palace. */
+const NO_PALACE_STATUS =
+  "MemPalace reports no palace yet (a new palace, or one it can't open). Save a memory or run `mempalace init`. " +
+  "If you've already saved memories, check MemPalace's palace path.";
 
 type ProviderRuntime = NonNullable<MemoryPluginCapability["providerRuntime"]>;
 type OpenParams = Parameters<ProviderRuntime["open"]>[0];
@@ -25,8 +30,11 @@ export type ProviderDeps = {
   /** The shared per-agent recall breaker: an error class while it is open, else undefined. */
   cooldown(agentId: string): string | undefined;
   recordFailure(agentId: string, error: unknown): void;
-  /** A search for this agent reached the palace and succeeded (closes and resets the shared breaker). */
-  recordSuccess?(agentId: string): void;
+  /**
+   * A search for this agent reached the palace and succeeded (closes and resets the shared breaker).
+   * `noPalace`: MemPalace answered `No palace found` (see noPalace).
+   */
+  recordSuccess?(agentId: string, noPalace?: boolean): void;
   /** This agent's skip/outcome counters for memory.status (no content). */
   counters?(agentId: string): unknown;
 };
@@ -88,7 +96,7 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
             const stats: SearchStats = {};
             hits = await searchPalace(deps.client(), scope, request.query, limit, cfg.recallTimeoutMs, undefined, stats);
             // A query redaction left empty sent nothing: neither a success nor a failure for the breaker.
-            if (stats.remote) deps.recordSuccess?.(agentId);
+            if (stats.remote) deps.recordSuccess?.(agentId, stats.noPalace);
           } catch (error) {
             deps.recordFailure(agentId, error);
             throw new Error(`mempalace-memory: search failed (${errorClass(error)})`);
@@ -152,13 +160,19 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
           };
           const counters = denial ? undefined : deps.counters?.(agentId);
           if (counters) details.counters = counters;
+          let missing = false;
           try {
             const status = await deps.client().callTool("mempalace_status", {}, HEALTH_TIMEOUT_MS);
             assertCurrent();
             if (!denial && typeof status?.total_drawers === "number") details.drawers = status.total_drawers;
-          } catch {
+          } catch (error) {
             assertCurrent();
-            return { status: "unavailable", message: "MemPalace did not answer a status probe. Check the Gateway log.", details };
+            if (!noPalace(error)) {
+              return { status: "unavailable", message: "MemPalace did not answer a status probe. Check the Gateway log.", details };
+            }
+            // MemPalace answered, but with no palace: a new one, or one it can't open. Not healthy.
+            missing = true;
+            details.noPalace = true;
           }
           if (cfg.invalid) {
             return { status: "degraded", message: "The plugin config is invalid; memory is off until it is fixed.", details };
@@ -166,6 +180,7 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
           if (deps.cooldown(agentId)) {
             return { status: "degraded", message: "MemPalace recall failed several times in a row; recall is backing off.", details };
           }
+          if (missing) return { status: "degraded", message: NO_PALACE_STATUS, details };
           return { status: "ready", details };
         },
         async close() {},

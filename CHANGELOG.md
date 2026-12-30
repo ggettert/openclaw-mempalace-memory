@@ -10,6 +10,31 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`). Stable releases publish as `latest`.
 
 ## [Unreleased]
 
+## [2.1.2] - 2026-12-30
+
+A brand-new MemPalace palace no longer looks broken, MemPalace 3.12.1 is the minimum, and a new manual
+clean-install check.
+
+### Fixed
+
+- A new palace with nothing saved yet no longer looks broken. MemPalace answers searches and status
+  with `No palace found` until its first write, and also when it can't open the palace. Searches
+  (recall, `memory_recall`, `memory_forget` by query, `memory.search`) now return no hits instead of
+  failing. Status shows it as its own state rather than healthy or unavailable: `/mempalace_status`
+  says `palace: connected, but MemPalace reports no palace yet …`, `memory.status` reports
+  `degraded` with what to check, and the warm-up logs it once at info. Other tool errors fail as before.
+- The `disabled until configured (…)` message for a missing or unparsable url said `absolute https
+  URL`, though plain http on loopback is accepted. It now says `absolute URL (https, or http on loopback)`.
+
+### Changed
+
+- MemPalace 3.12.1 is the supported minimum (README and docs). A fresh 3.11 or 3.12.0 install
+  pulls `tokenizers` 1.0, which breaks saving and search; 3.12.1 caps it.
+- The README's install step says scripted installs need `--accept-capabilities`: without a terminal,
+  `openclaw plugins install` stops with `requires capability consent`.
+- New manual workflow, `Clean install`: follows the README on a fresh runner and checks the plugin
+  connects, finds a stored note, and fails cleanly while MemPalace is down. No secrets or model.
+
 ## [2.1.1] - 2026-12-29
 
 Docs and packaging only; no code changes.
@@ -763,7 +788,8 @@ Not published. Its changes first ship in 2.0.0-alpha.2.
 - Public release setup: MIT license, `package-lock.json`, CI with version-sync and
   package-contents checks, and release, npm (trusted publishing) and ClawHub workflows.
 
-[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.1.1...HEAD
+[Unreleased]: https://github.com/ggettert/openclaw-mempalace-memory/compare/v2.1.2...HEAD
+[2.1.2]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.1.2
 [2.1.1]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.1.1
 [2.1.0]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.1.0
 [2.0.1]: https://github.com/ggettert/openclaw-mempalace-memory/releases/tag/v2.0.1

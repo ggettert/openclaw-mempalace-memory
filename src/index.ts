@@ -55,6 +55,7 @@ import {
   getDrawer,
   hitInScope,
   invertedWindow,
+  noPalace,
   isDateBound,
   narrowScope,
   recallSkipReason,
@@ -436,8 +437,9 @@ function registerPlugin(api: OpenClawPluginApi): void {
    * Call it only when the search actually went out (`SearchStats.remote`); a local short-circuit
    * (a query redaction left empty) says nothing about palace health, so it neither resets nor counts.
    */
-  const recordSuccess = (agentId: string) => {
-    diag.palaceOk();
+  const recordSuccess = (agentId: string, noPalaceSeen?: boolean) => {
+    if (noPalaceSeen) diag.noPalace();
+    else diag.palaceOk();
     const failures = breaker.success(agentId);
     if (failures !== undefined) log("info", `recall recovered for agent ${agentId} after ${failures} failures in a row; back-off cleared`);
   };
@@ -753,7 +755,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
       try {
         const stats: SearchStats = {};
         const found = await searchPalace(getClient(), narrowed, query, limit, current.recallTimeoutMs, wing, stats);
-        if (stats.remote) recordSuccess(agentId);
+        if (stats.remote) recordSuccess(agentId, stats.noPalace);
         const after = stillAllowed(ctx, agentId, "recall");
         if (!after) return unavailable("not-allowed");
         const inScope = recheck(currentConfig(), agentId, access, after, found);
@@ -891,7 +893,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
         countFailure(agentId, error);
         throw error;
       }
-      if (stats.remote) recordSuccess(agentId);
+      if (stats.remote) recordSuccess(agentId, stats.noPalace);
       const owners = roomsFor(current).owners(agentId);
       // Later chunks carry no header; deleteOwn checks the whole drawer again before deleting.
       const own = found.filter(
@@ -1074,7 +1076,7 @@ function registerPlugin(api: OpenClawPluginApi): void {
         const stats: SearchStats = { probe: true };
         const scope = scopeFor(current, agentId, access);
         const found = await searchPalace(getClient(), scope, query, current.recallLimit + 3, current.recallTimeoutMs, undefined, stats);
-        if (stats.remote) recordSuccess(agentId);
+        if (stats.remote) recordSuccess(agentId, stats.noPalace);
         authority.assertActive();
         const live = currentConfig();
         const after = memoryAccess(ctx, agentId, live);
@@ -1420,7 +1422,21 @@ function registerPlugin(api: OpenClawPluginApi): void {
       const warmSearch = async () => {
         if (stopped) return diag.warmUp("stopped");
         try {
-          await getClient().callTool("mempalace_search", { query: WARM_UP_QUERY, limit: 1 }, Math.max(cfg.recallTimeoutMs, WARM_UP_MIN_TIMEOUT_MS));
+          const found = await getClient()
+            .callTool("mempalace_search", { query: WARM_UP_QUERY, limit: 1 }, Math.max(cfg.recallTimeoutMs, WARM_UP_MIN_TIMEOUT_MS))
+            .then(
+              () => true,
+              (error) => {
+                if (!noPalace(error)) throw error;
+                return false;
+              },
+            );
+          if (!found) {
+            diag.noPalace();
+            diag.warmUp("no-palace");
+            log("info", `palace reports "No palace found" (new palace, or MemPalace can't open it)`);
+            return;
+          }
           diag.palaceOk();
           diag.warmUp("ok");
           log("debug", "warm-up search done");
