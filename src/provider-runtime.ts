@@ -3,7 +3,7 @@ import { normalizeAgentId } from "openclaw/plugin-sdk/routing";
 import { type PalaceConfig, type RoomIndex, archiveAllowed, archiveScope, wingAllowed } from "./config.js";
 import { errorClass } from "./diagnostics.js";
 import type { McpHttpClient } from "./mcp-client.js";
-import { DRAWER_ID, type SearchStats, agentScope, getDrawer, searchPalace } from "./palace.js";
+import { DRAWER_ID, type SearchStats, agentScope, getDrawer, noPalace, searchPalace } from "./palace.js";
 import { captureHeader, neutralize, sharedOrigin, shownText } from "./policy.js";
 
 type ProviderRuntime = NonNullable<MemoryPluginCapability["providerRuntime"]>;
@@ -156,9 +156,13 @@ export function createProviderRuntime(deps: ProviderDeps): ProviderRuntime {
             const status = await deps.client().callTool("mempalace_status", {}, HEALTH_TIMEOUT_MS);
             assertCurrent();
             if (!denial && typeof status?.total_drawers === "number") details.drawers = status.total_drawers;
-          } catch {
+          } catch (error) {
             assertCurrent();
-            return { status: "unavailable", message: "MemPalace did not answer a status probe. Check the Gateway log.", details };
+            if (!noPalace(error)) {
+              return { status: "unavailable", message: "MemPalace did not answer a status probe. Check the Gateway log.", details };
+            }
+            // A new palace with nothing saved yet: reachable, no drawers.
+            if (!denial) details.drawers = 0;
           }
           if (cfg.invalid) {
             return { status: "degraded", message: "The plugin config is invalid; memory is off until it is fixed.", details };

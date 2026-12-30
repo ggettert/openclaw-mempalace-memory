@@ -55,6 +55,7 @@ import {
   getDrawer,
   hitInScope,
   invertedWindow,
+  noPalace,
   isDateBound,
   narrowScope,
   recallSkipReason,
@@ -1420,7 +1421,11 @@ function registerPlugin(api: OpenClawPluginApi): void {
       const warmSearch = async () => {
         if (stopped) return diag.warmUp("stopped");
         try {
-          await getClient().callTool("mempalace_search", { query: WARM_UP_QUERY, limit: 1 }, Math.max(cfg.recallTimeoutMs, WARM_UP_MIN_TIMEOUT_MS));
+          await getClient()
+            .callTool("mempalace_search", { query: WARM_UP_QUERY, limit: 1 }, Math.max(cfg.recallTimeoutMs, WARM_UP_MIN_TIMEOUT_MS))
+            .catch((error) => {
+              if (!noPalace(error)) throw error;
+            });
           diag.palaceOk();
           diag.warmUp("ok");
           log("debug", "warm-up search done");

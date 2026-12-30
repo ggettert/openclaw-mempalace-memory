@@ -105,6 +105,12 @@ const INVERTED_WINDOW = /^since \('[^']*'\) must be earlier than before \('/;
  */
 export const invertedWindow = (error: unknown) => error instanceof McpError && error.kind === "tool" && INVERTED_WINDOW.test(error.detail ?? "");
 
+/**
+ * MemPalace's answer from a palace with nothing saved yet: a new `mempalace serve` creates the palace on
+ * its first write, and until then search and status return `{"error": "No palace found"}`. Read as empty.
+ */
+export const noPalace = (error: unknown) => error instanceof McpError && error.kind === "tool" && error.detail === "No palace found";
+
 /** A date bound with an explicit `Z` or `±HH:MM`; without one, MemPalace reads it in its own (unknown) time zone. */
 const hasOffset = (value: string) => /(?:Z|[+-]\d{2}:\d{2})$/.test(value);
 
@@ -380,7 +386,7 @@ export async function searchCandidates(
     calls.map(async ({ args, notesOnly, aged }) => {
       // A cutoff not earlier than memory_recall's `before`: MemPalace refuses the window, and no capture is in it.
       const hits = await run(args).catch((error) => {
-        if (aged && invertedWindow(error)) return [];
+        if ((aged && invertedWindow(error)) || noPalace(error)) return [];
         throw error;
       });
       return notesOnly ? hits.filter((hit) => !inArchiveWing(hit.wing) || notesRoom(hit.room)) : hits;

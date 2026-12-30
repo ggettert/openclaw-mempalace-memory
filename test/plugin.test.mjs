@@ -194,6 +194,46 @@ describe("start-up warm-up search (#67)", () => {
   });
 });
 
+describe("a new palace with nothing saved yet", () => {
+  const statusText = async (api) => (await api.commands.get("mempalace_status").handler({})).text;
+  const operator = (api) =>
+    api.capabilities[0].providerRuntime.open({ cfg: {}, agentId: "main", context: { authority: { kind: "operator", scopes: ["operator.read"] }, assertCurrent() {} } });
+
+  test("MemPalace's 'No palace found' reads as empty: warm-up ok, status ready, no hits", async () => {
+    // What MemPalace 3.12 answers until its first write creates the palace.
+    palace.state.toolErrors = { mempalace_search: "No palace found", mempalace_status: "No palace found" };
+    const api = setup();
+    api.services[0].start();
+    assert.ok(await until(async () => (await statusText(api)).includes("warm-up search ok 1"), 3000));
+    assert.ok(!api.logs.some(([, m]) => m.includes("failed")), "no warm-up warning");
+    assert.equal(await recall(api), undefined);
+    const res = await tool(api, "memory_recall").execute("t", { query: "deploy" });
+    assert.equal(res.details.count, 0);
+    assert.equal(res.details.error, undefined);
+    const { provider } = await operator(api);
+    assert.deepEqual((await provider.search({ query: "deploy", maxResults: 5 })).hits, []);
+    const health = await provider.health();
+    assert.equal(health.status, "ready");
+    assert.equal(health.details.drawers, 0);
+    assert.match(await statusText(api), /; last error none; warm-up search ok 1$/m);
+    await api.services[0].stop();
+  });
+
+  test("any other tool error still fails", async () => {
+    palace.state.toolErrors = { mempalace_search: "No palace found at /srv/palace", mempalace_status: "Backend open failed" };
+    const api = setup();
+    api.services[0].start();
+    assert.ok(await until(async () => (await statusText(api)).includes("warm-up search tool 1"), 3000));
+    assert.ok(api.logs.some(([, m]) => m.startsWith("mempalace-memory: warm-up search failed")));
+    const res = await tool(api, "memory_recall").execute("t", { query: "deploy" });
+    assert.equal(res.details.unavailable, true);
+    assert.equal(res.details.error, "tool");
+    const { provider } = await operator(api);
+    assert.equal((await provider.health()).status, "unavailable");
+    await api.services[0].stop();
+  });
+});
+
 describe("service restart after stop (#77)", () => {
   const statusText = async (api) => (await api.commands.get("mempalace_status").handler({})).text;
   // Every client the plugin opens: the instances that connect or call a tool.
