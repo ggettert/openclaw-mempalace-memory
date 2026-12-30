@@ -15,7 +15,7 @@ A read-only chat command for owners. Gateway clients need `operator.read`. It do
 palace; it reports what the plugin has seen since it loaded.
 
 ```text
-mempalace-memory 2.1.1 (auto-recall on, auto-capture on)
+mempalace-memory 2.1.2 (auto-recall on, auto-capture on)
 conversation recall max age: 30 days
 conversation rule rooms:
   conversations[0] → main: team-chat
@@ -385,8 +385,8 @@ tools that write. Restart it without the flag.
 
 - **Slow `get_drawer` on MemPalace 3.9.0.** An upstream bug (#2619) makes `mempalace_get_drawer`
   take 7–10 s for any drawer id. It's fixed in 3.11.0 (PR #2650); on 3.12.0 a get takes about
-  10–20 ms. `memory.get` has its own `getTimeoutMs` (default 3 s); on an older server, set it to
-  `15000`. When it times out, the get fails with a "memory get unavailable" error (never "not found"), and recall
+  10–20 ms. 3.12 is the supported minimum. `memory.get` has its own `getTimeoutMs` (default 3 s);
+  on an older server, set it to `15000`. When it times out, the get fails with a "memory get unavailable" error (never "not found"), and recall
   doesn't back off. Auto-recall and `memory_recall` use search results only and never call
   `get_drawer`.
 - **Slow writes.** `mempalace_add_drawer` takes about 10 s on 3.9.0 and about 8.5 s on 3.12.0 (the

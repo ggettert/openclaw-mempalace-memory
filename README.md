@@ -35,8 +35,8 @@ Most memory plugins treat every chat the same, and that stops working once your 
 
 - **OpenClaw** 2026.11.12 (the minimum), plus `latest` and `beta`: CI runs the typecheck and tests
   against all three on every pull request and weekly (beta failures don't block merges).
-- **MemPalace** 3.11 or newer; tested with 3.12. 3.9 works but is
-  [slow](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/troubleshooting.md#slow-or-partial-results).
+- **MemPalace** 3.12 or newer; tested with 3.12.1. A fresh 3.11 install can't save (it pulls
+  `tokenizers` 1.0, which breaks it).
 - **Node.js:** 24.16+ (below 25) or 26.1+, the same range as OpenClaw (`engines` in `package.json`).
 - **Channels:** used daily on Discord and Slack. Rules work the same way on every channel.
 
@@ -44,7 +44,7 @@ Most memory plugins treat every chat the same, and that stops working once your 
 
 ### 1. Run a MemPalace server
 
-Install MemPalace 3.11 or newer first. The MemPalace project recommends [`uv`](https://docs.astral.sh/uv/): `uv tool install mempalace` (or `pipx install mempalace`). See [MemPalace's install guide](https://github.com/MemPalace/mempalace#install) for Docker and other options.
+Install MemPalace 3.12 or newer first. The MemPalace project recommends [`uv`](https://docs.astral.sh/uv/): `uv tool install mempalace` (or `pipx install mempalace`). See [MemPalace's install guide](https://github.com/MemPalace/mempalace#install) for Docker and other options.
 
 Pick one.
 
@@ -152,7 +152,7 @@ Send your agent a message in a private chat, then send `/mempalace_status` there
 `last connect ok` and counters for the agent:
 
 ```text
-mempalace-memory 2.1.1 (auto-recall on, auto-capture on)
+mempalace-memory 2.1.2 (auto-recall on, auto-capture on)
 palace: last connect ok at 2026-11-23T18:00:01.112Z; last ok 2026-11-23T18:20:44.090Z; last error none; warm-up search ok 1
 agent main: memory enabled
   recall: 1 injected, 0 no hits, last 2026-11-23T18:20:43.871Z; skipped: none
