@@ -76,6 +76,10 @@ describe("config", () => {
     }
   });
 
+  test("a missing url names what's accepted", () => {
+    assert.throws(() => parseConfig({}), { message: "url must be an absolute URL (https, or http on loopback)" });
+  });
+
   test("errors never echo the api key", () => {
     assert.throws(() => parseConfig({ url: "ftp://x", apiKey: "super-secret-value" }), (e) => !e.message.includes("super-secret"));
   });
