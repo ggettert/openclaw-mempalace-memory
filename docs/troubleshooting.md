@@ -385,7 +385,7 @@ tools that write. Restart it without the flag.
 
 - **Slow `get_drawer` on MemPalace 3.9.0.** An upstream bug (#2619) makes `mempalace_get_drawer`
   take 7–10 s for any drawer id. It's fixed in 3.11.0 (PR #2650); on 3.12.0 a get takes about
-  10–20 ms. 3.12 is the supported minimum. `memory.get` has its own `getTimeoutMs` (default 3 s);
+  10–20 ms. 3.12.1 is the supported minimum. `memory.get` has its own `getTimeoutMs` (default 3 s);
   on an older server, set it to `15000`. When it times out, the get fails with a "memory get unavailable" error (never "not found"), and recall
   doesn't back off. Auto-recall and `memory_recall` use search results only and never call
   `get_drawer`.

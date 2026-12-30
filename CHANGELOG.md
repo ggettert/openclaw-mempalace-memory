@@ -12,7 +12,7 @@ ClawHub dist-tag (`alpha`, `beta`, `rc`). Stable releases publish as `latest`.
 
 ## [2.1.2] - 2026-12-30
 
-A brand-new MemPalace palace no longer looks broken, MemPalace 3.12 is the minimum, and a new manual
+A brand-new MemPalace palace no longer looks broken, MemPalace 3.12.1 is the minimum, and a new manual
 clean-install check.
 
 ### Fixed
@@ -26,8 +26,8 @@ clean-install check.
 
 ### Changed
 
-- MemPalace 3.12 is the supported minimum (README and docs). A fresh 3.11 install pulls
-  `tokenizers` 1.0, which breaks saving; 3.12.1 caps it.
+- MemPalace 3.12.1 is the supported minimum (README and docs). A fresh 3.11 or 3.12.0 install
+  pulls `tokenizers` 1.0, which breaks saving and search; 3.12.1 caps it.
 - The README's install step says scripted installs need `--accept-capabilities`: without a terminal,
   `openclaw plugins install` stops with `requires capability consent`.
 - New manual workflow, `Clean install`: follows the README on a fresh runner and checks the plugin

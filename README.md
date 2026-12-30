@@ -35,7 +35,7 @@ Most memory plugins treat every chat the same, and that stops working once your 
 
 - **OpenClaw** 2026.11.12 (the minimum), plus `latest` and `beta`: CI runs the typecheck and tests
   against all three on every pull request and weekly (beta failures don't block merges).
-- **MemPalace** 3.12 or newer; tested with 3.12.1. A fresh 3.11 install can't save (it pulls
+- **MemPalace** 3.12.1 or newer. A fresh 3.11 or 3.12.0 install can't save or search (it pulls
   `tokenizers` 1.0, which breaks it).
 - **Node.js:** 24.16+ (below 25) or 26.1+, the same range as OpenClaw (`engines` in `package.json`).
 - **Channels:** used daily on Discord and Slack. Rules work the same way on every channel.
@@ -44,7 +44,7 @@ Most memory plugins treat every chat the same, and that stops working once your 
 
 ### 1. Run a MemPalace server
 
-Install MemPalace 3.12 or newer first. The MemPalace project recommends [`uv`](https://docs.astral.sh/uv/): `uv tool install mempalace` (or `pipx install mempalace`). See [MemPalace's install guide](https://github.com/MemPalace/mempalace#install) for Docker and other options.
+Install MemPalace 3.12.1 or newer first. The MemPalace project recommends [`uv`](https://docs.astral.sh/uv/): `uv tool install mempalace` (or `pipx install mempalace`). See [MemPalace's install guide](https://github.com/MemPalace/mempalace#install) for Docker and other options.
 
 Pick one.
 
