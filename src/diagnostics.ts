@@ -164,6 +164,8 @@ export class Diagnostics {
     const hint = error instanceof McpError ? error.hint : undefined;
     const reason = error instanceof McpError && error.kind === "tool" ? (error.reason ?? "unknown") : undefined;
     this.palace.lastError = { at, class: errorClass(error), ...(hint ? { hint } : {}), ...(reason ? { reason } : {}) };
+    // noPalace reflects only the latest palace outcome: a later failure replaces it.
+    delete this.palace.noPalace;
     if (reason) {
       const counts = (this.palace.toolErrors ??= {});
       counts[reason] = (counts[reason] ?? 0) + 1;

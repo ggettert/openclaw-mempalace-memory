@@ -184,7 +184,7 @@ jobs:
           if [[ $(jq -r .error.code <<< "$broken") == UNAVAILABLE ]]; then pass "memory.search fails cleanly: \"$(jq -r .error.message <<< "$broken")\""; else fail "memory.search while down: $broken"; fi
           out=$(slash_status)
           echo "$out"
-          if grep -q 'last error' <<< "$out" && ! grep -q 'last error none' <<< "$out"; then pass "/mempalace_status shows the error: \"$(sed -n 2p <<< "$out" | grep -o 'last error[^;]*')\""; else fail "/mempalace_status while down: $out"; fi
+          if grep -q 'last error http at ' <<< "$out"; then pass "/mempalace_status shows the error: \"$(sed -n 2p <<< "$out" | grep -o 'last error[^;]*')\""; else fail "/mempalace_status while down: $out"; fi
           if openclaw gateway health > /dev/null; then pass "Gateway still healthy"; else fail "Gateway unhealthy"; fi
 
           say "#### Recovery"

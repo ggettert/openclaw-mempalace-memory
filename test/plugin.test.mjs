@@ -242,6 +242,28 @@ describe("a new palace with nothing saved yet", () => {
     await api.services[0].stop();
   });
 
+  test("a later failure replaces the no-palace status; the server back with a palace is ready", async () => {
+    palace.state.toolErrors = { mempalace_search: "No palace found", mempalace_status: "No palace found" };
+    const api = setup();
+    api.services[0].start();
+    assert.ok(await until(async () => (await statusText(api)).includes("warm-up search no-palace 1"), 3000));
+    const { provider } = await operator(api);
+    assert.equal((await provider.health()).status, "degraded");
+    // The server goes down: the next call fails over HTTP.
+    palace.state.toolErrors = {};
+    palace.state.failNext = 1;
+    assert.equal((await tool(api, "memory_store").execute("t", { text: "the deploy runs on Fridays" })).details.error, "http");
+    const text = await statusText(api);
+    assert.match(text, /; last error http at /);
+    assert.ok(!text.includes("reports no palace"), "no 'connected' line while the server is down");
+    palace.state.failNext = 1;
+    assert.equal((await provider.health()).status, "unavailable");
+    // The server is back, with a palace.
+    assert.equal((await tool(api, "memory_store").execute("t", { text: "the deploy runs on Fridays" })).details.action, "created");
+    assert.equal((await provider.health()).status, "ready");
+    await api.services[0].stop();
+  });
+
   test("any other tool error still fails", async () => {
     palace.state.toolErrors = { mempalace_search: "No palace found at /srv/palace", mempalace_status: "Backend open failed" };
     const api = setup();
