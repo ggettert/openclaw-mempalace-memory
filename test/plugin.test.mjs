@@ -203,23 +203,42 @@ describe("a new palace with nothing saved yet", () => {
   const operator = (api) =>
     api.capabilities[0].providerRuntime.open({ cfg: {}, agentId: "main", context: { authority: { kind: "operator", scopes: ["operator.read"] }, assertCurrent() {} } });
 
-  test("MemPalace's 'No palace found' reads as empty: warm-up ok, status ready, no hits", async () => {
-    // What MemPalace 3.12 answers until its first write creates the palace.
+  test("MemPalace's 'No palace found': no hits, an info warm-up line, and its own status (not ready)", async () => {
+    // What MemPalace 3.12 answers until its first write creates the palace, and when it can't open one.
     palace.state.toolErrors = { mempalace_search: "No palace found", mempalace_status: "No palace found" };
     const api = setup();
     api.services[0].start();
-    assert.ok(await until(async () => (await statusText(api)).includes("warm-up search ok 1"), 3000));
-    assert.ok(!api.logs.some(([, m]) => m.includes("failed")), "no warm-up warning");
+    assert.ok(await until(async () => (await statusText(api)).includes("warm-up search no-palace 1"), 3000));
+    assert.ok(!api.logs.some(([level]) => level === "warn"), "no warning");
+    assert.equal(
+      api.logs.filter(([level, m]) => level === "info" && m === 'mempalace-memory: palace reports "No palace found" (new palace, or MemPalace can\'t open it)').length,
+      1,
+    );
     assert.equal(await recall(api), undefined);
     const res = await tool(api, "memory_recall").execute("t", { query: "deploy" });
     assert.equal(res.details.count, 0);
     assert.equal(res.details.error, undefined);
+    assert.deepEqual((await tool(api, "memory_forget").execute("t", { query: "deploy" })).details, { action: "none", found: 0 });
     const { provider } = await operator(api);
     assert.deepEqual((await provider.search({ query: "deploy", maxResults: 5 })).hits, []);
     const health = await provider.health();
-    assert.equal(health.status, "ready");
-    assert.equal(health.details.drawers, 0);
-    assert.match(await statusText(api), /; last error none; warm-up search ok 1$/m);
+    assert.equal(health.status, "degraded");
+    assert.match(health.message, /^MemPalace reports no palace yet \(a new palace, or one it can't open\)\. Save a memory or run `mempalace init`\./);
+    assert.equal(health.details.noPalace, true);
+    assert.equal(health.details.drawers, undefined);
+    const text = await statusText(api);
+    assert.match(text, /; last error no-palace at [^;]+; warm-up search no-palace 1$/m);
+    assert.ok(
+      text.includes(
+        "palace: connected, but MemPalace reports no palace yet. Save a memory or run `mempalace init`. " +
+          "If you've already saved memories, check MemPalace's palace path.",
+      ),
+    );
+    // The first write creates the palace: the status line goes, and the next probe is ready.
+    palace.state.toolErrors = {};
+    assert.equal((await tool(api, "memory_store").execute("t", { text: "the deploy runs on Fridays" })).details.action, "created");
+    assert.ok(!(await statusText(api)).includes("reports no palace"));
+    assert.equal((await provider.health()).status, "ready");
     await api.services[0].stop();
   });
 

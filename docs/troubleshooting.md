@@ -46,14 +46,17 @@ the rest counted). `(room-collision, not archived)` marks a room the rule can't 
 The `match` pattern itself isn't shown.
 
 **`palace:`** The last connect, the last successful call and the last error, then the outcomes of
-the start-up warm-up search once it has run (for example `warm-up search ok 1`, or `timeout 1`).
-Errors show their class only: `timeout`, `auth`, `http`, `protocol`, `tool`, `closed`, `config` or `error`. A `tool`
+the start-up warm-up search once it has run (for example `warm-up search ok 1`, `no-palace 1`, or `timeout 1`).
+Errors show their class only: `timeout`, `auth`, `http`, `protocol`, `tool`, `closed`, `config`, `no-palace` or `error`. A `tool`
 error (the palace answered, but the tool reported an error) adds its
 [reason code](#tool-error-reasons), for example `last error tool (storage) at …`, and a
 `palace tool errors: storage 2, unknown 1` line counts tool errors per code since the plugin loaded. A refused
 connection to a loopback `url` adds a fixed hint:
 ``last error http at 2026-12-01T22:30:00.000Z (is `mempalace serve` running?)``
 (see [Common problems](#common-problems)).
+While MemPalace answers `No palace found`, `last error no-palace at …` and a second line follow:
+``palace: connected, but MemPalace reports no palace yet. Save a memory or run `mempalace init`. If you've already saved memories, check MemPalace's palace path.``
+It goes away after the next successful write or search (see [Common problems](#common-problems)).
 
 **`recall:`** Auto-recall only. `injected` counts turns that got memories, `no hits` turns where
 nothing was close enough, then skips by [reason](#skip-reasons).
@@ -245,6 +248,7 @@ keys.
 | `registered (provider mempalace-memory, lazy connect)` | info | The plugin loaded with a valid config. |
 | `connected` | info | The background warm-up reached the palace. |
 | `warm-up failed, will retry lazily: …` | warn | The palace didn't answer at start. The first real call tries again. |
+| `palace reports "No palace found" (new palace, or MemPalace can't open it)` | info | The start-up warm-up search got `No palace found`. See [Common problems](#common-problems). |
 | `warm-up search failed, the first recall may be slow: …` | info | The start-up warm-up search (see [Slow or partial results](#slow-or-partial-results)) didn't finish. Nothing else changes: no back-off starts, and the first real search pays the server's cold start instead. |
 | `disabled until configured (…)` | warn | The config is missing or invalid at load. The plugin does nothing else. |
 | `live config is invalid; recall, capture and memory tools are off until it is fixed: …` | warn | A running instance read an invalid config. Repeats at most every 10 minutes per error. |
@@ -307,6 +311,19 @@ proxy reads `X-Api-Key`, set `authScheme: "x-api-key"`. The status shows `last e
 
 **`last error auth`, or a 401 / 403.** See
 [fix a 401 or 403](https://github.com/ggettert/openclaw-mempalace-memory/blob/main/docs/faq.md#how-do-i-fix-a-401-or-403).
+
+**`palace: connected, but MemPalace reports no palace yet`.** MemPalace answered searches and status
+with `No palace found`. It gives that answer in two cases, and the plugin can't tell which:
+
+- **A new palace.** `mempalace serve` creates the palace on its first write. Save a memory (or let
+  auto-capture write a turn), or run `mempalace init <dir>`. The line goes away after the next
+  successful write or search.
+- **A palace MemPalace can't open.** If you've already saved memories, MemPalace is likely pointed
+  at the wrong palace path, or failed to open the palace. Check the palace path MemPalace uses and
+  the `mempalace serve` output.
+
+Meanwhile recall, `memory_recall`, `memory_forget` by query and `memory.search` find nothing (no
+back-off starts), and `memory.status` reports `degraded` with the same advice, not `ready`.
 
 **Plugin says it can't reach the palace on localhost.** The log shows
 ``warm-up failed, will retry lazily: network error (ECONNREFUSED) (is `mempalace serve` running?)``

@@ -18,9 +18,11 @@ clean-install check.
 ### Fixed
 
 - A new palace with nothing saved yet no longer looks broken. MemPalace answers searches and status
-  with `No palace found` until its first write; the plugin now reads that as an empty palace:
-  the warm-up search counts as ok, `memory.status` is ready with 0 drawers, and recall returns no
-  hits. Other tool errors fail as before.
+  with `No palace found` until its first write, and also when it can't open the palace. Searches
+  (recall, `memory_recall`, `memory_forget` by query, `memory.search`) now return no hits instead of
+  failing. Status shows it as its own state rather than healthy or unavailable: `/mempalace_status`
+  says `palace: connected, but MemPalace reports no palace yet …`, `memory.status` reports
+  `degraded` with what to check, and the warm-up logs it once at info. Other tool errors fail as before.
 - The `disabled until configured (…)` message for a missing or unparsable url said `absolute https
   URL`, though plain http on loopback is accepted. It now says `absolute URL (https, or http on loopback)`.
 
